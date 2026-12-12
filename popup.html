@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="icons/icon32.png" type="image/png">
+  <link rel="stylesheet" href="popup.css">
+  <title>Lingo</title>
+</head>
+<body>
+  <svg class="svg-defs" aria-hidden="true" focusable="false"><defs>
+    <filter id="liquid-refraction" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.008 0.014" numOctaves="2" seed="7" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="2" result="soft"/>
+      <feDisplacementMap in="SourceGraphic" in2="soft" scale="14" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs></svg>
+  <div class="shell">
+    <div class="env" aria-hidden="true"><i class="orb orb-blue"></i><i class="orb orb-teal"></i><i class="orb orb-coral"></i><i class="env-sheen"></i></div>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark"><img src="assets/lingo-logo.png" alt=""></span>
+        <b>Lingo</b>
+      </div>
+      <button id="sessionButton" class="icon-button session-button" type="button" aria-label="Session" title="Session dashboard">Session</button>
+      <button id="settingsButton" class="icon-button" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+      </button>
+    </header>
+
+    <main>
+      <section class="status-line" aria-live="polite">
+        <span id="statusDot" class="status-dot"></span>
+        <b id="statusText">Ready</b>
+        <small id="languageBadge">Auto → EN</small>
+      </section>
+
+      <section id="updateNotice" class="notice" role="status" aria-live="polite" hidden>
+        <div><b id="updateTitle"></b><p id="updateMessage"></p></div>
+        <div class="notice-actions">
+          <button id="updateButton" type="button" hidden></button>
+          <a id="whatsNewLink" href="https://github.com/msmahdinejad/avorythm/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer" hidden>What's new ↗</a>
+          <button id="dismissUpdate" type="button" class="quiet">Dismiss</button>
+        </div>
+      </section>
+
+      <section id="setupNotice" class="notice" hidden>
+        <div><b>Setup required</b><p id="setupMessage">Add your Gemini key in Settings.</p></div>
+        <button id="setupButton" type="button">Settings</button>
+      </section>
+
+      <button id="toggleButton" class="primary-button" type="button" disabled>
+        <span class="action-icon">▶</span>
+        <span class="action-text"><b>Start</b><small id="actionHint">Translate this tab</small></span>
+      </button>
+
+      <div id="downloadReady" class="success-message" hidden>Four files were saved to Downloads.</div>
+      <div id="errorMessage" class="error-message" role="alert" hidden></div>
+
+      <section class="card launch">
+        <label class="field" for="targetLanguage">
+          <span>Output language</span>
+          <span class="select-wrap">
+            <select id="targetLanguage"></select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </label>
+
+        <div class="segmented" id="modeSegmented" role="group" aria-label="Mode">
+          <span class="seg-pill" aria-hidden="true"></span>
+          <button type="button" data-mode="low-latency">On this page</button>
+          <button type="button" data-mode="synchronized">Synchronized</button>
+        </div>
+        <p class="mode-help" id="modeHelp"></p>
+
+        <div class="buffer-block" id="bufferBlock" hidden>
+          <div class="buffer-row">
+            <span class="buffer-label">Buffer</span>
+            <div class="buffer-chips" id="bufferChips" role="group" aria-label="Buffer">
+              <button type="button" class="buffer-chip" data-buffer="30" aria-pressed="false">30s</button>
+              <button type="button" class="buffer-chip" data-buffer="60" aria-pressed="true" title="Recommended">1m<i class="rec-dot"></i></button>
+              <button type="button" class="buffer-chip" data-buffer="120" aria-pressed="false">2m</button>
+              <button type="button" class="buffer-chip" data-buffer="180" aria-pressed="false">3m</button>
+              <button type="button" class="buffer-chip" data-buffer="240" aria-pressed="false">4m</button>
+              <button type="button" class="buffer-chip" data-buffer="300" aria-pressed="false">5m</button>
+            </div>
+          </div>
+          <button id="perfectionButton" class="perfection-row" type="button" aria-pressed="false" title="Whisper precise timing, 1 minute buffer">
+            <span class="perf-text"><b id="perfectionTitle">Perfection</b><small>Whisper timing · exact moment</small></span>
+            <span class="switch" aria-hidden="true"><i></i></span>
+          </button>
+        </div>
+
+        <div class="quick-row" id="quickRow">
+          <button id="quickSetupButton" class="text-button" type="button">⚡ Quick setup</button>
+          <span class="mode-help" id="quickSetupStatus" aria-live="polite"></span>
+        </div>
+      </section>
+
+      <section class="card" id="styleCard">
+        <h2>Caption style <span class="status" id="presetStatus"></span></h2>
+        <div class="presets" id="presetGrid"></div>
+        <button type="button" id="moreStyles" class="wide-btn" hidden>More styles</button>
+        <div class="segmented small" id="langSegmented" role="group" aria-label="Caption lines">
+          <span class="seg-pill" aria-hidden="true"></span>
+          <button type="button" id="langOutput">Output only</button>
+          <button type="button" id="langBoth">Original + Output</button>
+        </div>
+      </section>
+
+      <section class="card stageWrap" id="stageCard">
+        <h2>Position</h2>
+        <div class="stage scene-day" id="stage" aria-label="Caption position">
+          <div class="scene" aria-hidden="true"><i class="s-orb s1"></i><i class="s-orb s2"></i><i class="s-orb s3"></i><i class="s-sheen"></i></div>
+          <video class="stage-video" id="previewVideo" autoplay muted loop playsinline preload="auto" src="assets/preview.mp4" aria-hidden="true"></video>
+          <div class="chrome"><div class="play"></div><div class="time">0:04 / 0:10</div><div class="hd">HD</div><div class="bar"><i></i></div></div>
+          <div class="guide v" style="left:33.333%"></div><div class="guide v" style="left:50%"></div><div class="guide v" style="left:66.667%"></div>
+          <div class="guide h" style="top:33.333%"></div><div class="guide h" style="top:50%"></div><div class="guide h" style="top:66.667%"></div>
+          <div class="box" id="previewBox" tabindex="0" aria-label="Drag caption or use arrow keys">
+            <p id="previewSource">Original line appears here</p>
+            <p id="previewText">Output line appears here</p>
+          </div>
+          <div class="posLabel" id="posLabel"></div>
+        </div>
+        <div class="stageBtns">
+          <button type="button" id="sceneBtn">Day scene</button>
+          <button type="button" id="demoBtn">Demo</button>
+          <button type="button" id="resetPos">Reset</button>
+        </div>
+        <div class="warn" id="warn"></div>
+        <div class="row"><label for="position">Placement</label>
+          <span class="select-wrap grow">
+            <select id="position">
+              <option value="auto-video">Below video (auto)</option>
+              <option value="video-relative">My spot (inside video)</option>
+              <option value="bottom-center">Bottom center</option>
+              <option value="bottom-left">Bottom left</option>
+              <option value="bottom-right">Bottom right</option>
+              <option value="top-center">Top center</option>
+              <option value="top-left">Top left</option>
+              <option value="top-right">Top right</option>
+              <option value="custom">Dragged spot (screen)</option>
+            </select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </div>
+      </section>
+
+      <section class="card output-summary">
+        <div class="section-title"><span><b>Output</b><small id="outputCount"></small></span><button id="editOutputButton" type="button">Edit</button></div>
+        <div id="outputChips" class="output-rows" aria-live="polite"></div>
+      </section>
+
+      <section class="card">
+        <h2>Appearance</h2>
+        <div class="row"><label for="textSize">Caption size</label><input type="range" id="textSize" min="12" max="40" step="1" value="19"><span class="val" id="textSizeVal"></span></div>
+        <div class="row"><label for="autoScale">Auto-size with video</label><input type="checkbox" id="autoScale" checked></div>
+        <div class="row"><label for="textColor">Text color</label><input type="color" id="textColor" value="#ffffff"></div>
+        <div class="swatches" id="swatches"></div>
+        <div class="row"><label for="outline">Outline</label>
+          <span class="select-wrap">
+            <select id="outline">
+              <option value="none">None</option>
+              <option value="shadow">Shadow only</option>
+              <option value="light" selected>Light outline</option>
+              <option value="strong">Strong outline</option>
+              <option value="raised">Raised</option>
+              <option value="depressed">Depressed</option>
+            </select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </div>
+        <div class="row"><label for="bgOpacity">Background</label><input type="range" id="bgOpacity" min="0" max="80" step="5" value="0"><span class="val" id="bgOpacityVal"></span></div>
+        <div class="row"><label for="delayMs">Caption timing</label><input type="range" id="delayMs" min="-2000" max="5000" step="250" value="-750" title="Early · Live · Late"><span class="val" id="delayMsVal"></span></div>
+        <div class="row"><label for="holdMs">Caption hold</label><input type="range" id="holdMs" min="2" max="30" step="1" value="6"><span class="val" id="holdMsVal"></span></div>
+      </section>
+
+      <section class="card">
+        <details>
+          <summary>Advanced</summary>
+          <div class="row" id="rowSourceSize"><label for="sourceSize">Original size</label><input type="range" id="sourceSize" min="10" max="32" step="1" value="15"><span class="val" id="sourceSizeVal"></span></div>
+          <div class="row" id="rowSourceOpacity"><label for="sourceOpacity">Original opacity</label><input type="range" id="sourceOpacity" min="40" max="100" step="4" value="88"><span class="val" id="sourceOpacityVal"></span></div>
+          <div class="row" id="rowSourceOrder"><label for="sourceOrder">Original placement</label>
+            <span class="select-wrap"><select id="sourceOrder"><option value="source-top">Above output</option><option value="source-bottom">Below output</option></select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+          </div>
+          <div class="row"><label for="textOpacity">Text opacity</label><input type="range" id="textOpacity" min="50" max="100" step="5" value="100"><span class="val" id="textOpacityVal"></span></div>
+          <div class="row"><label for="outlineColor">Outline color</label><input type="color" id="outlineColor" value="#000000"></div>
+          <div class="row"><label for="bgColor">Background color</label><input type="color" id="bgColor" value="#000000"></div>
+          <div class="row"><label for="fontWeight">Font weight</label><input type="range" id="fontWeight" min="400" max="800" step="100" value="600"><span class="val" id="fontWeightVal"></span></div>
+          <div class="row"><label for="lineHeight">Line height</label><input type="range" id="lineHeight" min="1.1" max="1.8" step="0.05" value="1.35"><span class="val" id="lineHeightVal"></span></div>
+          <div class="row"><label for="fontFamily">Font</label>
+            <span class="select-wrap"><select id="fontFamily">
+              <option value="system">System</option>
+              <option value="bold">Bold sans</option>
+              <option value="serif">Serif</option>
+              <option value="rounded">Rounded</option>
+              <option value="mono">Monospace</option>
+              <option value="trebuchet">Trebuchet</option>
+            </select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+          </div>
+          <div class="row"><label for="align">Alignment</label>
+            <span class="select-wrap"><select id="align"><option value="center">Center</option><option value="left">Left</option><option value="right">Right</option></select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+          </div>
+          <div class="row"><label for="width">Caption width</label><input type="range" id="width" min="300" max="1600" step="50" value="1000"><span class="val" id="widthVal"></span></div>
+          <div class="row"><label for="bottom">Bottom offset</label><input type="range" id="bottom" min="0" max="300" step="5" value="40"><span class="val" id="bottomVal"></span></div>
+          <div class="row"><label for="bgPadding">Background padding</label><input type="range" id="bgPadding" min="0" max="30" step="2" value="12"><span class="val" id="bgPaddingVal"></span></div>
+          <div class="row"><label for="bgRadius">Corner radius</label><input type="range" id="bgRadius" min="0" max="20" step="2" value="6"><span class="val" id="bgRadiusVal"></span></div>
+          <div class="row"><label for="uppercase">Uppercase</label><input type="checkbox" id="uppercase"></div>
+          <div class="row"><label for="fade">Fade effect</label><input type="checkbox" id="fade"></div>
+          <div class="row"><label for="autoEmoji">Auto emoji</label><input type="checkbox" id="autoEmoji"></div>
+        </details>
+        <div class="stageBtns"><button type="button" id="resetAll">Reset caption defaults</button></div>
+      </section>
+
+      <p class="note">Drag the caption on the video, resize from its corner. Double-click resets it below the video.</p>
+    </main>
+
+    <footer>
+      <span id="privacyText">Audio goes only to Google Gemini after you start.</span>
+      <div><a id="helpLink" href="https://github.com/msmahdinejad/avorythm/blob/main/docs/HELP.md" target="_blank" rel="noreferrer">Guide ↗</a><a href="https://github.com/msmahdinejad/avorythm" target="_blank" rel="noreferrer">Project ↗</a></div>
+    </footer>
+  </div>
+  <div class="toast" id="toast"><span id="toastText"></span><button type="button" id="undoBtn">Undo</button></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
