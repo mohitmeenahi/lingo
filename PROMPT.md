@@ -91,8 +91,7 @@ cannot be early (caption exists only when Gemini sends it) — exact mode is how
   extraction, low-latency PCM rolling fallback. 152/152 node tests pass. NOT live-tested
   end-to-end in Brave on the failing site — that is the open problem (section 6).
 - Repo published public 13 Dec 2026: https://github.com/mohitmeenahi/lingo
-  NOTE: binary assets (icons/logo/preview.mp4/bg.jpg/fonts) are NOT in the repo snapshot;
-  code references them under assets/ and icons/. Add placeholders or ask user for them.
+  Binary assets (icons, logo, preview.mp4, bg.jpg) are in the repo under assets/ and icons/.
 
 ## 3. ARCHITECTURE / FILE MAP
 
@@ -281,7 +280,7 @@ missing, race commit logic, offscreen lifecycle.
    AC-3/Opus decode via WebCodecs, yt-dlp native-messaging optional rung, external subtitle
    DBs, live/DVR handling, YouTube-iframe embedUrl consumption, signed-URL refresh for DASH).
 4. Keep tests green (node --test *.test.mjs), add tests per rung, node --check all files.
-5. Restore binary assets into repo (icons/logo/preview/bg/fonts) so clone-and-load works.
+5. Verify clone-and-load works with the binary assets now in the repo.
 6. Verify Groq free-tier limits (reported cut 14 Dec 2026) and adapt chunking if needed.
 
 Be honest about hard limits (DRM etc.). No method should be left out.
