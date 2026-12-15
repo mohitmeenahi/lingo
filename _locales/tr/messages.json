@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — Yapay Zekâ ile Canlı Seslendirme ve Altyazı"
+    "message": "Lingo — Live AI Subtitles"
   },
   "appDescription": {
-    "message": "Seçtiğiniz sekme için yapay zekâ çevirisi: canlı seslendirme, iki dilli altyazılar ve senkronize oynatıcı."
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — Yapay Zekâ ile Canlı Seslendirme ve Altyazı"
+    "message": "Lingo — Live AI Subtitles"
   }
 }

@@ -5,131 +5,182 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="icons/icon32.png" type="image/png">
+  <link rel="stylesheet" href="skeuomorphic.css">
   <link rel="stylesheet" href="popup.css">
   <title>Lingo</title>
 </head>
 <body>
-  <svg class="svg-defs" aria-hidden="true" focusable="false"><defs>
-    <filter id="liquid-refraction" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.008 0.014" numOctaves="2" seed="7" result="noise"/>
-      <feGaussianBlur in="noise" stdDeviation="2" result="soft"/>
-      <feDisplacementMap in="SourceGraphic" in2="soft" scale="14" xChannelSelector="R" yChannelSelector="G"/>
-    </filter>
-  </defs></svg>
-  <div class="shell">
-    <div class="env" aria-hidden="true"><i class="orb orb-blue"></i><i class="orb orb-teal"></i><i class="orb orb-coral"></i><i class="env-sheen"></i></div>
-    <header class="topbar">
+  <div class="chassis">
+    <header class="topbar sk-panel" data-bevel>
       <div class="brand">
-        <span class="brand-mark"><img src="assets/lingo-logo.png" alt=""></span>
-        <b>Lingo</b>
+        <span class="brand-mark"><img src="assets/lingo-logo.png" alt="Lingo logo"></span>
+        <div class="brand-copy">
+          <b>Lingo</b>
+          <small>Studio Subtitles</small>
+        </div>
       </div>
-      <button id="sessionButton" class="icon-button session-button" type="button" aria-label="Session" title="Session dashboard">Session</button>
-      <button id="settingsButton" class="icon-button" type="button" aria-label="Settings" title="Settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
-      </button>
+      <div class="top-actions">
+        <button id="sessionButton" class="key-pill sk-key" type="button" aria-label="Session dashboard" title="Toggle live Session dashboard">
+          <i class="sk-led" id="sessionLed" aria-hidden="true"></i>
+          <span id="sessionPillText">Session</span>
+        </button>
+        <button id="settingsButton" class="key-icon sk-key" type="button" aria-label="Settings" title="Toggle Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
     </header>
 
-    <main>
-      <section class="status-line" aria-live="polite">
-        <span id="statusDot" class="status-dot"></span>
-        <b id="statusText">Ready</b>
-        <small id="languageBadge">Auto → EN</small>
-      </section>
+    <main id="mainView" class="deck-flow">
+      <!-- Status & Auto/Target Language Meter + Exact Hardware Switch -->
+      <section class="status-meter sk-well" aria-live="polite">
+        <div class="status-readout">
+          <span id="statusDot" class="status-dot sk-led"></span>
+          <b id="statusText">Ready</b>
+        </div>
 
-      <section id="updateNotice" class="notice" role="status" aria-live="polite" hidden>
-        <div><b id="updateTitle"></b><p id="updateMessage"></p></div>
-        <div class="notice-actions">
-          <button id="updateButton" type="button" hidden></button>
-          <a id="whatsNewLink" href="https://github.com/msmahdinejad/avorythm/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer" hidden>What's new ↗</a>
-          <button id="dismissUpdate" type="button" class="quiet">Dismiss</button>
+        <div class="lang-well" title="Automatic input detection to selected output language">
+          <span class="lang-half src static">
+            <small id="sourceModeBadge">Auto</small>
+          </span>
+          <span class="lang-arrow" aria-hidden="true">→</span>
+          <span class="lang-half dst" id="languagePill" title="Output language (click to change)">
+            <small id="targetLangBadge">EN</small>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            <select id="targetLanguage" aria-label="Output language"></select>
+          </span>
+          <small id="languageBadge" class="sr-only">Auto → EN</small>
+        </div>
+
+        <div class="exact-cluster">
+          <button id="exactPrepToggle" class="exact-toggle-pill on" type="button" role="switch" aria-checked="true" title="Toggle background Exact audio download (2m → 5m → 10m)">
+            <span>Exact</span>
+            <span class="exact-toggle-switch" aria-hidden="true"><i></i></span>
+          </button>
+          <div class="exact-info-wrap">
+            <button id="exactInfoBtn" class="exact-info-btn sk-key" type="button" aria-label="How Exact mode works" aria-describedby="exactInfoPop">i</button>
+            <div id="exactInfoPop" class="exact-info-pop sk-panel" role="tooltip">
+              <b>Exact Captions</b>
+              <ul>
+                <li>🚀 Live captions start with zero wait</li>
+                <li>🎧 Extracts audio-only in 2m → 5m → 10m chunks</li>
+                <li>🎯 Hands off cleanly once 60s buffer is ready</li>
+                <li>💾 Saves up to 1,000 tracks for instant replay</li>
+              </ul>
+              <span class="exact-info-cta">Click <b>i</b> for full guide</span>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section id="setupNotice" class="notice" hidden>
-        <div><b>Setup required</b><p id="setupMessage">Add your Gemini key in Settings.</p></div>
-        <button id="setupButton" type="button">Settings</button>
-      </section>
-
-      <button id="toggleButton" class="primary-button" type="button" disabled>
-        <span class="action-icon">▶</span>
+      <!-- Tactile Raised Hardware Start/Stop Key (stays orange while active/stopping, even on hover) -->
+      <button id="toggleButton" class="primary-button sk-sheen" type="button" disabled>
+        <span class="sk-sweep" aria-hidden="true"></span>
+        <span class="action-icon" id="actionIconWrap" aria-hidden="true">
+          <svg id="actionIconPlay" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M7.5 5.25a1 1 0 0 1 1.5-.86l11 6.75a1 1 0 0 1 0 1.72l-11 6.75a1 1 0 0 1-1.5-.86V5.25Z"/></svg>
+          <svg id="actionIconStop" viewBox="0 0 24 24" fill="currentColor" width="15" height="15" hidden><rect x="5" y="5" width="14" height="14" rx="3"/></svg>
+        </span>
         <span class="action-text"><b>Start</b><small id="actionHint">Translate this tab</small></span>
       </button>
 
-      <div id="downloadReady" class="success-message" hidden>Four files were saved to Downloads.</div>
+      <!-- Single Non-Stacking Notice Slot -->
+      <section id="setupNotice" class="notice compact-notice" hidden>
+        <div class="notice-copy"><b>Setup required</b><p id="setupMessage">Add your Gemini key in Settings.</p></div>
+        <button id="setupButton" class="sk-key" type="button">Settings</button>
+      </section>
       <div id="errorMessage" class="error-message" role="alert" hidden></div>
-
-      <section class="card launch">
-        <label class="field" for="targetLanguage">
-          <span>Output language</span>
-          <span class="select-wrap">
-            <select id="targetLanguage"></select>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </span>
-        </label>
-
-        <div class="segmented" id="modeSegmented" role="group" aria-label="Mode">
-          <span class="seg-pill" aria-hidden="true"></span>
-          <button type="button" data-mode="low-latency">On this page</button>
-          <button type="button" data-mode="synchronized">Synchronized</button>
+      <section id="exactUnlockNotice" class="notice compact-notice exact-unlock" role="status" aria-live="polite" hidden>
+        <div class="notice-copy">
+          <b id="exactUnlockTitle">Unlock background audio</b>
+          <p id="exactUnlockMessage">Live captions run now; add your Groq key for third-party audio download.</p>
         </div>
-        <p class="mode-help" id="modeHelp"></p>
+        <div class="notice-actions">
+          <button id="exactUnlockButton" class="sk-key" type="button">Settings</button>
+          <button id="dismissExactUnlock" type="button" class="quiet">Dismiss</button>
+        </div>
+      </section>
+      <section id="updateNotice" class="notice compact-notice" role="status" aria-live="polite" hidden>
+        <div class="notice-copy"><b id="updateTitle"></b><p id="updateMessage"></p></div>
+        <div class="notice-actions">
+          <button id="updateButton" class="sk-key" type="button" hidden></button>
+          <a id="whatsNewLink" href="https://github.com/mohitmeenahi/lingo" target="_blank" rel="noreferrer" hidden>What's new</a>
+          <button id="dismissUpdate" type="button" class="quiet">Dismiss</button>
+        </div>
+      </section>
+      <div id="downloadReady" class="success-message" hidden>Four files were saved to Downloads.</div>
 
-        <div class="buffer-block" id="bufferBlock" hidden>
-          <div class="buffer-row">
-            <span class="buffer-label">Buffer</span>
-            <div class="buffer-chips" id="bufferChips" role="group" aria-label="Buffer">
-              <button type="button" class="buffer-chip" data-buffer="30" aria-pressed="false">30s</button>
-              <button type="button" class="buffer-chip" data-buffer="60" aria-pressed="true" title="Recommended">1m<i class="rec-dot"></i></button>
-              <button type="button" class="buffer-chip" data-buffer="120" aria-pressed="false">2m</button>
-              <button type="button" class="buffer-chip" data-buffer="180" aria-pressed="false">3m</button>
-              <button type="button" class="buffer-chip" data-buffer="240" aria-pressed="false">4m</button>
-              <button type="button" class="buffer-chip" data-buffer="300" aria-pressed="false">5m</button>
+      <!-- 01. Output Mix & Precision Timing Bay -->
+      <section class="rack-bay sk-panel" data-bevel id="mixCard">
+        <div class="rack-head">
+          <span class="sk-legend">Output &amp; sync</span>
+          <div class="rack-head-right">
+            <span class="counter-badge sk-well tabular-nums" id="outputCount">2 on</span>
+          </div>
+        </div>
+
+        <div id="outputChips" class="channel-bank" aria-live="polite"></div>
+        <div class="voice-feedback" id="voiceCardError" role="status" aria-live="polite" hidden></div>
+
+        <div class="milled-divider"></div>
+
+        <div class="sync-stack">
+          <div class="row sync-row">
+            <div class="sync-label-group">
+              <label for="autoSync">AI auto-sync</label>
+              <span id="autoSyncBadge" class="ai-drift-badge sk-well" title="AI controls timing alignment automatically; locks manual timing slider">Active</span>
             </div>
+            <input type="checkbox" id="autoSync" class="sk-switch" checked title="When ON, AI controls caption timing automatically and holds manual Timing">
           </div>
-          <button id="perfectionButton" class="perfection-row" type="button" aria-pressed="false" title="Whisper precise timing, 1 minute buffer">
-            <span class="perf-text"><b id="perfectionTitle">Perfection</b><small>Whisper timing · exact moment</small></span>
-            <span class="switch" aria-hidden="true"><i></i></span>
-          </button>
-        </div>
-
-        <div class="quick-row" id="quickRow">
-          <button id="quickSetupButton" class="text-button" type="button">⚡ Quick setup</button>
-          <span class="mode-help" id="quickSetupStatus" aria-live="polite"></span>
+          <div class="row timing-row" id="delayMsRow">
+            <label for="delayMs">Timing</label>
+            <input type="range" id="delayMs" min="-5000" max="5000" step="250" value="-750" title="Timing offset (-5s early to +5s late) · double-click to reset to -0.75s">
+            <span class="val tabular-nums" id="delayMsVal">-0.75s</span>
+            <button type="button" id="resetDelayBtn" class="mini-reset-key sk-key" title="Reset timing to -0.75s" aria-label="Reset timing to -0.75s">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="11" height="11" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+          </div>
         </div>
       </section>
 
-      <section class="card" id="styleCard">
-        <h2>Caption style <span class="status" id="presetStatus"></span></h2>
-        <div class="presets" id="presetGrid"></div>
-        <button type="button" id="moreStyles" class="wide-btn" hidden>More styles</button>
-        <div class="segmented small" id="langSegmented" role="group" aria-label="Caption lines">
-          <span class="seg-pill" aria-hidden="true"></span>
-          <button type="button" id="langOutput">Output only</button>
-          <button type="button" id="langBoth">Original + Output</button>
+      <!-- 02. Inline Scrollable Caption Style Deck (Horizontal Right-Swipe + Live Moving Captions) -->
+      <section class="rack-bay sk-panel" data-bevel id="styleCard">
+        <div class="rack-head">
+          <span class="sk-legend">Caption style</span>
+          <div class="rack-head-right">
+            <span class="status-readout-sm" id="presetStatus">Normal</span>
+            <span class="swipe-cue" aria-hidden="true">Swipe →</span>
+          </div>
         </div>
+        <div class="presets sk-well" id="presetGrid" aria-label="Caption style presets (scroll horizontally)"></div>
       </section>
 
-      <section class="card stageWrap" id="stageCard">
-        <h2>Position</h2>
-        <div class="stage scene-day" id="stage" aria-label="Caption position">
-          <div class="scene" aria-hidden="true"><i class="s-orb s1"></i><i class="s-orb s2"></i><i class="s-orb s3"></i><i class="s-sheen"></i></div>
-          <video class="stage-video" id="previewVideo" autoplay muted loop playsinline preload="auto" src="assets/preview.mp4" aria-hidden="true"></video>
-          <div class="chrome"><div class="play"></div><div class="time">0:04 / 0:10</div><div class="hd">HD</div><div class="bar"><i></i></div></div>
-          <div class="guide v" style="left:33.333%"></div><div class="guide v" style="left:50%"></div><div class="guide v" style="left:66.667%"></div>
-          <div class="guide h" style="top:33.333%"></div><div class="guide h" style="top:50%"></div><div class="guide h" style="top:66.667%"></div>
-          <div class="box" id="previewBox" tabindex="0" aria-label="Drag caption or use arrow keys">
-            <p id="previewSource">Original line appears here</p>
-            <p id="previewText">Output line appears here</p>
+      <!-- 03. Inline Scrollable 16:9 Video Position Monitor -->
+      <section class="rack-bay sk-panel" data-bevel id="stageCard">
+        <div class="rack-head">
+          <span class="sk-legend">Position</span>
+          <div class="stage-mini-tools">
+            <button type="button" class="mini-key sk-key" id="demoBtn">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="10" height="10" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.5-.86l11 6.75a1 1 0 0 1 0 1.72l-11 6.75a1 1 0 0 1-1.5-.86V5.25Z"/></svg>
+              <span>Preview</span>
+            </button>
+            <button type="button" class="mini-key sk-key" id="resetPos">Reset spot</button>
           </div>
-          <div class="posLabel" id="posLabel"></div>
         </div>
-        <div class="stageBtns">
-          <button type="button" id="sceneBtn">Day scene</button>
-          <button type="button" id="demoBtn">Demo</button>
-          <button type="button" id="resetPos">Reset</button>
+        <div class="monitor-bezel sk-well">
+          <div class="stage scene-day" id="stage" aria-label="Caption position">
+            <div class="scene" aria-hidden="true"><i class="s-orb s1"></i><i class="s-orb s2"></i><i class="s-orb s3"></i></div>
+            <video class="stage-video" id="previewVideo" autoplay muted loop playsinline preload="auto" src="assets/preview.mp4" data-src="assets/preview.mp4" aria-hidden="true"></video>
+            <div class="chrome"><div class="play"></div><div class="time tabular-nums" id="previewTime">0:00 / 1:00</div><div class="hd">HD</div><div class="bar"><i></i></div></div>
+            <div class="guide v" style="left:33.333%"></div><div class="guide v" style="left:50%"></div><div class="guide v" style="left:66.667%"></div>
+            <div class="guide h" style="top:33.333%"></div><div class="guide h" style="top:50%"></div><div class="guide h" style="top:66.667%"></div>
+            <div class="box" id="previewBox" tabindex="0" aria-label="Drag caption or use arrow keys">
+              <p id="previewSource">Original line appears here</p>
+              <p id="previewText">Output line appears here</p>
+            </div>
+            <div class="posLabel" id="posLabel"></div>
+          </div>
         </div>
         <div class="warn" id="warn"></div>
-        <div class="row"><label for="position">Placement</label>
+        <div class="row placement-row"><label for="position">Placement</label>
           <span class="select-wrap grow">
             <select id="position">
               <option value="auto-video">Below video (auto)</option>
@@ -147,49 +198,47 @@
         </div>
       </section>
 
-      <section class="card output-summary">
-        <div class="section-title"><span><b>Output</b><small id="outputCount"></small></span><button id="editOutputButton" type="button">Edit</button></div>
-        <div id="outputChips" class="output-rows" aria-live="polite"></div>
-      </section>
-
-      <section class="card">
-        <h2>Appearance</h2>
-        <div class="row"><label for="textSize">Caption size</label><input type="range" id="textSize" min="12" max="40" step="1" value="19"><span class="val" id="textSizeVal"></span></div>
-        <div class="row"><label for="autoScale">Auto-size with video</label><input type="checkbox" id="autoScale" checked></div>
-        <div class="row"><label for="textColor">Text color</label><input type="color" id="textColor" value="#ffffff"></div>
-        <div class="swatches" id="swatches"></div>
-        <div class="row"><label for="outline">Outline</label>
-          <span class="select-wrap">
-            <select id="outline">
-              <option value="none">None</option>
-              <option value="shadow">Shadow only</option>
-              <option value="light" selected>Light outline</option>
-              <option value="strong">Strong outline</option>
-              <option value="raised">Raised</option>
-              <option value="depressed">Depressed</option>
-            </select>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </span>
-        </div>
-        <div class="row"><label for="bgOpacity">Background</label><input type="range" id="bgOpacity" min="0" max="80" step="5" value="0"><span class="val" id="bgOpacityVal"></span></div>
-        <div class="row"><label for="delayMs">Caption timing</label><input type="range" id="delayMs" min="-2000" max="5000" step="250" value="-750" title="Early · Live · Late"><span class="val" id="delayMsVal"></span></div>
-        <div class="row"><label for="holdMs">Caption hold</label><input type="range" id="holdMs" min="2" max="30" step="1" value="6"><span class="val" id="holdMsVal"></span></div>
-      </section>
-
-      <section class="card">
-        <details>
-          <summary>Advanced</summary>
-          <div class="row" id="rowSourceSize"><label for="sourceSize">Original size</label><input type="range" id="sourceSize" min="10" max="32" step="1" value="15"><span class="val" id="sourceSizeVal"></span></div>
-          <div class="row" id="rowSourceOpacity"><label for="sourceOpacity">Original opacity</label><input type="range" id="sourceOpacity" min="40" max="100" step="4" value="88"><span class="val" id="sourceOpacityVal"></span></div>
-          <div class="row" id="rowSourceOrder"><label for="sourceOrder">Original placement</label>
+      <!-- 04. Collapsible Typography Rack -->
+      <section class="rack-bay sk-panel" data-bevel>
+        <details id="typographyDetails">
+          <summary>
+            <span class="sk-legend">Typography &amp; fine-tuning</span>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </summary>
+          <div class="adv-reset-row">
+            <span class="hint-sm">Font, outline, shadow &amp; padding</span>
+            <button type="button" id="resetAll" class="mini-key sk-key">Reset style</button>
+          </div>
+          <div class="row"><label for="textSize">Caption size</label><input type="range" id="textSize" min="12" max="40" step="1" value="19"><span class="val tabular-nums" id="textSizeVal"></span></div>
+          <div class="row"><label for="autoScale">Auto-size with video</label><input type="checkbox" id="autoScale" class="sk-switch" checked></div>
+          <div class="row"><label for="textColor">Text color</label><input type="color" id="textColor" value="#ffffff"></div>
+          <div class="swatches" id="swatches"></div>
+          <div class="row"><label for="outline">Outline</label>
+            <span class="select-wrap">
+              <select id="outline">
+                <option value="none">None</option>
+                <option value="shadow">Shadow only</option>
+                <option value="light" selected>Light outline</option>
+                <option value="strong">Strong outline</option>
+                <option value="raised">Raised</option>
+                <option value="depressed">Depressed</option>
+              </select>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </span>
+          </div>
+          <div class="row"><label for="bgOpacity">Background</label><input type="range" id="bgOpacity" min="0" max="80" step="5" value="0"><span class="val tabular-nums" id="bgOpacityVal"></span></div>
+          <div class="row"><label for="holdMs">Caption hold</label><input type="range" id="holdMs" min="2" max="30" step="1" value="6"><span class="val tabular-nums" id="holdMsVal"></span></div>
+          <div class="row" id="rowSourceSize" hidden><label for="sourceSize">Original size</label><input type="range" id="sourceSize" min="10" max="32" step="1" value="15"><span class="val tabular-nums" id="sourceSizeVal"></span></div>
+          <div class="row" id="rowSourceOpacity" hidden><label for="sourceOpacity">Original opacity</label><input type="range" id="sourceOpacity" min="40" max="100" step="4" value="88"><span class="val tabular-nums" id="sourceOpacityVal"></span></div>
+          <div class="row" id="rowSourceOrder" hidden><label for="sourceOrder">Original placement</label>
             <span class="select-wrap"><select id="sourceOrder"><option value="source-top">Above output</option><option value="source-bottom">Below output</option></select>
             <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
           </div>
-          <div class="row"><label for="textOpacity">Text opacity</label><input type="range" id="textOpacity" min="50" max="100" step="5" value="100"><span class="val" id="textOpacityVal"></span></div>
+          <div class="row"><label for="textOpacity">Text opacity</label><input type="range" id="textOpacity" min="50" max="100" step="5" value="100"><span class="val tabular-nums" id="textOpacityVal"></span></div>
           <div class="row"><label for="outlineColor">Outline color</label><input type="color" id="outlineColor" value="#000000"></div>
           <div class="row"><label for="bgColor">Background color</label><input type="color" id="bgColor" value="#000000"></div>
-          <div class="row"><label for="fontWeight">Font weight</label><input type="range" id="fontWeight" min="400" max="800" step="100" value="600"><span class="val" id="fontWeightVal"></span></div>
-          <div class="row"><label for="lineHeight">Line height</label><input type="range" id="lineHeight" min="1.1" max="1.8" step="0.05" value="1.35"><span class="val" id="lineHeightVal"></span></div>
+          <div class="row"><label for="fontWeight">Font weight</label><input type="range" id="fontWeight" min="400" max="800" step="100" value="600"><span class="val tabular-nums" id="fontWeightVal"></span></div>
+          <div class="row"><label for="lineHeight">Line height</label><input type="range" id="lineHeight" min="1.1" max="1.8" step="0.05" value="1.35"><span class="val tabular-nums" id="lineHeightVal"></span></div>
           <div class="row"><label for="fontFamily">Font</label>
             <span class="select-wrap"><select id="fontFamily">
               <option value="system">System</option>
@@ -205,26 +254,223 @@
             <span class="select-wrap"><select id="align"><option value="center">Center</option><option value="left">Left</option><option value="right">Right</option></select>
             <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
           </div>
-          <div class="row"><label for="width">Caption width</label><input type="range" id="width" min="300" max="1600" step="50" value="1000"><span class="val" id="widthVal"></span></div>
-          <div class="row"><label for="bottom">Bottom offset</label><input type="range" id="bottom" min="0" max="300" step="5" value="40"><span class="val" id="bottomVal"></span></div>
-          <div class="row"><label for="bgPadding">Background padding</label><input type="range" id="bgPadding" min="0" max="30" step="2" value="12"><span class="val" id="bgPaddingVal"></span></div>
-          <div class="row"><label for="bgRadius">Corner radius</label><input type="range" id="bgRadius" min="0" max="20" step="2" value="6"><span class="val" id="bgRadiusVal"></span></div>
-          <div class="row"><label for="uppercase">Uppercase</label><input type="checkbox" id="uppercase"></div>
-          <div class="row"><label for="fade">Fade effect</label><input type="checkbox" id="fade"></div>
-          <div class="row"><label for="autoEmoji">Auto emoji</label><input type="checkbox" id="autoEmoji"></div>
+          <div class="row"><label for="width">Caption width</label><input type="range" id="width" min="300" max="1600" step="50" value="1000"><span class="val tabular-nums" id="widthVal"></span></div>
+          <div class="row"><label for="bottom">Bottom offset</label><input type="range" id="bottom" min="0" max="300" step="5" value="40"><span class="val tabular-nums" id="bottomVal"></span></div>
+          <div class="row"><label for="bgPadding">Background padding</label><input type="range" id="bgPadding" min="0" max="30" step="2" value="12"><span class="val tabular-nums" id="bgPaddingVal"></span></div>
+          <div class="row"><label for="bgRadius">Corner radius</label><input type="range" id="bgRadius" min="0" max="20" step="2" value="6"><span class="val tabular-nums" id="bgRadiusVal"></span></div>
+          <div class="row"><label for="uppercase">Uppercase</label><input type="checkbox" id="uppercase" class="sk-switch"></div>
+          <div class="row"><label for="fade">Fade effect</label><input type="checkbox" id="fade" class="sk-switch"></div>
+          <div class="row"><label for="autoEmoji">Auto emoji</label><input type="checkbox" id="autoEmoji" class="sk-switch"></div>
         </details>
-        <div class="stageBtns"><button type="button" id="resetAll">Reset caption defaults</button></div>
       </section>
-
-      <p class="note">Drag the caption on the video, resize from its corner. Double-click resets it below the video.</p>
     </main>
 
+    <!-- In-Popup Complete Settings View (Everything in One Console) -->
+    <section id="settingsView" class="subview" aria-label="Settings" hidden>
+      <div class="subview-head">
+        <button id="backFromSettings" class="back-pill sk-key" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span>Back</span>
+        </button>
+        <b>All Settings</b>
+        <span class="subview-spacer" aria-hidden="true"></span>
+      </div>
+      <div id="inSettingsMsg" class="voice-feedback" role="status" aria-live="polite" hidden></div>
+
+      <!-- 01. API Keys & Access -->
+      <div class="rack-bay settings-card sk-panel" data-bevel>
+        <div class="rack-head"><span class="sk-legend">01 · Gemini Key</span><span class="status-readout-sm" id="inGeminiStatus"></span></div>
+        <div class="key-input-row">
+          <input id="inGeminiKey" class="sk-well" type="password" autocomplete="off" spellcheck="false" aria-label="Gemini API key" placeholder="AIza...">
+          <button id="inSaveGemini" class="mini-primary" type="button">Save</button>
+          <button id="inClearGemini" class="mini-ghost sk-key" type="button">Clear</button>
+        </div>
+        <div class="row"><label for="inRememberGemini">Remember on this device</label><input type="checkbox" id="inRememberGemini" class="sk-switch" checked></div>
+        <div class="row"><label for="inGeminiConsent">Allow tab audio to Google Gemini</label><input type="checkbox" id="inGeminiConsent" class="sk-switch"></div>
+      </div>
+
+      <div class="rack-bay settings-card sk-panel" data-bevel>
+        <div class="rack-head"><span class="sk-legend">02 · Groq Key &amp; Access</span><span class="status-readout-sm" id="inGroqStatus"></span></div>
+        <div class="key-input-row">
+          <input id="inGroqKey" class="sk-well" type="password" autocomplete="off" spellcheck="false" aria-label="Groq API key" placeholder="gsk_...">
+          <button id="inSaveGroq" class="mini-primary" type="button">Save</button>
+          <button id="inClearGroq" class="mini-ghost sk-key" type="button">Clear</button>
+        </div>
+        <div class="row"><label for="inRememberGroq">Remember on this device</label><input type="checkbox" id="inRememberGroq" class="sk-switch" checked></div>
+        <div class="row"><label for="inGroqConsent">Allow audio chunks to Groq Whisper</label><input type="checkbox" id="inGroqConsent" class="sk-switch"></div>
+        <div class="row">
+          <label>Site &amp; Groq access</label>
+          <span class="status-readout-sm" id="inSiteAccessStatus">All sites allowed</span>
+          <button id="inOpenExtPerms" class="mini-ghost sk-key" type="button" hidden>Manage</button>
+        </div>
+      </div>
+
+      <!-- 03. Audio Mix & Dubbing Model -->
+      <div class="rack-bay settings-card sk-panel" data-bevel>
+        <div class="rack-head"><span class="sk-legend">03 · Audio &amp; Dubbing</span></div>
+        <div class="row"><label for="inOriginalVol">Original volume</label><input type="range" id="inOriginalVol" min="0" max="1.5" step="0.05" value="1"><span class="val tabular-nums" id="inOriginalVolVal">100%</span></div>
+        <div class="row"><label for="inDubVol">Dubbed volume</label><input type="range" id="inDubVol" min="0" max="1.5" step="0.05" value="1"><span class="val tabular-nums" id="inDubVolVal">100%</span></div>
+        <div class="row"><label for="inAutoDuck">Smart original-audio ducking</label><input type="checkbox" id="inAutoDuck" class="sk-switch" checked></div>
+        <div class="row"><label for="inVoiceModel">Voice AI engine</label>
+          <span class="select-wrap grow"><select id="inVoiceModel">
+            <option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option>
+            <option value="groq-orpheus-v1">Groq Orpheus v1 (Human)</option>
+            <option value="gemini-2.5-flash-preview-tts">Gemini 2.5 Studio HD</option>
+            <option value="gemini-3.8-live">Gemini 3.8 Live</option>
+            <option value="gemini-4-live">Gemini 4 Live</option>
+            <option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite</option>
+            <option value="gemini-2.5-pro-preview-tts">Gemini 2.5 Pro Studio</option>
+          </select>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        </div>
+        <div class="row"><label for="inVoiceName">Voice persona</label>
+          <div class="voice-inline-tools">
+            <span class="select-wrap grow"><select id="inVoiceName" aria-label="Dubbed voice persona"></select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+            <button id="inPreviewVoiceBtn" class="voice-play-btn" type="button" title="Listen to voice sample" aria-label="Listen to voice sample"><span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span></button>
+          </div>
+        </div>
+        <div class="row"><label for="inRecording">Save WAV + SRT on stop</label><input type="checkbox" id="inRecording" class="sk-switch"></div>
+      </div>
+
+      <!-- 04. Caption Behavior & Sync -->
+      <div class="rack-bay settings-card sk-panel" data-bevel>
+        <div class="rack-head"><span class="sk-legend">04 · Captions &amp; Engine</span></div>
+        <div class="row"><label for="inSubtitleMode">Display style</label>
+          <span class="select-wrap grow"><select id="inSubtitleMode">
+            <option value="scroll">Scrolling lines</option>
+            <option value="sentence">One sentence at a time</option>
+          </select>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        </div>
+        <div class="row"><label for="inSubtitleLines">Lines shown</label><input type="range" id="inSubtitleLines" min="1" max="6" step="1" value="3"><span class="val tabular-nums" id="inSubtitleLinesVal">3</span></div>
+        <div class="row"><label for="inExactPrep">Background Exact extraction</label><input type="checkbox" id="inExactPrep" class="sk-switch" checked></div>
+      </div>
+
+      <!-- 05. Companion Helper & Defaults -->
+      <div class="rack-bay settings-card sk-panel" data-bevel>
+        <div class="rack-head"><span class="sk-legend">05 · Companion &amp; System</span><span class="status-readout-sm" id="inNativeBadge">Optional</span></div>
+        <p class="hint-sm" id="inNativeStatus">Optional local yt-dlp + ffmpeg audio-only helper for blocked streams.</p>
+        <div class="inline-btn-pair">
+          <button id="inGrantNative" class="mini-key sk-key" type="button">Enable helper</button>
+          <button id="inTestNative" class="mini-key sk-key" type="button">Test</button>
+          <button id="inCopyNativeCmd" class="mini-key sk-key" type="button">Copy macOS cmd</button>
+        </div>
+        <div class="milled-divider"></div>
+        <div class="adv-reset-row">
+          <span class="hint-sm">Restore factory defaults cleanly</span>
+          <button id="inResetAllSettings" class="mini-key sk-key danger-key" type="button">Reset all</button>
+        </div>
+        <p class="hint-sm">Lingo v2.0 · Zero servers · Captions &amp; cached tracks stay on this device.</p>
+      </div>
+    </section>
+
+    <!-- In-Popup Live Session Dashboard (No Separate Window Required) -->
+    <section id="sessionView" class="subview" aria-label="Session dashboard" hidden>
+      <div class="subview-head">
+        <button id="backFromSession" class="back-pill sk-key" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          <span>Back</span>
+        </button>
+        <div class="session-head-mid">
+          <b>Session</b>
+          <span id="sLivePill" class="mini-status-tag sk-well"><i class="sk-led" id="sLiveDot"></i><span id="sLiveText">Idle</span></span>
+        </div>
+        <span class="subview-spacer" aria-hidden="true"></span>
+      </div>
+
+      <section id="sActionBanner" class="notice compact-notice" hidden>
+        <div class="notice-copy">
+          <b id="sActionTitle">Unlock background audio</b>
+          <p id="sActionText"></p>
+        </div>
+        <div class="notice-actions">
+          <button id="sActionBtn" class="sk-key" type="button">Allow &amp; Retry</button>
+        </div>
+      </section>
+
+      <div class="rack-bay sk-panel" data-bevel>
+        <div class="rack-head">
+          <span class="sk-legend">Current session</span>
+          <span id="sExactPhase" class="mini-phase sk-well">—</span>
+        </div>
+
+        <div id="sCurrentEmpty" class="empty-note">
+          No active session yet. Start Lingo on any video tab to watch 2m → 5m → 10m extraction and source failover live right here.
+        </div>
+
+        <div id="sCurrentBody" hidden>
+          <div id="sVideoTitle" class="s-video-title"></div>
+          <div class="s-progress sk-well" role="progressbar" aria-label="Exact preparation progress">
+            <i id="sProgressBar"></i>
+          </div>
+
+          <div class="s-stats-grid">
+            <div class="s-stat sk-well"><small>Status</small><b id="sStatStatus">—</b></div>
+            <div class="s-stat sk-well"><small>Source</small><b id="sStatSource">—</b></div>
+            <div class="s-stat sk-well"><small>Chunks</small><b id="sStatChunks">—</b></div>
+            <div class="s-stat sk-well"><small>Lead ahead</small><b id="sStatLead">—</b></div>
+            <div class="s-stat sk-well"><small>Coverage</small><b id="sStatCoverage">—</b></div>
+            <div class="s-stat sk-well"><small>Cues</small><b id="sStatCues">—</b></div>
+          </div>
+
+          <div id="sExactError" class="error-message" role="alert" hidden></div>
+
+          <div class="inline-btn-pair" style="margin-top:8px">
+            <button id="sRetryBtn" class="mini-key sk-key" type="button">Retry download</button>
+            <button id="sExportSrtBtn" class="mini-key sk-key" type="button" hidden>Download SRT</button>
+            <button id="sCopyDebugBtn" class="mini-key sk-key" type="button">Copy log</button>
+            <button id="sExportJsonBtn" class="mini-key sk-key" type="button">JSON</button>
+          </div>
+
+          <div id="sChunksPanel" class="s-sub-well sk-well" hidden>
+            <div class="rack-head" style="margin-bottom:6px">
+              <span class="sk-legend">Audio chunks</span>
+              <span id="sChunksMeta" class="hint-sm tabular-nums"></span>
+            </div>
+            <div id="sChunkGrid" class="s-chunk-grid"></div>
+          </div>
+
+          <div id="sDiagPanel" class="s-diag-line sk-well" hidden>
+            <span id="sDiagSummary" class="s-diag-text tabular-nums"></span>
+          </div>
+
+          <div class="s-attempts-wrap">
+            <div class="rack-head" style="margin-bottom:6px">
+              <span class="sk-legend">Source race</span>
+              <span id="sAttemptsSummary" class="hint-sm">—</span>
+            </div>
+            <ol id="sAttemptList" class="s-attempt-list"></ol>
+            <details id="sSkippedGroup" class="s-skipped" hidden>
+              <summary id="sSkippedSummary">Other absent sources</summary>
+              <ol id="sSkippedList" class="s-attempt-list"></ol>
+            </details>
+          </div>
+        </div>
+      </div>
+
+      <div class="rack-bay sk-panel" data-bevel>
+        <div class="rack-head">
+          <span class="sk-legend">Saved caption files</span>
+          <span id="sCacheSummary" class="status-readout-sm tabular-nums">0 files</span>
+        </div>
+        <div id="sCacheEmpty" class="empty-note">No saved files yet. Completed videos and 2-min live checkpoints appear here automatically.</div>
+        <ul id="sCacheList" class="s-cache-list"></ul>
+      </div>
+    </section>
+
     <footer>
-      <span id="privacyText">Audio goes only to Google Gemini after you start.</span>
-      <div><a id="helpLink" href="https://github.com/msmahdinejad/avorythm/blob/main/docs/HELP.md" target="_blank" rel="noreferrer">Guide ↗</a><a href="https://github.com/msmahdinejad/avorythm" target="_blank" rel="noreferrer">Project ↗</a></div>
+      <span id="privacyText">Local keys · Audio processed only when active</span>
+      <div class="footer-links">
+        <a id="helpLink" href="https://github.com/mohitmeenahi/lingo#readme" target="_blank" rel="noreferrer">Guide</a>
+        <button id="footerOptionsBtn" class="footer-link-btn" type="button">Settings</button>
+      </div>
     </footer>
   </div>
-  <div class="toast" id="toast"><span id="toastText"></span><button type="button" id="undoBtn">Undo</button></div>
+  <div class="toast sk-panel" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="undoBtn">Undo</button></div>
+  <script src="exact-engine.js"></script>
+  <script src="exact-failover.js"></script>
+  <script src="skeuomorphic.js"></script>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

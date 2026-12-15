@@ -192,7 +192,7 @@ function variantIsAudioOnly(v) {
 // both rank behind a true audio+video variant and behind an unknown-codec
 // variant (assumed muxed); within a tier the lowest bandwidth wins, which
 // minimises the video bytes downloaded only to be discarded.
-function selectMuxedVariant(master) {
+export function selectMuxedVariants(master) {
   const tier = (v) => {
     const hasVideo = Boolean(v.resolution) ||
       v.codecs.some((c) => VIDEO_CODEC_RE.test(c));
@@ -202,18 +202,22 @@ function selectMuxedVariant(master) {
     if (hasVideo && !v.audioGroup) return 2;             // audio codec unlisted
     return 3; // AUDIO-group (video-only playlist) or audio-only variant
   };
-  const muxed = master.variants.filter((v) => v.uri && !variantIsAudioOnly(v));
-  if (!muxed.length) return null;
-  const v = [...muxed].sort((a, b) => tier(a) - tier(b) ||
-    (a.averageBandwidth ?? a.bandwidth ?? Infinity) -
-    (b.averageBandwidth ?? b.bandwidth ?? Infinity))[0];
-  return {
-    kind: 'muxed-variant', uri: v.uri, groupId: v.audioGroup || '',
-    name: '', language: '', channels: null, codecs: v.codecs.join(','),
-    bitrateBps: v.averageBandwidth ?? v.bandwidth, bitrateExact: false,
-    warning: 'muxed rendition (allowMuxed): lowest variant; video bytes ' +
-      'downloaded only to be discarded during audio extraction, never uploaded',
-  };
+  const muxed = (master?.variants || []).filter((v) => v.uri && !variantIsAudioOnly(v));
+  return [...muxed]
+    .sort((a, b) => tier(a) - tier(b) ||
+      (a.averageBandwidth ?? a.bandwidth ?? Infinity) -
+      (b.averageBandwidth ?? b.bandwidth ?? Infinity))
+    .map((v) => ({
+      kind: 'muxed-variant', uri: v.uri, groupId: v.audioGroup || '',
+      name: '', language: '', channels: null, codecs: v.codecs.join(','),
+      bitrateBps: v.averageBandwidth ?? v.bandwidth, bitrateExact: false,
+      warning: 'muxed rendition (allowMuxed): lowest variant; video bytes ' +
+        'downloaded only to be discarded during audio extraction, never uploaded',
+    }));
+}
+
+function selectMuxedVariant(master) {
+  return selectMuxedVariants(master)[0] || null;
 }
 
 // Pick the lowest-bitrate audio rendition. Preference order:
@@ -349,7 +353,7 @@ export function parseMediaPlaylist(text, baseUrl) {
           iv: a.IV ? parseHexIv(a.IV) : null,
           keyFormat: a.KEYFORMAT || 'identity',
         };
-        if (currentKey.keyFormat !== 'identity') {
+        if (currentKey.keyFormat.toLowerCase() !== 'identity') {
           throw new ExactHlsError('drm_keyformat',
             `EXT-X-KEY KEYFORMAT=${currentKey.keyFormat} is DRM; refusing.`);
         }
@@ -425,14 +429,56 @@ function sequenceIv(sequence) {
 
 // ------------------------------------------------------- container sniffing
 
+// Scan up to maxScan bytes (after optional ID3 tag) for MPEG-TS 0x47 sync
+// cadence across 188 / 192 (M2TS) / 204 byte packets — handles CDNs that
+// prepend fake PNG/JPG/HTML/junk headers before TS packets inside segments.
+export function findTsSync(b, maxScan = 131072) {
+  if (!b || b.length < 188) return null;
+  const id3 = id3v2Length(b, 0);
+  const start = id3 > 0 && id3 < b.length ? id3 : 0;
+  for (const [size, rel] of [[188, 0], [192, 4], [204, 0]]) {
+    const off = start + rel;
+    if (b.length >= off + size * 2 + 1 &&
+        b[off] === 0x47 && b[off + size] === 0x47 &&
+        (b.length < off + size * 3 || b[off + size * 2] === 0x47)) {
+      return {packetSize: size, offset: off};
+    }
+  }
+  const limit = Math.min(maxScan, b.length - 377);
+  for (let i = start; i <= limit; i++) {
+    if (b[i] !== 0x47) continue;
+    for (const size of [188, 192, 204]) {
+      if (i + size * 2 >= b.length) continue;
+      if (b[i + size] === 0x47 && b[i + size * 2] === 0x47 &&
+          (i + size * 3 >= b.length || b[i + size * 3] === 0x47)) {
+        return {packetSize: size, offset: i};
+      }
+    }
+  }
+  if (b.length >= start + 188 && b[start] === 0x47) {
+    return {packetSize: 188, offset: start};
+  }
+  return null;
+}
+
 // Returns {container, hasVideo, hasAudio} from init/first-segment bytes.
 export function sniffContainer(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  if (b.length >= 8 && String.fromCharCode(...b.slice(4, 8)) === 'ftyp') {
-    return {container: 'fmp4', ...sniffMp4Handlers(b)};
+  if (b.length >= 8) {
+    const boxType = String.fromCharCode(b[4], b[5], b[6], b[7]);
+    if (boxType === 'ftyp') {
+      return {container: 'fmp4', ...sniffMp4Handlers(b)};
+    }
+    if (boxType === 'styp' || boxType === 'moov') {
+      const boxSize = b[0] * 2 ** 24 + b[1] * 2 ** 16 + b[2] * 2 ** 8 + b[3];
+      if (boxSize >= 8 && boxSize <= b.length) {
+        return {container: 'fmp4', ...sniffMp4Handlers(b)};
+      }
+    }
   }
-  if (b.length >= 188 && b[0] === 0x47 && (b.length < 376 || b[188] === 0x47)) {
-    return {container: 'ts', ...sniffTsStreams(b)};
+  const tsSync = findTsSync(b);
+  if (tsSync) {
+    return {container: 'ts', ...sniffTsStreams(b, tsSync.offset, tsSync.packetSize)};
   }
   if (b.length >= 2 && b[0] === 0xff && (b[1] & 0xf6) === 0xf0) {
     return {container: 'aac-adts', hasVideo: false, hasAudio: true};
@@ -486,11 +532,11 @@ function sniffMp4Handlers(b) {
 const TS_VIDEO_TYPES = new Set([0x01, 0x02, 0x10, 0x1b, 0x24, 0x42, 0xd1, 0xea]);
 const TS_AUDIO_TYPES = new Set([0x03, 0x04, 0x0f, 0x11, 0x81, 0x87, 0x06]);
 
-function sniffTsStreams(b) {
+function sniffTsStreams(b, startOffset = 0, packetSize = 188) {
   let hasVideo = false, hasAudio = false, pmtPid = null;
-  const packets = Math.min(Math.floor(b.length / 188), 200);
+  const packets = Math.min(Math.floor((b.length - startOffset) / packetSize), 200);
   for (let p = 0; p < packets; p++) {
-    const off = p * 188;
+    const off = startOffset + p * packetSize;
     if (b[off] !== 0x47) break;
     const pusi = (b[off + 1] & 0x40) !== 0;
     const pid = ((b[off + 1] & 0x1f) << 8) | b[off + 2];
@@ -661,6 +707,10 @@ function parseAudioSpecificConfig(br) {
   return config;
 }
 
+export function parseAudioSpecificConfigBytes(bytes) {
+  return parseAudioSpecificConfig(new BitReader(asBytes(bytes)));
+}
+
 function buildAudioSpecificConfig(config) {
   const w = new BitWriter();
   const writeAot = (aot) => {
@@ -671,7 +721,7 @@ function buildAudioSpecificConfig(config) {
   };
   writeAot(config.audioObjectType);
   writeRate(config.samplingFrequencyIndex, config.samplingFrequency);
-  w.write(config.channelConfiguration, 4);
+  w.write(config.channelConfiguration || 2, 4);
   if (config.sbrPresent) {
     writeRate(config.extensionSamplingFrequencyIndex,
       config.extensionSamplingFrequency);
@@ -1014,6 +1064,55 @@ export function parseMp3Frames(bytes) {
   };
 }
 
+// Parse Opus-in-MPEG-TS Access Units (ETSI TS 103 491 opus_control_header
+// 0x7F E0 + variable payload length + optional trims/ext -> raw Opus packet).
+export function parseOpusTsFrames(bytes) {
+  const b = asBytes(bytes);
+  const packets = [];
+  let pos = 0;
+  let durationSec = 0;
+  while (pos < b.length) {
+    if (b[pos] !== 0x7f || pos + 2 >= b.length || (b[pos + 1] & 0xe0) !== 0xe0) {
+      // Bare TOC or lost framing: search next control header sync.
+      let found = -1;
+      for (let j = pos + 1; j + 2 < b.length; j++) {
+        if (b[j] === 0x7f && (b[j + 1] & 0xe0) === 0xe0) { found = j; break; }
+      }
+      if (found === -1) break;
+      pos = found;
+    }
+    const flags = b[pos + 1];
+    const startTrimFlag = (flags & 0x10) !== 0;
+    const endTrimFlag = (flags & 0x08) !== 0;
+    const extFlag = (flags & 0x04) !== 0;
+    let p = pos + 2;
+    let payloadLen = 0;
+    while (p < b.length) {
+      const v = b[p++];
+      payloadLen += v;
+      if (v < 0xff) break;
+    }
+    if (startTrimFlag) p += 2;
+    if (endTrimFlag) p += 2;
+    if (extFlag && p < b.length) {
+      const extLen = b[p++];
+      p += extLen;
+    }
+    if (p + payloadLen > b.length || payloadLen === 0) break;
+    const packet = b.subarray(p, p + payloadLen);
+    packets.push(packet);
+    // Opus TOC byte bits 3..7 encode frame duration & count; 20ms is typical.
+    const frameCount = (packet[0] & 0x03) === 0 ? 1 : (packet[0] & 0x03) === 3 ? (packet[1] & 0x3f) : 2;
+    const cfg = packet[0] >> 3;
+    const msPerFrame = cfg < 12 ? [10, 20, 40, 60][cfg & 3]
+      : cfg < 16 ? (cfg & 1 ? 20 : 10)
+      : [2.5, 5, 10, 20][cfg & 3];
+    durationSec += (frameCount * msPerFrame) / 1000;
+    pos = p + payloadLen;
+  }
+  return {packets, durationSec};
+}
+
 // ------------------------------------------------------------- LATM parsing
 
 // StreamMuxConfig, single program/layer, audioMuxVersion 0 only (the
@@ -1187,19 +1286,19 @@ function parseDescriptors(b, start, end) {
 // chunk may start mid-stream); once a PID is identified as video its
 // buffered payload is dropped and no more is kept — video bytes are
 // never retained, let alone uploaded.
-export function demuxTsAudio(bytes) {
-  const b = asBytes(bytes);
-  let packetSize = 0, syncOffset = 0;
-  for (const [size, offset] of [[188, 0], [192, 4], [204, 0]]) {
-    if (b.length >= offset + size * 2 + 1 &&
-        b[offset] === 0x47 && b[offset + size] === 0x47 &&
-        (b.length < offset + size * 3 || b[offset + size * 2] === 0x47)) {
-      packetSize = size; syncOffset = offset; break;
-    }
+export function demuxTsAudio(bytes, opts = {}) {
+  const segList = Array.isArray(bytes)
+    ? bytes.flat(Infinity).map((item) => asBytes(item)).filter((item) => item.length)
+    : [asBytes(bytes)];
+  let firstSync = null;
+  for (const seg of segList) {
+    firstSync = findTsSync(seg);
+    if (firstSync) break;
   }
-  if (!packetSize) {
+  if (!firstSync) {
     throw new ExactHlsError('not_ts', 'No MPEG-TS sync pattern (188/192/204-byte packets)');
   }
+  const packetSize = firstSync.packetSize;
 
   const pmtPids = new Set();
   const streams = new Map(); // pid -> stream record
@@ -1207,6 +1306,7 @@ export function demuxTsAudio(bytes) {
   const pesState = new Map(); // pid -> current PES assembly
   const lastCc = new Map();
   const scrambledPids = new Set();
+  const discontinuityIndices = opts.discontinuityIndices instanceof Set ? opts.discontinuityIndices : null;
   let lostPackets = 0, duplicatePackets = 0, transportErrors = 0;
 
   const streamFor = (pid) => {
@@ -1223,6 +1323,7 @@ export function demuxTsAudio(bytes) {
   const parsePat = (section) => {
     const sectionLength = ((section[1] & 0x0f) << 8) | section[2];
     const end = Math.min(3 + sectionLength - 4, section.length);
+    pmtPids.clear();
     for (let q = 8; q + 4 <= end; q += 4) {
       const program = (section[q] << 8) | section[q + 1];
       if (program !== 0) pmtPids.add(((section[q + 2] & 0x1f) << 8) | section[q + 3]);
@@ -1354,41 +1455,61 @@ export function demuxTsAudio(bytes) {
     pes.rawParts = [];
   };
 
-  const packetCount = Math.floor((b.length - syncOffset) / packetSize);
-  for (let p = 0; p < packetCount; p++) {
-    const off = syncOffset + p * packetSize;
-    if (b[off] !== 0x47) continue; // resync by packet grid; grid is fixed
-    const tei = (b[off + 1] & 0x80) !== 0;
-    const pusi = (b[off + 1] & 0x40) !== 0;
-    const pid = ((b[off + 1] & 0x1f) << 8) | b[off + 2];
-    const scrambling = (b[off + 3] >> 6) & 3;
-    const adaptation = (b[off + 3] >> 4) & 3;
-    const cc = b[off + 3] & 0x0f;
-    if (pid === 0x1fff) continue; // null packets
-    if (tei) { transportErrors++; continue; }
-    if (scrambling !== 0) { scrambledPids.add(pid); continue; }
-    let payloadStart = off + 4;
-    let discontinuity = false;
-    if (adaptation & 2) {
-      const adaptationLength = b[off + 4];
-      if (adaptationLength > 0 && off + 5 < off + 188) {
-        discontinuity = (b[off + 5] & 0x80) !== 0;
+  for (let segIdx = 0; segIdx < segList.length; segIdx++) {
+    const b = segList[segIdx];
+    if (discontinuityIndices?.has(segIdx)) {
+      for (const pid of [...pesState.keys()]) flushPes(pid);
+      pmtPids.clear();
+      sectionBuffers.clear();
+      lastCc.clear();
+    }
+    const segSync = findTsSync(b);
+    if (!segSync) continue;
+    const segPacketSize = segSync.packetSize;
+    const segSeenPid = new Set();
+    let off = segSync.offset;
+    while (off + 188 <= b.length) {
+      if (b[off] !== 0x47) {
+        const resync = findTsSync(b.subarray(off), 131072);
+        if (!resync) break;
+        off += resync.offset;
+        if (off + 188 > b.length) break;
       }
-      payloadStart += 1 + adaptationLength;
+      const tei = (b[off + 1] & 0x80) !== 0;
+      const pusi = (b[off + 1] & 0x40) !== 0;
+      const pid = ((b[off + 1] & 0x1f) << 8) | b[off + 2];
+      const scrambling = (b[off + 3] >> 6) & 3;
+      const adaptation = (b[off + 3] >> 4) & 3;
+      const cc = b[off + 3] & 0x0f;
+      off += segPacketSize;
+      if (pid === 0x1fff) continue; // null packets
+      if (tei) { transportErrors++; continue; }
+      if (scrambling !== 0) { scrambledPids.add(pid); continue; }
+      const pktOff = off - segPacketSize;
+      let payloadStart = pktOff + 4;
+      let discontinuity = !segSeenPid.has(pid);
+      segSeenPid.add(pid);
+      if (adaptation & 2) {
+        const adaptationLength = b[pktOff + 4];
+        if (adaptationLength > 0 && pktOff + 5 < pktOff + 188) {
+          if ((b[pktOff + 5] & 0x80) !== 0) discontinuity = true;
+        }
+        payloadStart += 1 + adaptationLength;
+      }
+      if (!(adaptation & 1) || payloadStart >= pktOff + 188) continue;
+      // Continuity: duplicates dropped inside the same segment; segment
+      // boundaries and discontinuities legitimately reset the counter.
+      const prevCc = lastCc.get(pid);
+      if (prevCc !== undefined && !discontinuity) {
+        if (cc === prevCc) { duplicatePackets++; continue; }
+        const expected = (prevCc + 1) & 0x0f;
+        if (cc !== expected) lostPackets += (cc - expected + 16) & 0x0f;
+      }
+      lastCc.set(pid, cc);
+      const payload = b.subarray(payloadStart, pktOff + 188);
+      if (pid === 0 || pmtPids.has(pid)) feedSection(pid, payload, pusi);
+      else if (streamFor(pid).kind !== 'video') feedPes(pid, payload, pusi);
     }
-    if (!(adaptation & 1) || payloadStart >= off + 188) continue;
-    // Continuity: duplicates dropped, gaps counted (segment joins and
-    // discontinuities legitimately reset the counter).
-    const prevCc = lastCc.get(pid);
-    if (prevCc !== undefined && !discontinuity) {
-      if (cc === prevCc) { duplicatePackets++; continue; }
-      const expected = (prevCc + 1) & 0x0f;
-      if (cc !== expected) lostPackets += (cc - expected + 16) & 0x0f;
-    }
-    lastCc.set(pid, cc);
-    const payload = b.subarray(payloadStart, off + 188);
-    if (pid === 0 || pmtPids.has(pid)) feedSection(pid, payload, pusi);
-    else if (streamFor(pid).kind !== 'video') feedPes(pid, payload, pusi);
   }
   for (const pid of [...pesState.keys()]) flushPes(pid);
 
@@ -1406,9 +1527,336 @@ export function demuxTsAudio(bytes) {
   };
 }
 
+// Per-segment MPEG-TS PID filter: strips all video PID packets immediately
+// upon segment arrival, keeping only PAT, PMT, and non-video (audio) PIDs.
+export function stripMuxedTsSegment(input, tsState = {}, opts = {}) {
+  const b = asBytes(input);
+  if (opts.discontinuityBefore && tsState) {
+    tsState.pmtPids?.clear?.();
+    tsState.videoPids?.clear?.();
+    tsState.audioPids?.clear?.();
+    tsState.sectionBuffers?.clear?.();
+  }
+  const sync = findTsSync(b);
+  if (!sync) {
+    return {
+      bytes: b,
+      discardedBytes: 0,
+      audioSampleBytes: b.length,
+      sampleCount: 0,
+      droppedMoofs: 0,
+      hasVideo: Boolean(tsState.hasVideo),
+      hasAudio: Boolean(tsState.hasAudio),
+      stripped: false,
+    };
+  }
+  if (!tsState.pmtPids) tsState.pmtPids = new Set();
+  if (!tsState.videoPids) tsState.videoPids = new Set();
+  if (!tsState.audioPids) tsState.audioPids = new Set();
+  if (!tsState.sectionBuffers) tsState.sectionBuffers = new Map();
+
+  const parsePat = (section) => {
+    const sectionLength = ((section[1] & 0x0f) << 8) | section[2];
+    const end = Math.min(3 + sectionLength - 4, section.length);
+    tsState.pmtPids.clear();
+    for (let q = 8; q + 4 <= end; q += 4) {
+      const program = (section[q] << 8) | section[q + 1];
+      if (program !== 0) tsState.pmtPids.add(((section[q + 2] & 0x1f) << 8) | section[q + 3]);
+    }
+  };
+  const parsePmt = (section) => {
+    const sectionLength = ((section[1] & 0x0f) << 8) | section[2];
+    const end = Math.min(3 + sectionLength - 4, section.length);
+    if (section.length < 12) return;
+    const programInfoLength = ((section[10] & 0x0f) << 8) | section[11];
+    let q = 12 + programInfoLength;
+    while (q + 5 <= end) {
+      const streamType = section[q];
+      const pid = ((section[q + 1] & 0x1f) << 8) | section[q + 2];
+      const esInfoLength = ((section[q + 3] & 0x0f) << 8) | section[q + 4];
+      const descriptors = parseDescriptors(section, q + 5, Math.min(q + 5 + esInfoLength, end));
+      const kind = classifyTsStream(streamType, descriptors);
+      if (kind === 'video') {
+        tsState.videoPids.add(pid);
+        tsState.audioPids.delete(pid);
+        tsState.hasVideo = true;
+      } else if (['aac-adts', 'aac-latm', 'aac-unknown', 'mp3', 'ac3', 'eac3', 'opus'].includes(kind)) {
+        tsState.audioPids.add(pid);
+        tsState.videoPids.delete(pid);
+        tsState.hasAudio = true;
+      }
+      q += 5 + esInfoLength;
+    }
+  };
+  const feedSection = (pid, payload, pusi) => {
+    let sec = tsState.sectionBuffers.get(pid);
+    if (pusi) {
+      const pointer = payload[0];
+      payload = payload.subarray(1 + pointer);
+      sec = {parts: [], total: 0, needed: null};
+      tsState.sectionBuffers.set(pid, sec);
+    }
+    if (!sec || !payload.length) return;
+    sec.parts.push(payload);
+    sec.total += payload.length;
+    if (sec.needed === null && sec.total >= 3) {
+      const head = concatBytes(sec.parts);
+      sec.needed = 3 + (((head[1] & 0x0f) << 8) | head[2]);
+      sec.parts = [head];
+    }
+    if (sec.needed !== null && sec.total >= sec.needed) {
+      const section = concatBytes(sec.parts).subarray(0, sec.needed);
+      tsState.sectionBuffers.delete(pid);
+      if (pid === 0 && section[0] === 0x00) parsePat(section);
+      else if (tsState.pmtPids.has(pid) && section[0] === 0x02) parsePmt(section);
+    }
+  };
+
+  // Pass 1: discover PAT/PMT PIDs before filtering packets so leading video
+  // packets ahead of the first PMT in the segment are also discarded.
+  const pktPositions = [];
+  let off = sync.offset;
+  let pktSize = sync.packetSize;
+  while (off + 188 <= b.length) {
+    if (b[off] !== 0x47) {
+      const resync = findTsSync(b.subarray(off), 131072);
+      if (!resync) break;
+      off += resync.offset;
+      pktSize = resync.packetSize;
+      if (off + 188 > b.length) break;
+    }
+    const pid = ((b[off + 1] & 0x1f) << 8) | b[off + 2];
+    const pusi = (b[off + 1] & 0x40) !== 0;
+    const adaptation = (b[off + 3] >> 4) & 3;
+    pktPositions.push({off, pid, size: pktSize});
+    if (pid === 0 || tsState.pmtPids.has(pid)) {
+      let payloadStart = off + 4;
+      if (adaptation & 2) payloadStart += 1 + b[off + 4];
+      if ((adaptation & 1) && payloadStart < off + 188) {
+        feedSection(pid, b.subarray(payloadStart, off + 188), pusi);
+      }
+    }
+    off += pktSize;
+  }
+
+  // Pass 2: retain PAT/PMT + non-video packets, discard video & null packets.
+  const kept = [];
+  let discardedBytes = 0;
+  let keptBytesLen = 0;
+  for (const pkt of pktPositions) {
+    if (pkt.pid === 0x1fff || tsState.videoPids.has(pkt.pid)) {
+      discardedBytes += pkt.size;
+      continue;
+    }
+    kept.push(b.subarray(pkt.off, pkt.off + 188));
+    keptBytesLen += 188;
+  }
+  const out = new Uint8Array(keptBytesLen);
+  let at = 0;
+  for (const slice of kept) { out.set(slice, at); at += 188; }
+  return {
+    bytes: out,
+    discardedBytes,
+    audioSampleBytes: keptBytesLen,
+    sampleCount: kept.length,
+    droppedMoofs: 0,
+    hasVideo: Boolean(tsState.hasVideo),
+    hasAudio: Boolean(tsState.hasAudio),
+    stripped: true,
+  };
+}
+
 // ---------------------------------------------------------- transmux entry
 
-const TS_SUPPORTED_KINDS = ['aac-adts', 'aac-latm', 'aac-unknown', 'mp3'];
+const TS_SUPPORTED_KINDS = ['aac-adts', 'aac-latm', 'aac-unknown', 'mp3', 'ac3', 'eac3'];
+
+// ETSI TS 102 366 Table 4.13 (16-bit words per AC-3 syncframe) + dac3 M4A box.
+const AC3_SAMPLE_RATES = [48000, 44100, 32000];
+const AC3_KBPS = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
+const AC3_WORDS_441 = [
+  69, 70, 87, 88, 104, 105, 121, 122, 139, 140, 174, 175, 208, 209, 243, 244, 278, 279,
+  348, 349, 417, 418, 487, 488, 557, 558, 696, 697, 835, 836, 975, 976, 1114, 1115, 1253, 1254,
+  1393, 1394
+];
+const AC3_CHAN_MAP = [2, 1, 2, 3, 3, 4, 4, 5];
+
+export function parseAc3Frames(input) {
+  const b = asBytes(input);
+  const frames = [];
+  let droppedBytes = 0;
+  let truncatedBytes = 0;
+  let i = 0;
+  while (i + 7 <= b.length) {
+    if (b[i] !== 0x0b || b[i + 1] !== 0x77) { i++; droppedBytes++; continue; }
+    const fscod = (b[i + 4] >> 6) & 0x03;
+    const frmsizecod = b[i + 4] & 0x3f;
+    const bsid = (b[i + 5] >> 3) & 0x1f;
+    const bsmod = b[i + 5] & 0x07;
+    if (fscod > 2 || frmsizecod >= 38 || bsid > 10) { i++; droppedBytes++; continue; }
+    const kbps = AC3_KBPS[frmsizecod >> 1];
+    const words = fscod === 0 ? kbps * 2 : fscod === 2 ? kbps * 3 : AC3_WORDS_441[frmsizecod];
+    const frameBytes = words * 2;
+    if (i + frameBytes > b.length) { truncatedBytes = b.length - i; break; }
+    const br = new BitReader(b.subarray(i + 6, Math.min(b.length, i + 9)));
+    const acmod = br.read(3);
+    if ((acmod & 1) && acmod !== 1) br.read(2);
+    if (acmod & 4) br.read(2);
+    if (acmod === 2) br.read(2);
+    const lfeon = br.read(1);
+    const sampleRate = AC3_SAMPLE_RATES[fscod];
+    const channels = AC3_CHAN_MAP[acmod] + lfeon;
+    frames.push({
+      data: b.subarray(i, i + frameBytes),
+      fscod, bsid, bsmod, acmod, lfeon,
+      bitRateCode: frmsizecod >> 1,
+      sampleRate, channels, samples: 1536,
+    });
+    i += frameBytes;
+  }
+  return {frames, droppedBytes, truncatedBytes};
+}
+
+const EAC3_NUM_BLOCKS = [1, 2, 3, 6];
+export function parseEac3Frames(input) {
+  const b = asBytes(input);
+  const frames = [];
+  let droppedBytes = 0;
+  let truncatedBytes = 0;
+  let i = 0;
+  while (i + 7 <= b.length) {
+    if (b[i] !== 0x0b || b[i + 1] !== 0x77) { i++; droppedBytes++; continue; }
+    const strmtyp = (b[i + 2] >> 6) & 0x03;
+    const frmsiz = ((b[i + 2] & 0x07) << 8) | b[i + 3];
+    const frameBytes = (frmsiz + 1) * 2;
+    const fscod = (b[i + 4] >> 6) & 0x03;
+    const fscod2OrBlocks = (b[i + 4] >> 4) & 0x03;
+    const acmod = (b[i + 4] >> 1) & 0x07;
+    const lfeon = b[i + 4] & 0x01;
+    const bsid = (b[i + 5] >> 3) & 0x1f;
+    if (bsid <= 10 || bsid > 16 || frameBytes < 8 || strmtyp === 3) {
+      i++; droppedBytes++; continue;
+    }
+    if (i + frameBytes > b.length) { truncatedBytes = b.length - i; break; }
+    const sampleRate = fscod === 3
+      ? [24000, 22050, 16000, 0][fscod2OrBlocks]
+      : AC3_SAMPLE_RATES[fscod];
+    if (!sampleRate) { i++; droppedBytes++; continue; }
+    const numBlocks = fscod === 3 ? 6 : EAC3_NUM_BLOCKS[fscod2OrBlocks];
+    const samples = numBlocks * 256;
+    const channels = AC3_CHAN_MAP[acmod] + lfeon;
+    frames.push({
+      data: b.subarray(i, i + frameBytes),
+      fscod, bsid, bsmod: 0, acmod, lfeon,
+      sampleRate, channels, samples,
+    });
+    i += frameBytes;
+  }
+  return {frames, droppedBytes, truncatedBytes};
+}
+
+export function buildM4aFromEac3Frames(frames) {
+  const first = frames[0];
+  const rate = first.sampleRate;
+  const channels = first.channels;
+  const deltas = frames.map((f) => f.samples);
+  const totalSamples = deltas.reduce((a, b) => a + b, 0);
+  const durationSec = totalSamples / rate;
+  const durationMs = Math.round(durationSec * 1000);
+  const totalBytes = frames.reduce((a, f) => a + f.data.length, 0);
+  const dataRateKbps = Math.min(8191, Math.max(32, Math.round((totalBytes * 8) / Math.max(0.01, durationSec) / 1000)));
+  // dec3 box (ETSI TS 102 366 Annex F)
+  const w = new BitWriter();
+  w.write(dataRateKbps, 13);
+  w.write(0, 3); // num_ind_sub - 1 (1 independent substream)
+  w.write(first.fscod & 3, 2);
+  w.write(first.bsid & 0x1f, 5);
+  w.write(0, 1); // reserved
+  w.write(0, 1); // asvc
+  w.write(first.bsmod & 7, 3);
+  w.write(first.acmod & 7, 3);
+  w.write(first.lfeon & 1, 1);
+  w.write(0, 3); // reserved
+  w.write(0, 4); // num_dep_sub
+  w.write(0, 1); // reserved
+  const dec3 = mp4Box('dec3', w.finish());
+  const matrix = concatBytes([u32(0x00010000), u32(0), u32(0), u32(0),
+    u32(0x00010000), u32(0), u32(0), u32(0), u32(0x40000000)]);
+  const mvhd = fullBox('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(durationMs),
+    u32(0x00010000), u16(0x0100), u16(0), u32(0), u32(0), matrix,
+    new Uint8Array(24), u32(2));
+  const tkhd = fullBox('tkhd', 0, 7, u32(0), u32(0), u32(1), u32(0),
+    u32(durationMs), u32(0), u32(0), u16(0), u16(0), u16(0x0100), u16(0),
+    matrix, u32(0), u32(0));
+  const mdhd = fullBox('mdhd', 0, 0, u32(0), u32(0), u32(rate),
+    u32(totalSamples), u16(0x55c4), u16(0));
+  const hdlr = fullBox('hdlr', 0, 0, u32(0), ascii('soun'),
+    u32(0), u32(0), u32(0), ascii('SoundHandler\0'));
+  const smhd = fullBox('smhd', 0, 0, u16(0), u16(0));
+  const dinf = mp4Box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1)));
+  const ec3Entry = mp4Box('ec-3', new Uint8Array(6), u16(1), u16(0), u16(0), u32(0),
+    u16(channels), u16(16), u16(0), u16(0), u32((rate << 16) >>> 0), dec3);
+  const stsd = fullBox('stsd', 0, 0, u32(1), ec3Entry);
+  const sttsEntries = [];
+  for (const d of deltas) {
+    const last = sttsEntries[sttsEntries.length - 1];
+    if (last && last.delta === d) last.count++;
+    else sttsEntries.push({count: 1, delta: d});
+  }
+  const stts = fullBox('stts', 0, 0, u32(sttsEntries.length),
+    ...sttsEntries.flatMap((e) => [u32(e.count), u32(e.delta)]));
+  const stsc = fullBox('stsc', 0, 0, u32(1), u32(1), u32(frames.length), u32(1));
+  const stsz = fullBox('stsz', 0, 0, u32(0), u32(frames.length), ...frames.map((f) => u32(f.data.length)));
+  const makeMoov = (chunkOffset) => mp4Box('moov', mvhd, mp4Box('trak', tkhd,
+    mp4Box('mdia', mdhd, hdlr, mp4Box('minf', smhd, dinf,
+      mp4Box('stbl', stsd, stts, stsc, stsz, fullBox('stco', 0, 0, u32(1), u32(chunkOffset)))))));
+  const ftyp = mp4Box('ftyp', ascii('M4A '), u32(0), ascii('M4A '), ascii('mp42'), ascii('isom'));
+  const mdatPayload = concatBytes(frames.map((f) => f.data));
+  const mdat = mp4Box('mdat', mdatPayload);
+  const moovSize = makeMoov(0).length;
+  const bytes = concatBytes([ftyp, makeMoov(ftyp.length + moovSize + 8), mdat]);
+  return {bytes, durationSec, sampleRate: rate, channels};
+}
+
+export function buildM4aFromAc3Frames(frames) {
+  const first = frames[0];
+  const rate = first.sampleRate;
+  const channels = first.channels;
+  const totalSamples = frames.length * 1536;
+  const durationMs = Math.round((totalSamples / rate) * 1000);
+  const dac3Val = ((first.fscod & 3) << 22) | ((first.bsid & 0x1f) << 17)
+    | ((first.bsmod & 7) << 14) | ((first.acmod & 7) << 11)
+    | ((first.lfeon & 1) << 10) | ((first.bitRateCode & 0x1f) << 5);
+  const dac3 = mp4Box('dac3', u8((dac3Val >> 16) & 255, (dac3Val >> 8) & 255, dac3Val & 255));
+  const matrix = concatBytes([u32(0x00010000), u32(0), u32(0), u32(0),
+    u32(0x00010000), u32(0), u32(0), u32(0), u32(0x40000000)]);
+  const mvhd = fullBox('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(durationMs),
+    u32(0x00010000), u16(0x0100), u16(0), u32(0), u32(0), matrix,
+    new Uint8Array(24), u32(2));
+  const tkhd = fullBox('tkhd', 0, 7, u32(0), u32(0), u32(1), u32(0),
+    u32(durationMs), u32(0), u32(0), u16(0), u16(0), u16(0x0100), u16(0),
+    matrix, u32(0), u32(0));
+  const mdhd = fullBox('mdhd', 0, 0, u32(0), u32(0), u32(rate),
+    u32(totalSamples), u16(0x55c4), u16(0));
+  const hdlr = fullBox('hdlr', 0, 0, u32(0), ascii('soun'),
+    u32(0), u32(0), u32(0), ascii('SoundHandler\0'));
+  const smhd = fullBox('smhd', 0, 0, u16(0), u16(0));
+  const dinf = mp4Box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1)));
+  const ac3Entry = mp4Box('ac-3', new Uint8Array(6), u16(1), u16(0), u16(0), u32(0),
+    u16(channels), u16(16), u16(0), u16(0), u32((rate << 16) >>> 0), dac3);
+  const stsd = fullBox('stsd', 0, 0, u32(1), ac3Entry);
+  const stts = fullBox('stts', 0, 0, u32(1), u32(frames.length), u32(1536));
+  const stsc = fullBox('stsc', 0, 0, u32(1), u32(1), u32(frames.length), u32(1));
+  const stsz = fullBox('stsz', 0, 0, u32(0), u32(frames.length), ...frames.map((f) => u32(f.data.length)));
+  const makeMoov = (chunkOffset) => mp4Box('moov', mvhd, mp4Box('trak', tkhd,
+    mp4Box('mdia', mdhd, hdlr, mp4Box('minf', smhd, dinf,
+      mp4Box('stbl', stsd, stts, stsc, stsz, fullBox('stco', 0, 0, u32(1), u32(chunkOffset)))))));
+  const ftyp = mp4Box('ftyp', ascii('M4A '), u32(0), ascii('M4A '), ascii('mp42'), ascii('isom'));
+  const mdatPayload = concatBytes(frames.map((f) => f.data));
+  const mdat = mp4Box('mdat', mdatPayload);
+  const moovSize = makeMoov(0).length;
+  const bytes = concatBytes([ftyp, makeMoov(ftyp.length + moovSize + 8), mdat]);
+  return {bytes, durationSec: totalSamples / rate, sampleRate: rate, channels};
+}
 
 function finishAacTransmux(parsed, base, output) {
   const {frames, config} = parsed;
@@ -1469,7 +1917,7 @@ function finishAacTransmux(parsed, base, output) {
 // ts_scrambled, ts_no_audio_stream, unsupported_ts_audio_codec,
 // ts_no_audio_frames, unsupported_latm / unsupported_aac_*.
 export function transmuxTsAudio(input, opts = {}) {
-  const demux = demuxTsAudio(input);
+  const demux = demuxTsAudio(input, {discontinuityIndices: opts.discontinuityIndices});
   if (demux.hasVideo && !opts.allowMuxed) {
     throw new ExactHlsError('video_track_present',
       'MPEG-TS contains a video stream; aborting (audio-only rule).',
@@ -1480,8 +1928,10 @@ export function transmuxTsAudio(input, opts = {}) {
   if (demux.duplicatePackets) warnings.push(`${demux.duplicatePackets} duplicate TS packet(s) dropped`);
   if (demux.transportErrors) warnings.push(`${demux.transportErrors} TS packet(s) with transport error skipped`);
 
+  const allowedKinds = opts.allowOpusPackets
+    ? [...TS_SUPPORTED_KINDS, 'opus'] : TS_SUPPORTED_KINDS;
   let candidates = demux.audioStreams
-    .filter((s) => TS_SUPPORTED_KINDS.includes(s.kind));
+    .filter((s) => allowedKinds.includes(s.kind));
   if (opts.preferredLanguage) {
     // HLS LANGUAGE is BCP47 (ja), TS descriptors are ISO 639-2 (jpn).
     const ISO639_1_TO_2 = {en: 'eng', ja: 'jpn', ko: 'kor', zh: 'zho',
@@ -1529,6 +1979,49 @@ export function transmuxTsAudio(input, opts = {}) {
     pesCount: stream.pesCount, payloadByteLength: payload.length,
     lostPackets: demux.lostPackets, warnings,
   };
+  if (stream.kind === 'opus') {
+    const parsedOpus = parseOpusTsFrames(payload);
+    if (!parsedOpus.packets.length) {
+      throw new ExactHlsError('ts_no_audio_frames',
+        'TS Opus PES contained no valid Opus access units');
+    }
+    const opusChannels = (parsedOpus.packets[0]?.[0] & 0x04) ? 2 : 1;
+    return {...base, bytes: concatBytes(parsedOpus.packets), opusPackets: parsedOpus.packets,
+      codec: 'opus', outputContainer: 'opus-packets', mimeType: 'audio/ogg',
+      extension: 'opus', whisperReady: false, needsTransmux: true,
+      frameCount: parsedOpus.packets.length, durationSec: parsedOpus.durationSec,
+      sampleRate: 48000, channels: opusChannels};
+  }
+  if (stream.kind === 'ac3') {
+    const parsed = parseAc3Frames(payload);
+    if (!parsed.frames.length) {
+      throw new ExactHlsError('ts_no_audio_frames',
+        'TS AC-3 PES contained no valid syncframes');
+    }
+    if (parsed.droppedBytes) warnings.push(`${parsed.droppedBytes} non-frame byte(s) skipped in AC-3 PES`);
+    if (parsed.truncatedBytes) warnings.push(`${parsed.truncatedBytes} truncated byte(s) at chunk end dropped`);
+    const built = buildM4aFromAc3Frames(parsed.frames);
+    return {...base, bytes: built.bytes, codec: 'ac3',
+      outputContainer: 'm4a', mimeType: 'audio/mp4', extension: 'm4a',
+      whisperReady: true, needsTransmux: false,
+      frameCount: parsed.frames.length, durationSec: built.durationSec,
+      sampleRate: built.sampleRate, channels: built.channels};
+  }
+  if (stream.kind === 'eac3') {
+    const parsed = parseEac3Frames(payload);
+    if (!parsed.frames.length) {
+      throw new ExactHlsError('ts_no_audio_frames',
+        'TS E-AC-3 PES contained no valid syncframes');
+    }
+    if (parsed.droppedBytes) warnings.push(`${parsed.droppedBytes} non-frame byte(s) skipped in E-AC-3 PES`);
+    if (parsed.truncatedBytes) warnings.push(`${parsed.truncatedBytes} truncated byte(s) at chunk end dropped`);
+    const built = buildM4aFromEac3Frames(parsed.frames);
+    return {...base, bytes: built.bytes, codec: 'eac3',
+      outputContainer: 'm4a', mimeType: 'audio/mp4', extension: 'm4a',
+      whisperReady: true, needsTransmux: false,
+      frameCount: parsed.frames.length, durationSec: built.durationSec,
+      sampleRate: built.sampleRate, channels: built.channels};
+  }
   if (stream.kind === 'mp3') {
     const parsed = parseMp3Frames(payload);
     if (!parsed.frames.length) {
@@ -2306,63 +2799,52 @@ export async function downloadExactHlsAudio(url, opts = {}) {
                  playlistFetches: 0, refreshes: 0, discardedBytes: 0,
                  audioSampleBytes: 0, startedAt: Date.now()};
 
-  const fetchText = async (u) => {
+  const fetchText = async (u, {bypassCache = false} = {}) => {
     throwIfAborted(signal);
-    stats.playlistFetches++;
-    const res = await fetchFn(u, {
-      headers: opts.headers, credentials: opts.credentials ?? 'include', signal,
-    });
-    if (!res.ok) {
-      throw new ExactHlsError('playlist_http', `Playlist fetch ${res.status}: ${u}`,
-        {status: res.status, url: u});
+    const cache = opts.manifestCache instanceof Map ? opts.manifestCache : null;
+    if (cache && !bypassCache && cache.has(u)) {
+      const entry = cache.get(u);
+      if (entry && typeof entry.then === 'function') {
+        try {
+          const hit = await entry;
+          throwIfAborted(signal);
+          return hit;
+        } catch {
+          if (cache.get(u) === entry) cache.delete(u);
+          throwIfAborted(signal);
+        }
+      } else if (entry && typeof entry.text === 'string') {
+        return entry;
+      }
     }
-    return {text: await res.text(), url: res.url || u};
+    stats.playlistFetches++;
+    const p = (async () => {
+      const res = await fetchFn(u, {
+        headers: opts.headers, credentials: opts.credentials ?? 'include', signal,
+      });
+      if (!res.ok) {
+        throw new ExactHlsError('playlist_http', `Playlist fetch ${res.status}`,
+          {status: res.status});
+      }
+      return {text: await res.text(), url: res.url || u};
+    })();
+    if (cache && !bypassCache) cache.set(u, p);
+    try {
+      const result = await p;
+      if (cache && !bypassCache) cache.set(u, result);
+      return result;
+    } catch (err) {
+      if (cache && cache.get(u) === p) cache.delete(u);
+      throw err;
+    }
   };
 
-  // 1) Resolve master -> audio rendition, or accept a direct media playlist.
+  // Key/segment/init helpers reference `media` & `activeVariantIndex` below
+  // so multi-variant muxed failover can probe variants before bulk download.
+  let master = null;
   let rendition = null;
   let media = null;
-  const first = await fetchText(url);
-  assertPlaylist(first.text, first.url);
-  const looksMaster = /#EXT-X-STREAM-INF:|#EXT-X-MEDIA:/.test(first.text);
-  if (looksMaster) {
-    const master = parseMasterPlaylist(first.text, first.url);
-    rendition = selectAudioRendition(master, opts);
-    if (rendition.warning) warnings.push(rendition.warning);
-    const mediaDoc = await fetchText(rendition.uri);
-    if (/#EXT-X-STREAM-INF:/.test(mediaDoc.text)) {
-      throw new ExactHlsError('nested_master',
-        'Audio rendition URI returned another master playlist; refusing to recurse.');
-    }
-    media = parseMediaPlaylist(mediaDoc.text, mediaDoc.url);
-    media.url = mediaDoc.url;
-  } else {
-    media = parseMediaPlaylist(first.text, first.url);
-    warnings.push(allowMuxed
-      ? 'direct media playlist: muxed extraction, verified by segment sniff/strip'
-      : 'direct media playlist: assumed audio, verified by segment sniff');
-  }
-
-  if (!media.segments.length) {
-    throw new ExactHlsError('empty_playlist', 'Media playlist has no segments');
-  }
-  if (!media.endList && !opts.allowLive) {
-    throw new ExactHlsError('live_playlist',
-      'No EXT-X-ENDLIST (live/EVENT): download-ahead impossible; use live captions.');
-  }
-  const gapCount = media.segments.filter((s) => s.gap).length;
-  if (gapCount) warnings.push(`${gapCount} EXT-X-GAP segment(s): bytes may be absent, timing kept`);
-
-  const chunks = planChunks(media.segments, opts);
-
-  // Segment fetch order: primer chunk first, then forward, then backfill.
-  const segOrder = [];
-  const seenSeg = new Set();
-  for (const c of chunks) {
-    for (let i = c.overlapSegFrom; i < c.overlapSegTo; i++) {
-      if (!seenSeg.has(i)) { seenSeg.add(i); segOrder.push(i); }
-    }
-  }
+  let activeVariantIndex = 0;
 
   // 2) Key cache (AES-128, rotation-aware: keyed by URI).
   const keyCache = new Map();
@@ -2374,7 +2856,7 @@ export async function downloadExactHlsAudio(url, opts = {}) {
         const res = await fetchFn(keyUri, {
           headers: opts.headers, credentials: opts.credentials ?? 'include', signal,
         });
-        if (!res.ok) throw new ExactHlsError('key_http', `Key fetch ${res.status}: ${keyUri}`);
+        if (!res.ok) throw new ExactHlsError('key_http', `Key fetch ${res.status}`, {status: res.status});
         const raw = await res.arrayBuffer();
         if (raw.byteLength !== 16) {
           throw new ExactHlsError('bad_key', `AES-128 key is ${raw.byteLength} bytes, expected 16`);
@@ -2397,8 +2879,12 @@ export async function downloadExactHlsAudio(url, opts = {}) {
         const freshUrl = typeof fresh === 'string' ? media.url : (fresh.url || media.url);
         let freshMedia;
         if (/#EXT-X-STREAM-INF:|#EXT-X-MEDIA:/.test(text)) {
-          const r = selectAudioRendition(parseMasterPlaylist(text, freshUrl), opts);
-          const doc = await fetchText(r.uri);
+          const freshMaster = parseMasterPlaylist(text, freshUrl);
+          const r = opts.muxedOnly
+            ? (selectMuxedVariants(freshMaster)[activeVariantIndex]
+              || selectAudioRendition(freshMaster, opts))
+            : selectAudioRendition(freshMaster, opts);
+          const doc = await fetchText(r.uri, {bypassCache: true});
           freshMedia = parseMediaPlaylist(doc.text, doc.url);
         } else {
           freshMedia = parseMediaPlaylist(text, freshUrl);
@@ -2438,6 +2924,43 @@ export async function downloadExactHlsAudio(url, opts = {}) {
         continue;
       }
       if (res.ok) {
+        const maxSegmentBytes = opts.maxSegmentBytes ?? 32 * 1024 * 1024;
+        if (byteRange && res.status === 200) {
+          const neededEnd = byteRange.offset + byteRange.length;
+          if (neededEnd > maxSegmentBytes) {
+            await res.body?.cancel?.().catch(() => {});
+            throw new ExactHlsError('range_unsupported',
+              `Server returned 200 OK without Range support (needed ${neededEnd} bytes > ${maxSegmentBytes})`);
+          }
+          if (res.body?.getReader) {
+            if (!warnings.includes('range_ignored')) warnings.push('range_ignored');
+            const reader = res.body.getReader();
+            const chunks = [];
+            let totalRead = 0;
+            try {
+              while (totalRead < neededEnd) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                if (value?.length) {
+                  chunks.push(value);
+                  totalRead += value.length;
+                }
+              }
+            } finally {
+              await reader.cancel().catch(() => {});
+            }
+            const combined = concatBytes(chunks);
+            const sliced = combined.subarray(byteRange.offset, Math.min(combined.length, neededEnd));
+            const outBuf = sliced.buffer.slice(sliced.byteOffset, sliced.byteOffset + sliced.byteLength);
+            stats.bytesFetched += outBuf.byteLength;
+            return outBuf;
+          }
+          const cl = Number(res.headers?.get?.('content-length'));
+          if (Number.isFinite(cl) && cl > maxSegmentBytes) {
+            throw new ExactHlsError('range_unsupported',
+              `Server returned 200 OK (${cl} bytes) without Range or stream reader support`);
+          }
+        }
         let buf = await res.arrayBuffer();
         if (byteRange && res.status === 200 && buf.byteLength > byteRange.length) {
           // Server ignored Range: slice the whole-file body (correct bytes,
@@ -2456,8 +2979,8 @@ export async function downloadExactHlsAudio(url, opts = {}) {
       }
       const retryable = res.status === 429 || res.status >= 500;
       if (!retryable || attempt >= retries) {
-        throw new ExactHlsError('segment_http', `Segment fetch ${res.status}: ${uri}`,
-          {status: res.status, url: uri});
+        throw new ExactHlsError('segment_http', `Segment fetch ${res.status}`,
+          {status: res.status});
       }
       stats.retries++;
       const retryAfter = Number(res.headers?.get?.('retry-after'));
@@ -2467,8 +2990,7 @@ export async function downloadExactHlsAudio(url, opts = {}) {
     }
   };
 
-  // Init segments (EXT-X-MAP), cached by uri+range; prepended to each chunk.
-  const initCache = new Map();
+  let initCache = new Map();
   const getInit = (map) => {
     if (!map) return Promise.resolve(null);
     const cacheKey = `${map.uri}|${map.byteRange?.offset ?? ''}|${map.byteRange?.length ?? ''}`;
@@ -2477,10 +2999,6 @@ export async function downloadExactHlsAudio(url, opts = {}) {
     }
     return initCache.get(cacheKey);
   };
-
-  const segmentData = new Array(media.segments.length).fill(null);
-  let containerInfo = null;
-  let fatal = null;
 
   const fetchSegment = async (seg) => {
     let buf;
@@ -2504,16 +3022,12 @@ export async function downloadExactHlsAudio(url, opts = {}) {
     return buf;
   };
 
-  // Muxed extraction preflight (allowMuxed only): identify the container
-  // before bulk fetch so encrypted/unknown muxed sources refuse early
-  // instead of after downloading the whole lowest variant, and so fMP4
-  // segments can be stripped in the worker the moment they arrive —
-  // video bytes are discarded immediately, never retained in segmentData
-  // or copied into a chunk blob. TS keeps the chunk-level demux below
-  // (PES payloads reassemble frames split across segment boundaries;
-  // the demuxer drops video PES payloads as it identifies them).
-  let muxedFmp4 = null; // {info, byMap: Map<mapKey, info>}
-  const segmentStripStats = new Array(media.segments.length).fill(null);
+  let segmentData = [];
+  let containerInfo = null;
+  let muxedFmp4 = null;
+  let muxedTsState = null;
+  let muxInitLock = Promise.resolve();
+  let segmentStripStats = [];
   const mapKeyOf = (map) => map
     ? `${map.uri}|${map.byteRange?.offset ?? ''}|${map.byteRange?.length ?? ''}`
     : '';
@@ -2547,51 +3061,264 @@ export async function downloadExactHlsAudio(url, opts = {}) {
     return muxedFmp4.byMap.get(key);
   };
   const stripFetchedSegment = async (seg, buf) => {
-    if (!muxedFmp4) return buf;
-    const info = await muxedInitForMap(seg.map);
-    const stripped = stripMuxedFmp4Segment(new Uint8Array(buf), info);
-    if (stripped.strippedInitBytes) {
-      checkMuxedInitConsistent(stripped.initInfo);
-      muxedFmp4.info = stripped.initInfo;
+    if (allowMuxed && !muxedFmp4 && !muxedTsState) {
+      let releaseLock;
+      const prev = muxInitLock;
+      muxInitLock = new Promise((r) => { releaseLock = r; });
+      await prev;
+      try {
+        if (!muxedFmp4 && !muxedTsState) {
+          const sniff = sniffContainer(new Uint8Array(buf));
+          if (sniff.container === 'fmp4') {
+            const stripped = stripMuxedFmp4Segment(new Uint8Array(buf), null);
+            muxedFmp4 = {info: stripped.initInfo, byMap: new Map()};
+            warnings.push(...stripped.warnings);
+            noteStripStats(seg.index, stripped);
+            return stripped.bytes;
+          }
+          if (sniff.container === 'ts') {
+            muxedTsState = {};
+          }
+        }
+      } finally {
+        releaseLock();
+      }
     }
-    noteStripStats(seg.index, stripped);
-    return stripped.bytes;
+    if (muxedFmp4) {
+      const info = await muxedInitForMap(seg.map);
+      const stripped = stripMuxedFmp4Segment(new Uint8Array(buf), info);
+      if (stripped.strippedInitBytes) {
+        checkMuxedInitConsistent(stripped.initInfo);
+        muxedFmp4.info = stripped.initInfo;
+      }
+      noteStripStats(seg.index, stripped);
+      return stripped.bytes;
+    }
+    if (muxedTsState) {
+      const stripped = stripMuxedTsSegment(new Uint8Array(buf), muxedTsState, {
+        discontinuityBefore: Boolean(seg.discontinuityBefore),
+      });
+      if (stripped.hasVideo && !allowMuxed) {
+        throw new ExactHlsError('video_track_present',
+          'MPEG-TS segment contains a video stream; aborting (audio-only rule).');
+      }
+      noteStripStats(seg.index, stripped);
+      return stripped.bytes;
+    }
+    return buf;
   };
-  if (allowMuxed) {
-    const firstMap = media.segments.find((s) => s.map)?.map || null;
-    if (firstMap) {
-      const initBuf = await getInit(firstMap);
-      containerInfo = sniffContainer(new Uint8Array(initBuf));
-      if (containerInfo.container === 'fmp4') {
-        const info = stripMuxedFmp4Init(new Uint8Array(initBuf));
-        muxedFmp4 = {info, byMap: new Map([[mapKeyOf(firstMap), info]])};
-        warnings.push(...info.warnings);
-      } else if (containerInfo.container === 'unknown') {
-        throw new ExactHlsError('muxed_unknown_container',
-          'Muxed HLS init segment is in an unknown container; ' +
-          'refusing to download segments that cannot be stripped.');
+
+  // 1) Resolve master -> audio/muxed variants (failing over across muxed
+  //    variants on playlist/preflight error) or accept direct media playlist.
+  const first = await fetchText(url);
+  assertPlaylist(first.text, first.url);
+  const looksMaster = /#EXT-X-STREAM-INF:|#EXT-X-MEDIA:/.test(first.text);
+  let candidateList;
+  if (looksMaster) {
+    master = parseMasterPlaylist(first.text, first.url);
+    if (opts.muxedOnly) {
+      candidateList = selectMuxedVariants(master);
+      if (!candidateList.length) {
+        throw new ExactHlsError('no_muxed_variant',
+          'HLS master has no muxed audio+video variant to extract audio from.');
       }
-    } else if (!media.segments[0].gap) {
-      const buf = await fetchSegment(media.segments[0]);
-      containerInfo = sniffContainer(new Uint8Array(buf));
-      if (containerInfo.container === 'unknown') {
-        throw new ExactHlsError('muxed_unknown_container',
-          'Muxed HLS segments are in an unknown container; ' +
-          'refusing to download segments that cannot be stripped.');
-      }
-      if (containerInfo.container === 'fmp4') {
-        const stripped = stripMuxedFmp4Segment(new Uint8Array(buf), null);
-        muxedFmp4 = {info: stripped.initInfo, byMap: new Map()};
-        warnings.push(...stripped.warnings);
-        segmentData[0] = stripped.bytes;
-        noteStripStats(0, stripped);
+    } else {
+      candidateList = [selectAudioRendition(master, opts)];
+    }
+  } else {
+    candidateList = [null];
+  }
+
+  let variantError = null;
+  let variantResolved = false;
+  for (let vi = 0; vi < candidateList.length; vi++) {
+    activeVariantIndex = vi;
+    rendition = candidateList[vi];
+    initCache = new Map();
+    containerInfo = null;
+    muxedFmp4 = null;
+    muxedTsState = null;
+    try {
+      if (rendition) {
+        if (rendition.warning && !warnings.includes(rendition.warning)) {
+          warnings.push(rendition.warning);
+        }
+        const mediaDoc = await fetchText(rendition.uri);
+        if (/#EXT-X-STREAM-INF:/.test(mediaDoc.text)) {
+          throw new ExactHlsError('nested_master',
+            'Audio rendition URI returned another master playlist; refusing to recurse.');
+        }
+        media = parseMediaPlaylist(mediaDoc.text, mediaDoc.url);
+        media.url = mediaDoc.url;
       } else {
-        segmentData[0] = buf; // TS/ADTS/MP3/OGG: chunk path extracts audio
+        media = parseMediaPlaylist(first.text, first.url);
+        warnings.push(allowMuxed
+          ? 'direct media playlist: muxed extraction, verified by segment sniff/strip'
+          : 'direct media playlist: assumed audio, verified by segment sniff');
+      }
+      if (!media.segments.length) {
+        throw new ExactHlsError('empty_playlist', 'Media playlist has no segments');
+      }
+      const isVodPlaylist = media.endList || media.playlistType === 'VOD'
+        || (opts.allowDvr && (media.durationSec >= 20 || media.segments.length >= 3));
+      if (!isVodPlaylist && !opts.allowLive) {
+        throw new ExactHlsError('live_playlist',
+          'No EXT-X-ENDLIST (live/EVENT): download-ahead impossible; use live captions.');
+      }
+      if (!media.endList && media.playlistType !== 'VOD' && opts.allowDvr) {
+        warnings.push('DVR/sliding playlist without EXT-X-ENDLIST; extracting available window.');
+      }
+      segmentData = new Array(media.segments.length).fill(null);
+      segmentStripStats = new Array(media.segments.length).fill(null);
+
+      // Preflight first non-gap segment / init map:
+      // - When allowMuxed=true, verify container and initialize fMP4/TS stripping.
+      // - When allowMuxed=false on direct media playlists (!looksMaster), preflight
+      //   first non-gap segment / map before bulk download so muxed streams fail fast.
+      if (allowMuxed || !looksMaster) {
+        const firstMap = media.segments.find((s) => s.map)?.map || null;
+        if (firstMap) {
+          const initBuf = await getInit(firstMap);
+          containerInfo = sniffContainer(new Uint8Array(initBuf));
+          if (containerInfo.hasVideo && !allowMuxed) {
+            throw new ExactHlsError('video_track_present',
+              'HLS init segment contains a video track; aborting (audio-only rule).');
+          }
+          if (allowMuxed) {
+            if (containerInfo.container === 'fmp4') {
+              const info = stripMuxedFmp4Init(new Uint8Array(initBuf));
+              muxedFmp4 = {info, byMap: new Map([[mapKeyOf(firstMap), info]])};
+              warnings.push(...info.warnings);
+            } else if (containerInfo.container === 'unknown') {
+              throw new ExactHlsError('muxed_unknown_container',
+                'Muxed HLS init segment is in an unknown container; ' +
+                'refusing to download segments that cannot be stripped.');
+            }
+          }
+        } else {
+          const firstSegIdx = media.segments.findIndex((s) => !s.gap);
+          if (firstSegIdx !== -1) {
+            const seg0 = media.segments[firstSegIdx];
+            if (allowMuxed) {
+              const buf = await fetchSegment(seg0);
+              containerInfo = sniffContainer(new Uint8Array(buf));
+              if (containerInfo.container === 'unknown') {
+                throw new ExactHlsError('muxed_unknown_container',
+                  'Muxed HLS segments are in an unknown container; ' +
+                  'refusing to download segments that cannot be stripped.');
+              }
+              if (containerInfo.container === 'fmp4') {
+                const stripped = stripMuxedFmp4Segment(new Uint8Array(buf), null);
+                muxedFmp4 = {info: stripped.initInfo, byMap: new Map()};
+                warnings.push(...stripped.warnings);
+                segmentData[firstSegIdx] = stripped.bytes;
+                noteStripStats(firstSegIdx, stripped);
+              } else if (containerInfo.container === 'ts') {
+                muxedTsState = {};
+                const stripped = stripMuxedTsSegment(new Uint8Array(buf), muxedTsState, {
+                  discontinuityBefore: Boolean(seg0.discontinuityBefore),
+                });
+                segmentData[firstSegIdx] = stripped.bytes;
+                noteStripStats(firstSegIdx, stripped);
+              } else {
+                segmentData[firstSegIdx] = buf;
+              }
+            } else {
+              // Direct media playlist with !allowMuxed: probe first non-gap segment
+              // (64 KB range when un-ranged and unencrypted, else full segment).
+              // If 64 KB probe is inconclusive, fetch full segment before launching workers.
+              const probeBuf = (!seg0.byteRange && !seg0.key)
+                ? await fetchBytes(seg0.uri, {offset: 0, length: 65536}).catch(() => null)
+                : null;
+              let sniffBuf = probeBuf || await fetchSegment(seg0);
+              let fromFull = !probeBuf;
+              containerInfo = sniffContainer(new Uint8Array(sniffBuf));
+              if (containerInfo.hasVideo) {
+                throw new ExactHlsError('video_track_present',
+                  'Fetched audio playlist actually contains a video track; aborting (audio-only rule).');
+              }
+              if (!fromFull && (containerInfo.container === 'unknown'
+                  || (containerInfo.container === 'fmp4' && !containerInfo.hasAudio))) {
+                sniffBuf = await fetchSegment(seg0);
+                fromFull = true;
+                containerInfo = sniffContainer(new Uint8Array(sniffBuf));
+                if (containerInfo.hasVideo) {
+                  throw new ExactHlsError('video_track_present',
+                    'Fetched audio playlist actually contains a video track; aborting (audio-only rule).');
+                }
+              }
+              if (fromFull) segmentData[firstSegIdx] = sniffBuf;
+              else containerInfo = null; // allow full chunk-0 sniff once complete segment arrives
+            }
+          }
+        }
+      }
+      variantResolved = true;
+      break;
+    } catch (err) {
+      variantError = err;
+      if (err?.code === 'aborted' || signal.aborted) throw err;
+      if (vi + 1 < candidateList.length) {
+        warnings.push(`variant ${vi} (${rendition?.codecs || 'unknown'}) failed preflight (${err.code || err.message}); trying next variant`);
       }
     }
-    // Gap first segment with no init map: container is settled at first
-    // chunk assembly, which refuses unknown/fMP4-without-init honestly.
   }
+  if (!variantResolved) throw variantError;
+
+  opts.onManifest?.({
+    variantIndex: activeVariantIndex,
+    variantCount: candidateList.length,
+    rendition,
+    durationSec: media.durationSec,
+    segmentCount: media.segments.length,
+    container: containerInfo?.container || 'unknown',
+    codecs: rendition?.codecs || '',
+    endList: media.endList,
+    playlistType: media.playlistType || ''
+  });
+
+  const gapCount = media.segments.filter((s) => s.gap).length;
+  if (gapCount) warnings.push(`${gapCount} EXT-X-GAP segment(s): bytes may be absent, timing kept`);
+
+  const chunks = planChunks(media.segments, opts);
+
+  // Segment fetch order: primer chunk first, then forward, then backfill.
+  const segOrder = [];
+  const seenSeg = new Set();
+  for (const c of chunks) {
+    for (let i = c.overlapSegFrom; i < c.overlapSegTo; i++) {
+      if (!seenSeg.has(i)) { seenSeg.add(i); segOrder.push(i); }
+    }
+  }
+
+  let fatal = null;
+  const segRefCount = new Array(media.segments.length).fill(0);
+  for (const c of chunks) {
+    for (let i = c.overlapSegFrom; i < c.overlapSegTo; i++) segRefCount[i]++;
+  }
+  const MAX_BUFFERED_BYTES = opts.maxBufferedBytes ?? 32 * 1024 * 1024;
+  let bufferedSegmentBytes = segmentData.reduce((sum, b) => sum + (b?.byteLength || 0), 0);
+  let activeChunkIdx = 0;
+  let bpWaiters = [];
+  const releaseBackpressure = () => {
+    const waiters = bpWaiters;
+    bpWaiters = [];
+    for (const fn of waiters) fn();
+  };
+  const waitBackpressure = async (segIdx) => {
+    while (!fatal && !signal.aborted && bufferedSegmentBytes >= MAX_BUFFERED_BYTES) {
+      const neededSoon = segToChunks[segIdx].some((ci) => ci <= activeChunkIdx + 1);
+      if (neededSoon) break;
+      await new Promise((resolve) => {
+        const onAbort = () => resolve();
+        signal.addEventListener('abort', onAbort, {once: true});
+        bpWaiters.push(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        });
+      });
+    }
+  };
 
   // 3) Worker pool (6-8 parallel) + in-order chunk emission as chunks fill.
   const chunkReady = chunks.map(() => {
@@ -2610,12 +3337,14 @@ export async function downloadExactHlsAudio(url, opts = {}) {
   let cursor = 0;
   const worker = async () => {
     while (!fatal) {
-      if (signal.aborted) { chunkReady.forEach((c) => c.resolve()); return; }
+      if (signal.aborted) { chunkReady.forEach((c) => c.resolve()); releaseBackpressure(); return; }
       const orderIdx = cursor++;
       if (orderIdx >= segOrder.length) return;
       const segIdx = segOrder[orderIdx];
       const seg = media.segments[segIdx];
       try {
+        await waitBackpressure(segIdx);
+        if (fatal || signal.aborted) { chunkReady.forEach((c) => c.resolve()); releaseBackpressure(); return; }
         if (seg.gap) {
           segmentData[segIdx] = new ArrayBuffer(0);
         } else if (segmentData[segIdx] != null) {
@@ -2623,7 +3352,9 @@ export async function downloadExactHlsAudio(url, opts = {}) {
         } else {
           const buf = await fetchSegment(seg);
           // fMP4 muxed: strip video now, before the bytes are retained.
-          segmentData[segIdx] = await stripFetchedSegment(seg, buf);
+          const stripped = await stripFetchedSegment(seg, buf);
+          segmentData[segIdx] = stripped;
+          bufferedSegmentBytes += stripped?.byteLength || 0;
         }
         stats.segmentsFetched++;
         opts.onProgress?.({
@@ -2637,6 +3368,7 @@ export async function downloadExactHlsAudio(url, opts = {}) {
         fatal = fatal || err;
         ctl.abort();
         chunkReady.forEach((c) => c.resolve());
+        releaseBackpressure();
         return;
       }
     }
@@ -2659,8 +3391,11 @@ export async function downloadExactHlsAudio(url, opts = {}) {
   const inFlight = new Set();
 
   const outChunks = [];
+  let totalMuxedSamples = 0;
   try {
     for (let ci = 0; ci < chunks.length; ci++) {
+      activeChunkIdx = ci;
+      releaseBackpressure();
       await chunkReady[ci].promise;
       if (fatal) throw fatal;
       throwIfAborted(signal);
@@ -2702,16 +3437,18 @@ export async function downloadExactHlsAudio(url, opts = {}) {
       let byteLength = chunkInitInfo
         ? chunkInitInfo.bytes.length : (initBuf?.byteLength ?? 0);
       let discontinuity = false;
+      const discontinuityIndices = new Set();
       const segmentBuffers = [];
       for (let i = plan.overlapSegFrom; i < plan.overlapSegTo; i++) {
+        if (media.segments[i].discontinuityBefore && i > plan.overlapSegFrom) {
+          discontinuity = true;
+          discontinuityIndices.add(segmentBuffers.length);
+        }
         if (segmentData[i]?.byteLength) {
           parts.push(segmentData[i]);
           segmentBuffers.push(new Uint8Array(segmentData[i]));
         }
         byteLength += segmentData[i]?.byteLength ?? 0;
-        if (media.segments[i].discontinuityBefore && i > plan.overlapSegFrom) {
-          discontinuity = true;
-        }
       }
       // Source size includes the discarded video bytes, so callers can
       // see the real download cost of the muxed rung.
@@ -2728,21 +3465,24 @@ export async function downloadExactHlsAudio(url, opts = {}) {
       // (AAC -> M4A, MPEG audio -> MP3). This also re-checks every chunk
       // for a video stream the first-segment sniff may have missed.
       let transmux = null;
+      let chunkOpusPackets = null;
+      let skipEmptyChunk = false;
       if (muxedFmp4) {
         if (!chunkSampleCount) {
-          throw new ExactHlsError('muxed_fmp4_no_audio',
-            `Chunk ${plan.index}: muxed fMP4 segments contained no ` +
-            'audio samples to extract.');
+          warnings.push(`chunk ${plan.index}: muxed fMP4 segments contained no audio samples (skipping empty bumper)`);
+          skipEmptyChunk = true;
+        } else {
+          totalMuxedSamples += chunkSampleCount;
+          meta = {mimeType: 'audio/mp4', extension: 'm4a', whisperReady: true};
+          transmux = {
+            outputContainer: 'fmp4', codec: chunkInitInfo.codec,
+            hasVideo: containerInfo.hasVideo,
+            audioTrackId: chunkInitInfo.audioTrackId,
+            discardedBytes: chunkDiscardedBytes,
+            audioSampleBytes: chunkAudioSampleBytes,
+            sampleCount: chunkSampleCount, warnings: [],
+          };
         }
-        meta = {mimeType: 'audio/mp4', extension: 'm4a', whisperReady: true};
-        transmux = {
-          outputContainer: 'fmp4', codec: chunkInitInfo.codec,
-          hasVideo: containerInfo.hasVideo,
-          audioTrackId: chunkInitInfo.audioTrackId,
-          discardedBytes: chunkDiscardedBytes,
-          audioSampleBytes: chunkAudioSampleBytes,
-          sampleCount: chunkSampleCount, warnings: [],
-        };
       } else if (allowMuxed && containerInfo.container === 'fmp4') {
         // Preflight could not settle the container (gap first segment,
         // no init map): strip at chunk assembly instead. Still audio
@@ -2766,6 +3506,8 @@ export async function downloadExactHlsAudio(url, opts = {}) {
             ? transmuxTsAudio(segmentBuffers, {
                 allowMuxed, output: opts.tsOutput,
                 preferredLanguage: opts.language,
+                allowOpusPackets: Boolean(opts.allowOpusPackets),
+                discontinuityIndices,
               })
             : transmuxAdtsAudio(segmentBuffers, {output: opts.tsOutput});
         } catch (err) {
@@ -2787,6 +3529,7 @@ export async function downloadExactHlsAudio(url, opts = {}) {
           parts.length = 0;
           parts.push(transmux.bytes);
           byteLength = transmux.bytes.length;
+          if (transmux.opusPackets) chunkOpusPackets = transmux.opusPackets;
           for (const w of transmux.warnings) {
             const tagged = `chunk ${plan.index}: ${w}`;
             if (!warnings.includes(tagged)) warnings.push(tagged);
@@ -2801,84 +3544,94 @@ export async function downloadExactHlsAudio(url, opts = {}) {
           }
         }
       }
-      const blob = new Blob(parts, {type: meta.mimeType});
-      const chunk = {
-        index: plan.index,
-        priority: plan.priority,
-        backfill: plan.backfill,
-        coreStartSec: plan.coreStartSec,
-        coreEndSec: plan.coreEndSec,
-        startSec: plan.startSec,       // includes overlap
-        endSec: plan.endSec,           // includes overlap
-        overlapBeforeSec: plan.overlapBeforeSec,
-        overlapAfterSec: plan.overlapAfterSec,
-        durationSec: plan.endSec - plan.startSec,
-        segmentFrom: plan.segFrom,
-        segmentTo: plan.segTo - 1,
-        blob,
-        byteLength,
-        sourceByteLength,
-        mimeType: meta.mimeType,
-        extension: meta.extension,
-        container: containerInfo.container, // source container
-        outputContainer: transmux?.outputContainer ?? containerInfo.container,
-        codec: transmux?.codec ?? null,
-        // Transmux metadata without the bytes (already in blob).
-        transmux: transmux ? {...transmux, bytes: undefined, warnings: undefined} : null,
-        // Muxed-extraction accounting (null on the pure-audio path):
-        // video bytes downloaded and discarded for this chunk.
-        muxedExtraction: allowMuxed ? {
-          hasVideo: Boolean(containerInfo.hasVideo),
-          // fMP4 strip counts discarded bytes exactly; TS demux does
-          // not, so source-minus-output (video + TS overhead) is used.
-          discardedBytes: transmux?.discardedBytes ??
-            (transmux ? Math.max(0, sourceByteLength - byteLength)
-              : chunkDiscardedBytes),
-          audioSampleBytes: transmux?.audioSampleBytes ??
-            chunkAudioSampleBytes,
-          sampleCount: transmux?.sampleCount ?? chunkSampleCount,
-        } : null,
-        whisperReady: meta.whisperReady,
-        needsTransmux: !meta.whisperReady,
-        discontinuityInside: discontinuity,
-        filename: `chunk-${String(plan.index).padStart(3, '0')}-` +
-          `${Math.round(plan.startSec)}s.${meta.extension}`,
-      };
-      if (!meta.whisperReady && ci === 0) {
-        warnings.push(`${containerInfo.container} chunks are not ` +
-          'Groq-uploadable as-is (whisperReady=false)');
-      }
-
-      await opts.onChunk?.(chunk);
-
-      if (pipelineMethod) {
-        while (inFlight.size >= maxInFlight) await Promise.race(inFlight);
-        const p = Promise.resolve()
-          .then(() => pipeline[pipelineMethod](chunk))
-          .then((r) => { whisperResults[ci] = r; })
-          .catch((err) => {
-            whisperResults[ci] = {error: String(err?.message || err)};
-            warnings.push(`whisper chunk ${ci} failed: ${err?.message || err}`);
-          })
-          .finally(() => inFlight.delete(p));
-        inFlight.add(p);
-      }
-
-      outChunks.push(pipelineMethod && !opts.keepBlobs
-        ? {...chunk, blob: undefined}
-        : chunk);
-
-      // Release segment buffers no future chunk needs (overlap keeps some).
-      const nextFrom = ci + 1 < chunks.length
-        ? Math.min(...chunks.slice(ci + 1).map((c) => c.overlapSegFrom))
-        : media.segments.length;
-      for (let i = 0; i < Math.min(nextFrom, plan.overlapSegTo); i++) {
-        if (!pipelineMethod || opts.keepBlobs) {
-          // Blobs hold references; dropping ours frees nothing until caller
-          // releases chunks — still drop to avoid double retention.
+      if (!skipEmptyChunk) {
+        const blob = new Blob(parts, {type: meta.mimeType});
+        const chunk = {
+          index: plan.index,
+          priority: plan.priority,
+          backfill: plan.backfill,
+          coreStartSec: plan.coreStartSec,
+          coreEndSec: plan.coreEndSec,
+          startSec: plan.startSec,       // includes overlap
+          endSec: plan.endSec,           // includes overlap
+          overlapBeforeSec: plan.overlapBeforeSec,
+          overlapAfterSec: plan.overlapAfterSec,
+          durationSec: plan.endSec - plan.startSec,
+          segmentFrom: plan.segFrom,
+          segmentTo: plan.segTo - 1,
+          blob,
+          byteLength,
+          sourceByteLength,
+          mimeType: meta.mimeType,
+          extension: meta.extension,
+          container: containerInfo.container, // source container
+          outputContainer: transmux?.outputContainer ?? containerInfo.container,
+          codec: transmux?.codec ?? null,
+          // Transmux metadata without the bytes (already in blob).
+          transmux: transmux ? {...transmux, bytes: undefined, warnings: undefined} : null,
+          // Muxed-extraction accounting (null on the pure-audio path):
+          // video bytes downloaded and discarded for this chunk.
+          muxedExtraction: allowMuxed ? {
+            hasVideo: Boolean(containerInfo.hasVideo),
+            // fMP4 strip counts discarded bytes exactly; TS demux does
+            // not, so source-minus-output (video + TS overhead) is used.
+            discardedBytes: transmux?.discardedBytes ??
+              (transmux ? Math.max(0, sourceByteLength - byteLength)
+                : chunkDiscardedBytes),
+            audioSampleBytes: transmux?.audioSampleBytes ??
+              chunkAudioSampleBytes,
+            sampleCount: transmux?.sampleCount ?? chunkSampleCount,
+          } : null,
+          whisperReady: meta.whisperReady,
+          needsTransmux: !meta.whisperReady,
+          ...(chunkOpusPackets ? {opusPackets: chunkOpusPackets} : {}),
+          discontinuityInside: discontinuity,
+          filename: `chunk-${String(plan.index).padStart(3, '0')}-` +
+            `${Math.round(plan.startSec)}s.${meta.extension}`,
+        };
+        if (!meta.whisperReady && ci === 0) {
+          warnings.push(`${containerInfo.container} chunks are not ` +
+            'Groq-uploadable as-is (whisperReady=false)');
         }
-        segmentData[i] = null;
+
+        await opts.onChunk?.(chunk);
+
+        const dropBlob = opts.keepBlobs === false || (Boolean(pipelineMethod) && !opts.keepBlobs);
+        if (pipelineMethod) {
+          while (inFlight.size >= maxInFlight) await Promise.race(inFlight);
+          const p = Promise.resolve()
+            .then(() => pipeline[pipelineMethod](chunk))
+            .then((r) => { whisperResults[ci] = r; })
+            .catch((err) => {
+              whisperResults[ci] = {error: String(err?.message || err)};
+              warnings.push(`whisper chunk ${ci} failed: ${err?.message || err}`);
+            })
+            .finally(() => {
+              inFlight.delete(p);
+              if (dropBlob) chunk.blob = null;
+            });
+          inFlight.add(p);
+        } else if (dropBlob) {
+          chunk.blob = null;
+        }
+
+        outChunks.push(dropBlob
+          ? {...chunk, blob: null}
+          : chunk);
       }
+
+      // Release segment buffers once all referencing chunks (including backfill) finish.
+      for (let i = plan.overlapSegFrom; i < plan.overlapSegTo; i++) {
+        if (--segRefCount[i] <= 0 && segmentData[i] != null) {
+          bufferedSegmentBytes = Math.max(0, bufferedSegmentBytes - (segmentData[i].byteLength || 0));
+          segmentData[i] = null;
+        }
+      }
+      releaseBackpressure();
+    }
+    if (muxedFmp4 && totalMuxedSamples === 0) {
+      throw new ExactHlsError('muxed_fmp4_no_audio',
+        'Muxed fMP4 segments contained no audio samples to extract.');
     }
     await workersDone.catch(() => {});
     if (fatal) throw fatal;
@@ -2886,6 +3639,7 @@ export async function downloadExactHlsAudio(url, opts = {}) {
   } catch (err) {
     fatal = fatal || err;
     ctl.abort();
+    releaseBackpressure();
     await workersDone.catch(() => {});
     throw fatal;
   }
@@ -2940,11 +3694,11 @@ const baseLang = (value) => String(value || '').toLowerCase().split('-')[0];
 // target language wins (no translation needed), then an explicit source
 // language, then DEFAULT, then AUTOSELECT. Forced-narrative tracks are
 // last resort only (they cover a few lines, not the dialogue).
-export function selectSubtitleRendition(master, opts = {}) {
+export function selectSubtitleRenditions(master, opts = {}) {
   const {language = '', targetLanguage = ''} = opts;
   const subs = (master?.media || []).filter(
     (r) => r.type === 'SUBTITLES' && r.uri);
-  if (!subs.length) return null;
+  if (!subs.length) return [];
   const rank = (r) => [
     r.forced ? 1 : 0,
     targetLanguage && baseLang(r.language) === baseLang(targetLanguage) ? 0 : 1,
@@ -2959,7 +3713,11 @@ export function selectSubtitleRendition(master, opts = {}) {
       if (ra[i] !== rb[i]) return ra[i] - rb[i];
     }
     return 0;
-  })[0];
+  });
+}
+
+export function selectSubtitleRendition(master, opts = {}) {
+  return selectSubtitleRenditions(master, opts)[0] || null;
 }
 
 // Minimal WebVTT cue parser (fallback when the caller does not inject
@@ -2972,7 +3730,9 @@ export function parseWebVttCues(text) {
     return (Number(m[1] || 0) * 3600) + (Number(m[2]) * 60)
       + Number(m[3]) + (Number(m[4].padEnd(3, '0')) / 1000);
   };
-  for (const block of String(text || '').replace(/^﻿/, '').split(/\r?\n\r?\n/)) {
+  for (const block of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n[ \t]*\r?\n/)) {
+    const trimmedBlock = block.trim();
+    if (!trimmedBlock || /^(?:NOTE|STYLE|REGION)(?:[\s:]|$)/i.test(trimmedBlock)) continue;
     const lines = block.split(/\r?\n/).filter((line) => line.trim());
     const timingAt = lines.findIndex((line) => line.includes('-->'));
     if (timingAt === -1) continue;
@@ -3014,51 +3774,54 @@ export async function downloadExactHlsSubtitles(url, opts = {}) {
 
   const fetchText = async (u) => {
     throwIfAborted(signal);
-    const res = await fetchFn(u, {
-      headers: opts.headers, credentials: opts.credentials ?? 'include', signal
-    });
-    if (!res.ok) {
-      throw new ExactHlsError('playlist_http',
-        `Playlist fetch ${res.status}: ${u}`, {status: res.status, url: u});
+    const cache = opts.manifestCache instanceof Map ? opts.manifestCache : null;
+    if (cache && cache.has(u)) {
+      const entry = cache.get(u);
+      if (entry && typeof entry.then === 'function') {
+        try {
+          const hit = await entry;
+          throwIfAborted(signal);
+          return hit;
+        } catch {
+          if (cache.get(u) === entry) cache.delete(u);
+          throwIfAborted(signal);
+        }
+      } else if (entry && typeof entry.text === 'string') {
+        return entry;
+      }
     }
-    return {text: await res.text(), url: res.url || u};
+    const p = (async () => {
+      const res = await fetchFn(u, {
+        headers: opts.headers, credentials: opts.credentials ?? 'include', signal
+      });
+      if (!res.ok) {
+        throw new ExactHlsError('playlist_http',
+          `Playlist fetch ${res.status}`, {status: res.status});
+      }
+      return {text: await res.text(), url: res.url || u};
+    })();
+    if (cache) cache.set(u, p);
+    try {
+      const result = await p;
+      if (cache) cache.set(u, result);
+      return result;
+    } catch (err) {
+      if (cache && cache.get(u) === p) cache.delete(u);
+      throw err;
+    }
   };
 
   const first = await fetchText(url);
   assertPlaylist(first.text, first.url);
-  let rendition = null;
-  let media = null;
+  let renditionCandidates = [null];
   if (/#EXT-X-STREAM-INF:|#EXT-X-MEDIA:/.test(first.text)) {
     const master = parseMasterPlaylist(first.text, first.url);
-    rendition = selectSubtitleRendition(master, opts);
-    if (!rendition) {
+    const ranked = selectSubtitleRenditions(master, opts).slice(0, 3);
+    if (!ranked.length) {
       throw new ExactHlsError('no_hls_subtitle_rendition',
         'HLS master has no SUBTITLES rendition with a URI.');
     }
-    const doc = await fetchText(rendition.uri);
-    if (/#EXT-X-STREAM-INF:/.test(doc.text)) {
-      throw new ExactHlsError('nested_master',
-        'Subtitle rendition URI returned another master playlist; refusing to recurse.');
-    }
-    media = parseMediaPlaylist(doc.text, doc.url);
-    media.url = doc.url;
-  } else {
-    // Direct media playlist: only usable here if its segments are
-    // subtitle files (an audio media playlist yields no cues and the
-    // rung fails honestly as hls_subtitle_empty).
-    media = parseMediaPlaylist(first.text, first.url);
-    media.url = first.url;
-  }
-  if (!media.segments.length) {
-    throw new ExactHlsError('empty_playlist', 'Subtitle playlist has no segments');
-  }
-  if (!media.endList && !opts.allowLive) {
-    throw new ExactHlsError('live_playlist',
-      'No EXT-X-ENDLIST (live/EVENT): exact subtitle file cannot be prepared ahead.');
-  }
-  if (media.segments.length > maxSegments) {
-    throw new ExactHlsError('hls_subtitle_too_large',
-      `Subtitle rendition has ${media.segments.length} segments (cap ${maxSegments}).`);
+    renditionCandidates = ranked;
   }
 
   // AES-128 identity-key decrypt, same contract as the audio rung.
@@ -3071,7 +3834,7 @@ export async function downloadExactHlsSubtitles(url, opts = {}) {
           headers: opts.headers, credentials: opts.credentials ?? 'include', signal
         });
         if (!res.ok) {
-          throw new ExactHlsError('key_http', `Key fetch ${res.status}: ${keyUri}`,
+          throw new ExactHlsError('key_http', `Key fetch ${res.status}`,
             {status: res.status});
         }
         const raw = await res.arrayBuffer();
@@ -3085,105 +3848,536 @@ export async function downloadExactHlsSubtitles(url, opts = {}) {
     return keyCache.get(keyUri);
   };
 
-  let totalBytes = 0;
-  const fetchSegmentText = async (segment) => {
-    throwIfAborted(signal);
-    const headers = {...opts.headers};
-    if (segment.byteRange) {
-      headers.Range = `bytes=${segment.byteRange.offset}-`
-        + `${segment.byteRange.offset + segment.byteRange.length - 1}`;
-    }
-    const res = await fetchFn(segment.uri, {
-      headers, credentials: opts.credentials ?? 'include', signal
-    });
-    if (!res.ok) {
-      throw new ExactHlsError('segment_http',
-        `Subtitle segment fetch ${res.status}: ${segment.uri}`,
-        {status: res.status, url: segment.uri});
-    }
-    let bytes = new Uint8Array(await res.arrayBuffer());
-    totalBytes += bytes.length;
-    if (totalBytes > maxTotalBytes) {
-      throw new ExactHlsError('hls_subtitle_too_large',
-        `Subtitle rendition exceeds ${maxTotalBytes} bytes.`);
-    }
-    if (segment.key) {
-      const key = await getKey(segment.key.uri);
-      const iv = segment.key.iv || sequenceIv(segment.sequence);
-      try {
-        bytes = new Uint8Array(await subtle.decrypt(
-          {name: 'AES-CBC', iv}, key, bytes));
-      } catch {
-        throw new ExactHlsError('decrypt_failed',
-          'Subtitle segment AES-128 decrypt failed.');
-      }
-    }
-    return new TextDecoder().decode(bytes);
-  };
-
-  const perSegment = new Array(media.segments.length);
-  let cursor = 0;
-  let fatal = null;
-  const workers = Array.from(
-    {length: Math.min(concurrency, media.segments.length)}, async () => {
-      while (!fatal && cursor < media.segments.length) {
-        const index = cursor;
-        cursor += 1;
-        try {
-          perSegment[index] = await fetchSegmentText(media.segments[index]);
-        } catch (error) {
-          fatal = fatal || error;
+  let lastSubError = null;
+  for (const rendition of renditionCandidates) {
+    try {
+      let media = null;
+      if (rendition) {
+        const doc = await fetchText(rendition.uri);
+        if (/#EXT-X-STREAM-INF:/.test(doc.text)) {
+          throw new ExactHlsError('nested_master',
+            'Subtitle rendition URI returned another master playlist; refusing to recurse.');
         }
+        media = parseMediaPlaylist(doc.text, doc.url);
+        media.url = doc.url;
+      } else {
+        // Direct media playlist: only usable here if its segments are
+        // subtitle files (an audio media playlist yields no cues and the
+        // rung fails honestly as hls_subtitle_empty).
+        media = parseMediaPlaylist(first.text, first.url);
+        media.url = first.url;
       }
-    });
-  await Promise.all(workers);
-  if (fatal) throw fatal;
+      if (!media.segments.length) {
+        throw new ExactHlsError('empty_playlist', 'Subtitle playlist has no segments');
+      }
+      if (!media.endList && !opts.allowLive) {
+        throw new ExactHlsError('live_playlist',
+          'No EXT-X-ENDLIST (live/EVENT): exact subtitle file cannot be prepared ahead.');
+      }
+      if (media.segments.length > maxSegments) {
+        throw new ExactHlsError('hls_subtitle_too_large',
+          `Subtitle rendition has ${media.segments.length} segments (cap ${maxSegments}).`);
+      }
 
-  const cues = [];
-  const seen = new Set();
-  media.segments.forEach((segment, index) => {
-    let segmentCues = [];
-    try { segmentCues = parseCues(perSegment[index]) || []; } catch { segmentCues = []; }
-    segmentCues = segmentCues.filter((cue) => cue
-      && Number.isFinite(cue.start) && Number.isFinite(cue.end)
-      && cue.end > cue.start && String(cue.text || '').trim());
-    if (!segmentCues.length) return;
-    // Segment-relative cue times -> playlist timeline (see header
-    // note). Conservative: only a clear restart near zero counts, so
-    // sparse absolute cues early in a later segment are never shifted.
-    const maxEnd = Math.max(...segmentCues.map((cue) => cue.end));
-    const minStart = Math.min(...segmentCues.map((cue) => cue.start));
-    const shift = segment.startSec >= segment.duration * 0.9
-      && minStart <= segment.duration * 0.5
-      && maxEnd <= segment.duration + 2 ? segment.startSec : 0;
-    for (const cue of segmentCues) {
-      const start = Math.round((cue.start + shift) * 1000) / 1000;
-      const end = Math.round((cue.end + shift) * 1000) / 1000;
-      const text = String(cue.text).replace(/\s+/g, ' ').trim();
-      const key = `${start}|${end}|${text}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      cues.push({start, end, text});
-      if (cues.length >= maxCues) break;
+      let totalBytes = 0;
+      const fetchSegmentText = async (segment) => {
+        throwIfAborted(signal);
+        const headers = {...opts.headers};
+        if (segment.byteRange) {
+          headers.Range = `bytes=${segment.byteRange.offset}-`
+            + `${segment.byteRange.offset + segment.byteRange.length - 1}`;
+        }
+        const res = await fetchFn(segment.uri, {
+          headers, credentials: opts.credentials ?? 'include', signal
+        });
+        if (!res.ok) {
+          throw new ExactHlsError('segment_http',
+            `Subtitle segment fetch ${res.status}`,
+            {status: res.status});
+        }
+        let bytes = new Uint8Array(await res.arrayBuffer());
+        totalBytes += bytes.length;
+        if (totalBytes > maxTotalBytes) {
+          throw new ExactHlsError('hls_subtitle_too_large',
+            `Subtitle rendition exceeds ${maxTotalBytes} bytes.`);
+        }
+        if (segment.key) {
+          const key = await getKey(segment.key.uri);
+          const iv = segment.key.iv || sequenceIv(segment.sequence);
+          try {
+            bytes = new Uint8Array(await subtle.decrypt(
+              {name: 'AES-CBC', iv}, key, bytes));
+          } catch {
+            throw new ExactHlsError('decrypt_failed',
+              'Subtitle segment AES-128 decrypt failed.');
+          }
+        }
+        return new TextDecoder().decode(bytes);
+      };
+
+      const perSegment = new Array(media.segments.length);
+      let cursor = 0;
+      let fatal = null;
+      const workers = Array.from(
+        {length: Math.min(concurrency, media.segments.length)}, async () => {
+          while (!fatal && cursor < media.segments.length) {
+            const index = cursor;
+            cursor += 1;
+            try {
+              perSegment[index] = await fetchSegmentText(media.segments[index]);
+            } catch (error) {
+              fatal = fatal || error;
+            }
+          }
+        });
+      await Promise.all(workers);
+      if (fatal) throw fatal;
+
+      const cues = [];
+      const seen = new Set();
+      media.segments.forEach((segment, index) => {
+        let segmentCues = [];
+        try { segmentCues = parseCues(perSegment[index]) || []; } catch { segmentCues = []; }
+        segmentCues = segmentCues.filter((cue) => cue
+          && Number.isFinite(cue.start) && Number.isFinite(cue.end)
+          && cue.end > cue.start && String(cue.text || '').trim());
+        if (!segmentCues.length) return;
+        const maxEnd = Math.max(...segmentCues.map((cue) => cue.end));
+        const minStart = Math.min(...segmentCues.map((cue) => cue.start));
+        const shift = segment.startSec >= segment.duration * 0.9
+          && minStart <= segment.duration * 0.5
+          && maxEnd <= segment.duration + 2 ? segment.startSec : 0;
+        for (const cue of segmentCues) {
+          const start = Math.round((cue.start + shift) * 1000) / 1000;
+          const end = Math.round((cue.end + shift) * 1000) / 1000;
+          const text = String(cue.text).replace(/\s+/g, ' ').trim();
+          const key = `${start}|${end}|${text}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          cues.push({start, end, text});
+          if (cues.length >= maxCues) break;
+        }
+      });
+      cues.sort((a, b) => a.start - b.start || a.end - b.end);
+      if (!cues.length) {
+        throw new ExactHlsError('hls_subtitle_empty',
+          'HLS subtitle rendition produced no cues.');
+      }
+      return {
+        cues: cues.slice(0, maxCues),
+        language: rendition?.language || '',
+        durationSec: media.durationSec,
+        segmentCount: media.segments.length,
+        rendition: rendition ? {
+          name: rendition.name, language: rendition.language,
+          groupId: rendition.groupId, forced: rendition.forced,
+          isDefault: rendition.isDefault
+        } : null,
+        directMedia: !rendition
+      };
+    } catch (err) {
+      if (err?.code === 'aborted' || signal?.aborted) throw err;
+      lastSubError = err;
     }
-  });
-  cues.sort((a, b) => a.start - b.start || a.end - b.end);
-  if (!cues.length) {
-    throw new ExactHlsError('hls_subtitle_empty',
-      'HLS subtitle rendition produced no cues.');
   }
-  return {
-    cues: cues.slice(0, maxCues),
-    language: rendition?.language || '',
-    durationSec: media.durationSec,
-    segmentCount: media.segments.length,
-    rendition: rendition ? {
-      name: rendition.name, language: rendition.language,
-      groupId: rendition.groupId, forced: rendition.forced,
-      isDefault: rendition.isDefault
-    } : null,
-    directMedia: !rendition
-  };
+  throw lastSubError;
+}
+
+// --------------------------------------------------- lightweight chunk split
+// Frame/fragment-level splitting for oversized (>23MB) chunks so Groq upload
+// limits are respected without AudioContext.decodeAudioData (which rejects
+// AC-3/E-AC-3 in Chromium and needlessly re-encodes AAC/MP3/fMP4).
+function partitionSplitItems(items, {
+  maxSliceBytes = 18 * 1024 * 1024,
+  maxUploadBytes = 22.5 * 1024 * 1024,
+  overheadBytes = 0,
+  overlapSec = 5,
+  totalDurationSec = 0,
+} = {}) {
+  if (!items?.length) return null;
+  const rawDur = items.reduce((sum, it) => sum + (it.durationSec || 0), 0);
+  if (!(rawDur > 0)) return null;
+  const scale = totalDurationSec > 0 ? totalDurationSec / rawDur : 1;
+  const cumTime = new Array(items.length + 1);
+  cumTime[0] = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    cumTime[i + 1] = cumTime[i] + items[i].durationSec * scale;
+  }
+  const coreSlices = [];
+  let i = 0;
+  while (i < items.length) {
+    if (overheadBytes + items[i].size > maxUploadBytes) return null;
+    let j = i;
+    let bytes = overheadBytes;
+    while (j < items.length && (j === i || bytes + items[j].size <= maxSliceBytes)) {
+      bytes += items[j].size;
+      j += 1;
+    }
+    coreSlices.push({coreFrom: i, coreTo: j});
+    i = j;
+  }
+  if (coreSlices.length < 2) return null;
+  return coreSlices.map((slice) => {
+    let ovFrom = slice.coreFrom;
+    let ovTo = slice.coreTo;
+    let bytes = overheadBytes;
+    for (let k = ovFrom; k < ovTo; k += 1) bytes += items[k].size;
+    while (ovFrom > 0 && (cumTime[slice.coreFrom] - cumTime[ovFrom - 1]) < overlapSec) {
+      if (bytes + items[ovFrom - 1].size > maxUploadBytes) break;
+      ovFrom -= 1;
+      bytes += items[ovFrom].size;
+    }
+    while (ovTo < items.length && (cumTime[ovTo] - cumTime[slice.coreTo]) < overlapSec) {
+      if (bytes + items[ovTo].size > maxUploadBytes) break;
+      bytes += items[ovTo].size;
+      ovTo += 1;
+    }
+    return {
+      ...slice,
+      ovFrom,
+      ovTo,
+      sliceStartRel: cumTime[ovFrom],
+      sliceEndRel: cumTime[ovTo],
+      coreStartRel: cumTime[slice.coreFrom],
+      coreEndRel: cumTime[slice.coreTo],
+    };
+  });
+}
+
+function buildM4aSliceWithStsd(stsdBytes, timescale, channels, samples) {
+  const deltas = samples.map((s) => s.samples);
+  const totalSamples = deltas.reduce((a, b) => a + b, 0);
+  const durationMs = Math.round((totalSamples / timescale) * 1000);
+  const matrix = concatBytes([u32(0x00010000), u32(0), u32(0), u32(0),
+    u32(0x00010000), u32(0), u32(0), u32(0), u32(0x40000000)]);
+  const mvhd = fullBox('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(durationMs),
+    u32(0x00010000), u16(0x0100), u16(0), u32(0), u32(0), matrix,
+    new Uint8Array(24), u32(2));
+  const tkhd = fullBox('tkhd', 0, 7, u32(0), u32(0), u32(1), u32(0),
+    u32(durationMs), u32(0), u32(0), u16(0), u16(0), u16(0x0100), u16(0),
+    matrix, u32(0), u32(0));
+  const mdhd = fullBox('mdhd', 0, 0, u32(0), u32(0), u32(timescale),
+    u32(totalSamples), u16(0x55c4), u16(0));
+  const hdlr = fullBox('hdlr', 0, 0, u32(0), ascii('soun'),
+    u32(0), u32(0), u32(0), ascii('SoundHandler\0'));
+  const smhd = fullBox('smhd', 0, 0, u16(0), u16(0));
+  const dinf = mp4Box('dinf', fullBox('dref', 0, 0, u32(1), fullBox('url ', 0, 1)));
+  const sttsEntries = [];
+  for (const d of deltas) {
+    const last = sttsEntries[sttsEntries.length - 1];
+    if (last && last.delta === d) last.count += 1;
+    else sttsEntries.push({count: 1, delta: d});
+  }
+  const stts = fullBox('stts', 0, 0, u32(sttsEntries.length),
+    ...sttsEntries.flatMap((e) => [u32(e.count), u32(e.delta)]));
+  const stsc = fullBox('stsc', 0, 0, u32(1), u32(1), u32(samples.length), u32(1));
+  const stsz = fullBox('stsz', 0, 0, u32(0), u32(samples.length),
+    ...samples.map((s) => u32(s.size)));
+  const makeMoov = (chunkOffset) => mp4Box('moov', mvhd, mp4Box('trak', tkhd,
+    mp4Box('mdia', mdhd, hdlr, mp4Box('minf', smhd, dinf,
+      mp4Box('stbl', stsdBytes, stts, stsc, stsz,
+        fullBox('stco', 0, 0, u32(1), u32(chunkOffset)))))));
+  const ftyp = mp4Box('ftyp', ascii('M4A '), u32(0),
+    ascii('M4A '), ascii('mp42'), ascii('isom'));
+  const moovSize = makeMoov(0).length;
+  const moov = makeMoov(ftyp.length + moovSize + 8);
+  const mdat = mp4Box('mdat', ...samples.map((s) => s.data));
+  return concatBytes([ftyp, moov, mdat]);
+}
+
+function splitMp4ContainerBytes(b, opts) {
+  let top;
+  try { top = readMp4Boxes(b, 0, b.length, 'split-mp4'); } catch { return null; }
+  const hasMoof = top.some((x) => x.type === 'moof');
+  const moov = top.find((x) => x.type === 'moov');
+  if (!moov) return null;
+
+  if (hasMoof) {
+    let initInfo;
+    try {
+      const ftyp = top.find((x) => x.type === 'ftyp');
+      const initRaw = ftyp
+        ? concatBytes([b.subarray(ftyp.start, ftyp.end), b.subarray(moov.start, moov.end)])
+        : b.subarray(moov.start, moov.end);
+      initInfo = stripMuxedFmp4Init(initRaw);
+    } catch { return null; }
+    const timescale = initInfo.timescale || 48000;
+    const fragments = [];
+    let stypParts = [];
+    for (let idx = 0; idx < top.length; idx += 1) {
+      const box = top[idx];
+      if (box.type === 'styp') {
+        stypParts.push(b.subarray(box.start, box.end));
+        continue;
+      }
+      if (box.type !== 'moof') {
+        if (box.type !== 'mdat') stypParts = [];
+        continue;
+      }
+      let endIdx = idx + 1;
+      while (endIdx < top.length && top[endIdx].type === 'mdat') endIdx += 1;
+      const fragEnd = top[endIdx - 1].end;
+      const fragParts = [...stypParts, b.subarray(box.start, fragEnd)];
+      stypParts = [];
+      idx = endIdx - 1;
+      const rawFrag = fragParts.length === 1 ? fragParts[0] : concatBytes(fragParts);
+      let stripped;
+      try { stripped = stripMuxedFmp4Segment(rawFrag, initInfo); } catch { return null; }
+      if (!stripped.bytes?.length) continue;
+      // Compute duration from the rebuilt moof's audio traf.
+      let fragUnits = 0;
+      try {
+        const fragTop = readMp4Boxes(stripped.bytes, 0, stripped.bytes.length, 'frag');
+        for (const m of fragTop.filter((x) => x.type === 'moof')) {
+          for (const traf of mp4ChildBoxes(stripped.bytes, m, 'traf')) {
+            const parsed = parseFmp4Traf(stripped.bytes, traf, initInfo.trexByTrack);
+            if (!parsed || parsed.trackId !== initInfo.audioTrackId) continue;
+            for (const trun of parsed.truns) {
+              if (trun.flags & 0x000100) {
+                const body = trun.box.body;
+                let p = body + 8 + ((trun.flags & 0x000001) ? 4 : 0) + ((trun.flags & 0x000004) ? 4 : 0);
+                const stride = 4 + ((trun.flags & 0x000200) ? 4 : 0) +
+                  ((trun.flags & 0x000400) ? 4 : 0) + ((trun.flags & 0x000800) ? 4 : 0);
+                for (let s = 0; s < trun.count && p + 4 <= trun.box.end; s += 1) {
+                  fragUnits += u32atBytes(stripped.bytes, p);
+                  p += stride;
+                }
+              } else {
+                fragUnits += (parsed.defaultDuration || 1024) * trun.count;
+              }
+            }
+          }
+        }
+      } catch { return null; }
+      const durationSec = fragUnits > 0 ? fragUnits / timescale : 0.02;
+      fragments.push({bytes: stripped.bytes, size: stripped.bytes.length, durationSec});
+    }
+    const plan = partitionSplitItems(fragments, {
+      ...opts,
+      overheadBytes: initInfo.bytes.length,
+    });
+    if (!plan) return null;
+    return plan.map((s) => ({
+      ...s,
+      bytes: concatBytes([initInfo.bytes, ...fragments.slice(s.ovFrom, s.ovTo).map((f) => f.bytes)]),
+      mimeType: 'audio/mp4',
+      extension: 'm4a',
+    }));
+  }
+
+  // Non-fragmented M4A/MP4 (moov + mdat with stbl sample tables).
+  let soundTrak = null;
+  let timescale = 0;
+  for (const trak of mp4ChildBoxes(b, moov, 'trak')) {
+    const mdia = mp4ChildBox(b, trak, 'mdia');
+    const hdlr = mdia && mp4ChildBox(b, mdia, 'hdlr');
+    const mdhd = mdia && mp4ChildBox(b, mdia, 'mdhd');
+    if (!hdlr || !mdhd || hdlr.body + 12 > hdlr.end) continue;
+    const handler = String.fromCharCode(...b.subarray(hdlr.body + 8, hdlr.body + 12));
+    if (handler !== 'soun') continue;
+    const at = mdhd.body + 4 + (b[mdhd.body] === 1 ? 16 : 8);
+    if (at + 4 > mdhd.end) continue;
+    timescale = u32atBytes(b, at) || 0;
+    soundTrak = {trak, mdia};
+    break;
+  }
+  if (!soundTrak || !timescale) return null;
+  const minf = mp4ChildBox(b, soundTrak.mdia, 'minf');
+  const stbl = minf && mp4ChildBox(b, minf, 'stbl');
+  if (!stbl) return null;
+  const stsd = mp4ChildBox(b, stbl, 'stsd');
+  const stts = mp4ChildBox(b, stbl, 'stts');
+  const stsc = mp4ChildBox(b, stbl, 'stsc');
+  const stsz = mp4ChildBox(b, stbl, 'stsz');
+  const stco = mp4ChildBox(b, stbl, 'stco');
+  const co64 = !stco ? mp4ChildBox(b, stbl, 'co64') : null;
+  if (!stsd || !stts || !stsc || !stsz || (!stco && !co64)) return null;
+
+  const sampleSizeDefault = u32atBytes(b, stsz.body + 4);
+  const sampleCount = u32atBytes(b, stsz.body + 8);
+  if (!sampleCount) return null;
+  const sizes = new Array(sampleCount);
+  if (sampleSizeDefault > 0) {
+    sizes.fill(sampleSizeDefault);
+  } else {
+    if (stsz.body + 12 + sampleCount * 4 > stsz.end) return null;
+    for (let i = 0; i < sampleCount; i += 1) {
+      sizes[i] = u32atBytes(b, stsz.body + 12 + i * 4);
+    }
+  }
+
+  const deltas = new Array(sampleCount);
+  const sttsCount = u32atBytes(b, stts.body + 4);
+  let di = 0;
+  for (let i = 0; i < sttsCount && di < sampleCount; i += 1) {
+    const p = stts.body + 8 + i * 8;
+    if (p + 8 > stts.end) break;
+    const cnt = u32atBytes(b, p);
+    const d = u32atBytes(b, p + 4);
+    for (let k = 0; k < cnt && di < sampleCount; k += 1) deltas[di++] = d;
+  }
+  while (di < sampleCount) deltas[di++] = deltas[di - 1] || 1024;
+
+  const chunkCount = u32atBytes(b, (stco || co64).body + 4);
+  const chunkOffsets = new Array(chunkCount);
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let i = 0; i < chunkCount; i += 1) {
+    chunkOffsets[i] = stco
+      ? u32atBytes(b, stco.body + 8 + i * 4)
+      : Number(dv.getBigUint64((co64.body + 8 + i * 8)));
+  }
+
+  const stscCount = u32atBytes(b, stsc.body + 4);
+  const stscEntries = [];
+  for (let i = 0; i < stscCount; i += 1) {
+    const p = stsc.body + 8 + i * 12;
+    if (p + 12 > stsc.end) break;
+    stscEntries.push({
+      firstChunk: u32atBytes(b, p),
+      samplesPerChunk: u32atBytes(b, p + 4),
+    });
+  }
+  if (!stscEntries.length) return null;
+
+  const samples = [];
+  let stscIdx = 0;
+  let si = 0;
+  for (let ci = 0; ci < chunkCount && si < sampleCount; ci += 1) {
+    const chunkNum = ci + 1;
+    while (stscIdx + 1 < stscEntries.length &&
+        chunkNum >= stscEntries[stscIdx + 1].firstChunk) {
+      stscIdx += 1;
+    }
+    const spc = stscEntries[stscIdx].samplesPerChunk;
+    let off = chunkOffsets[ci];
+    for (let k = 0; k < spc && si < sampleCount; k += 1) {
+      const size = sizes[si];
+      if (off < 0 || off + size > b.length) return null;
+      samples.push({
+        data: b.subarray(off, off + size),
+        size,
+        samples: deltas[si],
+        durationSec: deltas[si] / timescale,
+      });
+      off += size;
+      si += 1;
+    }
+  }
+  if (samples.length < 2) return null;
+  const stsdBytes = b.subarray(stsd.start, stsd.end);
+  const plan = partitionSplitItems(samples, {
+    ...opts,
+    overheadBytes: 1024 + stsdBytes.length + samples.length * 4,
+  });
+  if (!plan) return null;
+  return plan.map((s) => {
+    const sliceSamples = samples.slice(s.ovFrom, s.ovTo);
+    return {
+      ...s,
+      bytes: buildM4aSliceWithStsd(stsdBytes, timescale, 2, sliceSamples),
+      mimeType: 'audio/mp4',
+      extension: 'm4a',
+    };
+  });
+}
+
+export function splitAudioContainerBytes(input, opts = {}) {
+  const b = asBytes(input);
+  if (!b.length) return null;
+  const sniff = sniffContainer(b);
+  const ext = String(opts.extension || '').toLowerCase();
+  const mime = String(opts.mimeType || '').toLowerCase();
+
+  if (sniff.container === 'fmp4' || ext === 'm4a' || ext === 'mp4' || mime === 'audio/mp4') {
+    const mp4Slices = splitMp4ContainerBytes(b, opts);
+    if (mp4Slices) return mp4Slices;
+  }
+
+  if (sniff.container === 'mp3' || ext === 'mp3' || mime === 'audio/mpeg') {
+    const parsed = parseMp3Frames(b);
+    if (parsed.frames.length >= 2) {
+      const items = parsed.frames.map((f) => ({
+        size: f.data.length,
+        durationSec: f.samples / f.sampleRate,
+        data: f.data,
+      }));
+      const plan = partitionSplitItems(items, opts);
+      if (plan) {
+        return plan.map((s) => ({
+          ...s,
+          bytes: concatBytes(items.slice(s.ovFrom, s.ovTo).map((it) => it.data)),
+          mimeType: 'audio/mpeg',
+          extension: 'mp3',
+        }));
+      }
+    }
+  }
+
+  if (sniff.container === 'aac-adts' || ext === 'aac' || mime === 'audio/aac') {
+    const parsed = parseAdtsFrames(b);
+    if (parsed.frames.length >= 2 && parsed.config) {
+      const rate = aacOutputRate(parsed.config);
+      const items = parsed.frames.map((f) => ({
+        size: f.data.length + 4,
+        durationSec: f.samples / rate,
+        frame: f,
+      }));
+      const plan = partitionSplitItems(items, {...opts, overheadBytes: 2048});
+      if (plan) {
+        return plan.map((s) => ({
+          ...s,
+          bytes: buildM4aFromAacFrames(
+            items.slice(s.ovFrom, s.ovTo).map((it) => it.frame),
+            parsed.config),
+          mimeType: 'audio/mp4',
+          extension: 'm4a',
+        }));
+      }
+    }
+  }
+
+  const hasAc3Sync = (b.length >= 7 && b[0] === 0x0b && b[1] === 0x77)
+    || ext === 'ac3' || ext === 'ec3' || mime === 'audio/ac3' || mime === 'audio/eac3';
+  if (hasAc3Sync) {
+    const eac3 = parseEac3Frames(b);
+    if (eac3.frames.length >= 2) {
+      const items = eac3.frames.map((f) => ({
+        size: f.data.length + 4,
+        durationSec: f.samples / f.sampleRate,
+        frame: f,
+      }));
+      const plan = partitionSplitItems(items, {...opts, overheadBytes: 2048});
+      if (plan) {
+        return plan.map((s) => ({
+          ...s,
+          bytes: buildM4aFromEac3Frames(
+            items.slice(s.ovFrom, s.ovTo).map((it) => it.frame)).bytes,
+          mimeType: 'audio/mp4',
+          extension: 'm4a',
+        }));
+      }
+    }
+    const ac3 = parseAc3Frames(b);
+    if (ac3.frames.length >= 2) {
+      const items = ac3.frames.map((f) => ({
+        size: f.data.length + 4,
+        durationSec: f.samples / f.sampleRate,
+        frame: f,
+      }));
+      const plan = partitionSplitItems(items, {...opts, overheadBytes: 2048});
+      if (plan) {
+        return plan.map((s) => ({
+          ...s,
+          bytes: buildM4aFromAc3Frames(
+            items.slice(s.ovFrom, s.ovTo).map((it) => it.frame)).bytes,
+          mimeType: 'audio/mp4',
+          extension: 'm4a',
+        }));
+      }
+    }
+  }
+
+  return null;
 }
 
 export default downloadExactHlsAudio;

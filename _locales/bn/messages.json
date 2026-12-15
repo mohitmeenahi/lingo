@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — AI লাইভ ডাবিং ও সাবটাইটেল"
+    "message": "Lingo — Live AI Subtitles"
   },
   "appDescription": {
-    "message": "আপনার নির্বাচিত ট্যাবের জন্য AI অনুবাদ: লাইভ ডাবিং, দ্বিভাষিক ক্যাপশন ও সমন্বিত প্লেয়ার।"
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — AI লাইভ ডাবিং ও সাবটাইটেল"
+    "message": "Lingo — Live AI Subtitles"
   }
 }

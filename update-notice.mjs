@@ -2,7 +2,7 @@
 // Chrome updates extensions on its own; this only surfaces it (badge + popup
 // banner) and lets the user apply a downloaded update at a safe moment. It makes
 // no network request of its own: it relies on Chrome's built-in update check.
-export const CHANGELOG_URL = 'https://github.com/msmahdinejad/avorythm/blob/main/CHANGELOG.md';
+export const CHANGELOG_URL = 'https://github.com/mohitmeenahi/lingo/blob/main/CHANGELOG.md';
 const WHATS_NEW_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 function versionParts(version) {
@@ -19,6 +19,10 @@ export function isNewerVersion(candidate, current) {
   return false;
 }
 
+export function updateBlocker(state) {
+  return state?.active ? 'update_blocked_active' : '';
+}
+
 export function createUpdateNotice(chromeApi = globalThis.chrome, now = () => Date.now()) {
   const storage = () => chromeApi.storage.local;
   const currentVersion = () => chromeApi.runtime.getManifest().version;
@@ -26,10 +30,14 @@ export function createUpdateNotice(chromeApi = globalThis.chrome, now = () => Da
   async function status() {
     const {pendingUpdate = null, whatsNew = null} = await storage().get(['pendingUpdate', 'whatsNew']);
     const current = currentVersion();
+    const validWhatsNew = whatsNew && now() - (whatsNew.at || 0) < WHATS_NEW_TTL_MS ? whatsNew : null;
+    if (whatsNew && !validWhatsNew) {
+      await storage().remove('whatsNew').catch(() => {});
+    }
     return {
       current,
       pending: pendingUpdate && isNewerVersion(pendingUpdate.version, current) ? pendingUpdate : null,
-      whatsNew: whatsNew && now() - (whatsNew.at || 0) < WHATS_NEW_TTL_MS ? whatsNew : null
+      whatsNew: validWhatsNew
     };
   }
 
@@ -43,6 +51,7 @@ export function createUpdateNotice(chromeApi = globalThis.chrome, now = () => Da
   return {
     status,
     paintBadge,
+    updateBlocker,
 
     // Chrome downloaded a new version; it applies on restart or when the user asks.
     async onUpdateAvailable(details) {

@@ -1,34 +1,19 @@
-// Lingo Exact captions: rolling tabCapture PCM record fallback
-// (Builder 3 clone-ahead, reused for low-latency main-media rolling).
+// Lingo Exact captions: rolling tabCapture PCM record fallback ('pcm-rolling').
 //
 // When every exact rung (cache -> subtitles -> download-ahead audio ->
 // MSE capture) finds no usable source, Exact can still be built from
-// the audio tabCapture is already hearing, in either presentation
-// mode:
-//   - same-tab sync ('clone-fallback'): the hidden <audio> clone in
-//     source-bridge.js plays ahead of the muted main video and the
-//     capture pipeline hears clone-only audio;
-//   - low-latency ('pcm-rolling'): no clone is started (it would echo
-//     and pollute live captions); capture hears the main video itself
-//     at the playhead, anchored by source-bridge main-media anchors.
+// the audio tabCapture is already hearing at the playhead, anchored by
+// source-bridge main-media anchors.
 // This module taps that 16 kHz mono PCM, slices it on media time, and
 // hands each slice to the caller's transcribe callback (offscreen's
 // exactWhisperChunk Groq path + exactTranslate + exactIngest into the
-// exact-engine CueStore). Callers gate which mode feeds it
-// (isSameTab() vs low-latency) and pass idPrefix/error codes so the
-// dashboard names the right rung; defaults preserve clone behaviour.
+// exact-engine CueStore).
 //
-// Realtime-bound by construction: the clone plays at (roughly) main
-// speed, so its coverage frontier can never run more than cloneLead
-// ahead of the playhead (8s Gemini / 20s Whisper same-tab lead, minus
-// slice + transcription lag); the low-latency recorder hears the
-// playhead itself, so its frontier trails the playhead by one slice +
-// transcription lag and never leads at all on first pass. The content
-// overlay's AutoSwitch (lead >= 60s) therefore does not trigger on
-// first pass in either mode; Exact activates on seek-back/replay once
-// >=60s of coverage sits ahead, on covered-to-end for short videos,
-// and the accumulated cues feed SRT export. Nothing here changes
-// clone lead or presentation delay.
+// Realtime-bound by construction: the recorder hears the playhead itself,
+// so its frontier trails the playhead by one slice + transcription lag and
+// never leads at all on first pass. The content overlay's AutoSwitch
+// therefore activates on seek-back/replay into already-covered intervals,
+// on covered-to-end for short videos, and accumulated cues feed SRT export.
 //
 // Slice plan: 60s primer (as-available: first exact cues ASAP), then
 // 120/300/600s (the 2/5/10-min plan), 600s steady. Each slice's audio
@@ -43,67 +28,33 @@
 // succeeds the caller dispose()s and the buffer is dropped. No audio is
 // persisted anywhere; slices exist only in memory until uploaded.
 //
-// Media-time mapping: anchors {captureTime, mediaTime, rate, paused}
-// from source-bridge (clone or main-media start/seek/play/pause/rate/
-// ended + 5s periodic) map
-// the offscreen capture timeline onto clone media time. Clone drift
-// nudges (0.97/1.03 rate) bound mapping error to ~0.35s plus anchor
-// latency; periodic anchors re-base it. Paused anchors suspend feeding
-// (capture timeline keeps running through silence; media time does
-// not). Anchor discontinuities (seek) flush the old slice and drop the
-// uncertain mapping window.
-//
 // ES module (like exact-direct.js / exact-hls.js); importable under
 // Node for tests. No chrome/DOM APIs except Blob.
 import {wavHeader} from './core.mjs';
 
-export const CLONE_SLICE_PLAN_SECONDS = Object.freeze([60, 120, 300, 600]);
-export const CLONE_OVERLAP_SECONDS = 5;
-export const CLONE_SAMPLE_RATE = 16000;
+export const PCM_SLICE_PLAN_SECONDS = Object.freeze([60, 120, 300, 600]);
+export const PCM_OVERLAP_SECONDS = 5;
+export const PCM_SAMPLE_RATE = 16000;
 // Speculative buffer cap: 12 min of PCM ~= 23 MB. Beyond it the head
 // (primer) is kept and new audio dropped until activation, so a ladder
 // that fails late still yields contiguous coverage from the anchor.
-export const CLONE_MAX_BUFFER_SECONDS = 720;
+export const PCM_MAX_BUFFER_SECONDS = 720;
 const MIN_SLICE_SECONDS = 15;      // partial flush floor (seek/gap)
 const MIN_TAIL_SECONDS = 5;        // final tail floor once speech known
 const GAP_SECONDS = 2.5;           // media-time jump = discontinuity
-const SILENCE_RMS = 0.0015;        // mirrors offscreen clone_silent check
+const SILENCE_RMS = 0.0015;        // muted/DRM silence check
 const MAX_QUEUED_SLICES = 4;       // transcription lag backpressure
 const MAX_CONSECUTIVE_FAILURES = 3;
 
-// Ladder failures the clone can plausibly fix: no download source,
-// refused container/codec, transmux gap, zero cues. Groq auth/quota and
-// aborts are NOT eligible (clone uses the same Groq key/quota).
-const CLONE_ELIGIBLE_CODES = new Set([
-  'exact_no_source', 'hls_needs_transmux', 'exact_no_cues',
-  'exact_chunk_too_large', 'muxed_webm', 'fragmented_mp4',
-  'range_unsupported', 'range_mismatch', 'unsupported_container',
-  'unsupported_audio_codec', 'no_audio_track', 'webm_unindexed',
-  'webm_tracks_not_found', 'mp4_moov_not_found', 'metadata_too_large',
-  'duration_unknown', 'media_fetch_failed', 'drm_protected'
-]);
-const CLONE_INELIGIBLE_CODES = new Set([
+const PCM_FATAL_CODES = new Set([
   'aborted', 'groq_auth_failed', 'groq_access_forbidden',
   'groq_quota_exceeded', 'groq_key_missing', 'exact_groq_unavailable',
   'exact_engine_missing', 'url_missing', 'invalid_range'
 ]);
 
-export function cloneFallbackEligible(error) {
-  if (!error) return false;
-  const code = error.code || error.message || '';
-  if (CLONE_INELIGIBLE_CODES.has(code)) return false;
-  // exact-direct.js: fallback:true explicitly means "drop to the next
-  // source on the ladder (… same-tab clone / live)".
-  if (error.fallback === true) return true;
-  if (error.fallback === false) return false;
-  if (CLONE_ELIGIBLE_CODES.has(code)) return true;
-  if (/^http_(403|404|410|416)$/.test(code)) return true; // fetch refused
-  return false;
-}
-
 const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 
-export class CloneExactRecorder {
+export class RollingPcmRecorder {
   /**
    * transcribe({blob, filename, startSec, coreStartSec, coreEndSec,
    *             idPrefix, rms}) -> Promise<cueCount>
@@ -112,24 +63,24 @@ export class CloneExactRecorder {
    *   auth/quota error fails the recorder; other throws gap the slice.
    * isCovered(coreStart, coreEnd) -> bool   (skip re-transcribing)
    * onCovered(coreStart, coreEnd)           (silent slice, speech known)
-   * onEvent({type, ...})                    (slice-done/failed/fail/…)
+   * onEvent({type, ...})                    (slice-done/failed/fail/...)
    */
   constructor({transcribe, isCovered = null, onCovered = null, onEvent = null,
-               slicePlan = CLONE_SLICE_PLAN_SECONDS,
-               overlapSeconds = CLONE_OVERLAP_SECONDS,
-               maxBufferSeconds = CLONE_MAX_BUFFER_SECONDS,
-               idPrefix = 'clone',
-               silentError = 'exact_clone_silent',
-               transcribeFailedError = 'exact_clone_transcribe_failed',
-               disposedError = 'exact_clone_disposed'} = {}) {
-    if (typeof transcribe !== 'function') throw new Error('exact_clone_transcribe_missing');
+               slicePlan = PCM_SLICE_PLAN_SECONDS,
+               overlapSeconds = PCM_OVERLAP_SECONDS,
+               maxBufferSeconds = PCM_MAX_BUFFER_SECONDS,
+               idPrefix = 'pcm',
+               silentError = 'exact_pcm_silent',
+               transcribeFailedError = 'exact_pcm_transcribe_failed',
+               disposedError = 'exact_pcm_disposed'} = {}) {
+    if (typeof transcribe !== 'function') throw new Error('exact_pcm_transcribe_missing');
     this.transcribe = transcribe;
     this.isCovered = isCovered;
     this.onCovered = onCovered;
     this.onEvent = onEvent;
-    this.slicePlan = slicePlan.length ? [...slicePlan] : [...CLONE_SLICE_PLAN_SECONDS];
-    this.overlapSeconds = Math.max(0, num(overlapSeconds, CLONE_OVERLAP_SECONDS));
-    this.maxBufferSeconds = Math.max(60, num(maxBufferSeconds, CLONE_MAX_BUFFER_SECONDS));
+    this.slicePlan = slicePlan.length ? [...slicePlan] : [...PCM_SLICE_PLAN_SECONDS];
+    this.overlapSeconds = Math.max(0, num(overlapSeconds, PCM_OVERLAP_SECONDS));
+    this.maxBufferSeconds = Math.max(60, num(maxBufferSeconds, PCM_MAX_BUFFER_SECONDS));
     this.idPrefix = idPrefix;
     this.silentError = silentError;
     this.transcribeFailedError = transcribeFailedError;
@@ -142,7 +93,7 @@ export class CloneExactRecorder {
     this.queue = [];         // cut slices awaiting transcription
     this.activated = false;
     this.pumping = false;
-    this.finished = false;   // clone ended / finish() called
+    this.finished = false;   // media ended / finish() called
     this.failure = null;     // Error once failed/disposed
     this.speechEstablished = false;
     this.consecutiveFailures = 0;
@@ -165,9 +116,9 @@ export class CloneExactRecorder {
     if (this.failure || this.finished) return;
     if (!pcm?.byteLength) return;
     if (this.anchor?.paused) return; // media time frozen; drop silence
-    const seconds = pcm.byteLength / 2 / CLONE_SAMPLE_RATE;
+    const seconds = pcm.byteLength / 2 / PCM_SAMPLE_RATE;
     if (!this.activated && this.#bufferedSeconds() > this.maxBufferSeconds) {
-      return; // speculative cap: keep head, drop new (see header)
+      return; // speculative cap: keep head, drop new
     }
     const capture = num(captureStart);
     const mediaStart = this.anchor
@@ -191,12 +142,6 @@ export class CloneExactRecorder {
     this.lastAnchorWallAt = Date.now();
 
     if (this.anchor) {
-      // Discontinuity = seek (media repositioned, playing or paused).
-      // Flush what was cleanly mapped under the old anchor, drop the
-      // uncertain window fed between the seek and this anchor, restart
-      // the cursor. A paused anchor predicts its own media time (the
-      // playhead is frozen), so seek-while-paused — then play — is
-      // caught here instead of mapping new audio behind the old cursor.
       const predicted = this.anchor.paused
         ? this.anchor.media
         : this.anchor.media + (capture - this.anchor.capture) * this.anchor.rate;
@@ -213,7 +158,7 @@ export class CloneExactRecorder {
     // Retro-map chunks fed before the first anchor arrived.
     for (const chunk of this.chunks) {
       if (chunk.mediaStart !== null) continue;
-      const seconds = chunk.pcm.byteLength / 2 / CLONE_SAMPLE_RATE;
+      const seconds = chunk.pcm.byteLength / 2 / PCM_SAMPLE_RATE;
       chunk.mediaStart = media + (chunk.captureStart - capture) * nextRate;
       chunk.mediaEnd = chunk.mediaStart + seconds * nextRate;
       chunk.rate = nextRate;
@@ -238,10 +183,6 @@ export class CloneExactRecorder {
 
   // ---- lifecycle --------------------------------------------------------
 
-  // Begin transcribing buffered + future slices. Resolves (never
-  // rejects) with final stats once finished/failed/disposed and the
-  // queue drains. Safe to call after finish() (clone ended while the
-  // ladder was still running): queued slices still transcribe.
   activate() {
     if (!this.activated) {
       this.activated = true;
@@ -287,7 +228,7 @@ export class CloneExactRecorder {
     let bytes = 0;
     for (const chunk of this.chunks) bytes += chunk.pcm.byteLength;
     for (const slice of this.queue) bytes += slice.bytes;
-    return bytes / 2 / CLONE_SAMPLE_RATE;
+    return bytes / 2 / PCM_SAMPLE_RATE;
   }
 
   #mappedSpan() {
@@ -329,8 +270,6 @@ export class CloneExactRecorder {
       }
 
       const target = this.slicePlan[Math.min(this.sliceIndex, this.slicePlan.length - 1)];
-      // Wait for tail overlap so boundary cues transcribe with context;
-      // the frontier only ever claims the core.
       if (last < this.cursor + target + this.overlapSeconds) return;
       this.#cutSlice(this.cursor, this.cursor + target);
       this.cursor += target;
@@ -362,19 +301,12 @@ export class CloneExactRecorder {
     const slice = {
       coreStart, coreEnd,
       startSec: parts[0].mediaStart,
-      // Media seconds per audio second at slice start: at 2x playback
-      // a 60s media slice is 30s of audio, and Whisper segment offsets
-      // must scale by this to land on media time (exact at constant
-      // rate; a mid-slice rate change is approximated by slice start).
       timeScale: parts[0].rate || 1,
       parts: parts.map((c) => c.pcm),
       bytes,
       rms: this.#rms(parts, coreStart, coreEnd)
     };
     this.queue.push(slice);
-    // Backpressure: transcription lagging realtime by several slices
-    // (quota/network). Drop the oldest queued slice (a coverage gap,
-    // honestly absent from intervals) rather than growing memory.
     while (this.queue.length > MAX_QUEUED_SLICES + (this.pumping ? 1 : 0)) {
       const dropped = this.queue.splice(this.pumping ? 1 : 0, 1)[0];
       this.statsData.slicesDropped += 1;
@@ -432,10 +364,6 @@ export class CloneExactRecorder {
 
     if (slice.rms < SILENCE_RMS) {
       if (!this.speechEstablished) {
-        // Capture is silent (DRM/EME, blocked unmute, or a muted main
-        // video in low-latency). Same-tab's own silence check normally
-        // kills that session first; fail fast here too instead of
-        // uploading silence to Groq.
         this.#fail(new Error(this.silentError));
         return;
       }
@@ -455,7 +383,7 @@ export class CloneExactRecorder {
     }
 
     const blob = new Blob(
-      [wavHeader(slice.bytes, CLONE_SAMPLE_RATE), ...slice.parts],
+      [wavHeader(slice.bytes, PCM_SAMPLE_RATE), ...slice.parts],
       {type: 'audio/wav'});
     try {
       const cueCount = num(await this.transcribe({
@@ -475,9 +403,8 @@ export class CloneExactRecorder {
       this.#emit({type: 'slice-done', coreStart, coreEnd, cueCount});
     } catch (error) {
       const code = error?.code || error?.message || '';
-      if (CLONE_INELIGIBLE_CODES.has(code) || code === this.disposedError
-          || code === 'exact_clone_disposed') {
-        this.#fail(error instanceof Error ? error : new Error(code || 'exact_clone_failed'));
+      if (PCM_FATAL_CODES.has(code) || code === this.disposedError) {
+        this.#fail(error instanceof Error ? error : new Error(code || 'exact_pcm_failed'));
         return;
       }
       this.statsData.slicesFailed += 1;

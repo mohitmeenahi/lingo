@@ -1,0 +1,590 @@
+/* Shared Lingo Dark Skeuomorphic Hardware Console Design System
+   Single 12-o'clock overhead light source · Brushed anodized graphite ·
+   Recessed wells · Raised keycaps · Jewel indicator LEDs · Zero transition:all */
+:root {
+  color-scheme: dark;
+
+  /* 1. Chassis & Anodized Metal Surfaces */
+  --sk-bg: #0f1115;
+  --sk-chassis-top: #1d2026;
+  --sk-chassis-bot: #13151a;
+  --sk-panel-top: #1a1d23;
+  --sk-panel-bot: #14161b;
+  --sk-well: #0b0c10;
+  --sk-well-edge: #050608;
+  --sk-key-top: #2c313b;
+  --sk-key-bot: #1e222a;
+  --sk-key-edge: #090b0f;
+
+  /* 2. Overhead Light Highlights & Cast Shadows */
+  --sk-rim-top: rgba(255, 255, 255, 0.14);
+  --sk-rim-strong: rgba(255, 255, 255, 0.24);
+  --sk-rim-edge: rgba(255, 255, 255, 0.08);
+  --sk-shade: rgba(0, 0, 0, 0.58);
+  --sk-shade-deep: rgba(0, 0, 0, 0.82);
+
+  /* 3. Micro-grain Anodized Texture (overhead noise overlay <= 3.5% contrast) */
+  --sk-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+
+  /* 4. Semantic Ink & Signal LEDs */
+  --sk-ink: #f1f3f7;
+  --sk-ink-2: #a5acb9;
+  --sk-ink-3: #717887;
+  --sk-deboss: 0 -1px 0 rgba(0, 0, 0, 0.72), 0 1px 0 rgba(255, 255, 255, 0.06);
+  --sk-blue: #2284ff;
+  --sk-blue-top: #4ba1ff;
+  --sk-blue-bot: #115dc4;
+  --sk-green: #30d158;
+  --sk-amber: #f5a623;
+  --sk-red: #ff453a;
+  --sk-focus: #68b5ff;
+
+  /* 5. Physical Depth Elevations (uniform 12 o'clock light) */
+  --sk-depth-panel:
+    inset 0 1px 0 var(--sk-rim-top),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.04),
+    0 8px 20px -6px var(--sk-shade-deep);
+
+  --sk-depth-recessed:
+    inset 0 2px 4px rgba(0, 0, 0, 0.85),
+    inset 0 1px 1px rgba(0, 0, 0, 0.9),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.52),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+
+  --sk-depth-raised:
+    inset 0 1px 0 var(--sk-rim-strong),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    0 1px 0 var(--sk-key-edge),
+    0 2px 4px rgba(0, 0, 0, 0.62);
+
+  --sk-depth-pressed:
+    inset 0 2px 4px rgba(0, 0, 0, 0.78),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.07);
+
+  /* 6. Motion & Typography */
+  --sk-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --sk-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --sk-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --sk-spring: cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+html {
+  color-scheme: dark;
+  background-color: var(--sk-bg);
+  color: var(--sk-ink);
+  font-family: var(--sk-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+select,
+option {
+  background-color: #16181d;
+  color: var(--sk-ink);
+}
+
+:where(button, a, input, select, summary, [tabindex], [role="switch"]):focus-visible {
+  outline: 2px solid var(--sk-focus);
+  outline-offset: 2px;
+}
+
+/* Composited keyframes only (transform & opacity — never layout/paint properties) */
+@keyframes sk-shimmer {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(100%, 0, 0); }
+}
+
+@keyframes sk-pulse-led {
+  0%, 100% { opacity: 0.72; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes sk-rise {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes sk-voice-eq {
+  0%, 100% { transform: scaleY(0.38); }
+  50% { transform: scaleY(1.08); }
+}
+
+/* Milled Panel Bevel & Engraved Labels */
+.sk-panel {
+  position: relative;
+  background-color: var(--sk-panel-bot);
+  background-image:
+    var(--sk-grain),
+    linear-gradient(180deg, var(--sk-panel-top) 0%, var(--sk-panel-bot) 100%);
+  border: 1px solid #090a0d;
+  box-shadow: var(--sk-depth-panel);
+}
+
+.sk-well {
+  background-color: var(--sk-well);
+  box-shadow: var(--sk-depth-recessed);
+}
+
+.sk-key {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--sk-key-bot);
+  background-image: linear-gradient(180deg, var(--sk-key-top) 0%, var(--sk-key-bot) 100%);
+  border: 1px solid var(--sk-key-edge);
+  box-shadow: var(--sk-depth-raised);
+  transition: transform 110ms var(--sk-ease), box-shadow 140ms var(--sk-ease), border-color 150ms var(--sk-ease);
+}
+
+.sk-key::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(130px circle at var(--sk-hx, 50%) var(--sk-hy, 35%), rgba(255, 255, 255, 0.16), transparent 68%);
+  transition: opacity 180ms var(--sk-ease);
+}
+
+.sk-key:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+.sk-key:hover:not(:disabled)::after {
+  opacity: 1;
+}
+
+.sk-key:active:not(:disabled),
+.sk-key.is-pressed {
+  transform: translate3d(0, 1.5px, 0) scale(0.99);
+  background-image: linear-gradient(180deg, #1b1e25 0%, #252932 100%);
+  box-shadow: var(--sk-depth-pressed);
+}
+
+.sk-legend {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--sk-ink-3);
+  text-shadow: var(--sk-deboss);
+}
+
+/* Jewel Indicator LED (dark glass lens when off; lit inner specular + outer halo when on) */
+.sk-led {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.32), #2a2f3a 58%, #161920 100%);
+  box-shadow: inset 0 -1px 1px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.10);
+  transition: opacity 160ms var(--sk-ease), transform 160ms var(--sk-spring);
+}
+
+.sk-led.lit-green {
+  background: radial-gradient(circle at 35% 30%, #dcffe6 0%, var(--sk-green) 52%, #138433 100%);
+  box-shadow: 0 0 8px rgba(48, 209, 88, 0.78), inset 0 -1px 1px rgba(0, 0, 0, 0.25), 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.sk-led.lit-amber {
+  background: radial-gradient(circle at 35% 30%, #fff2cc 0%, var(--sk-amber) 52%, #9a5d07 100%);
+  box-shadow: 0 0 8px rgba(245, 166, 35, 0.75), inset 0 -1px 1px rgba(0, 0, 0, 0.25), 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.sk-led.lit-red {
+  background: radial-gradient(circle at 35% 30%, #ffd8d5 0%, var(--sk-red) 55%, #9d1a14 100%);
+  box-shadow: 0 0 8px rgba(255, 69, 58, 0.78), inset 0 -1px 1px rgba(0, 0, 0, 0.25);
+}
+
+/* Tactile Skeuomorphic Toggle Switch Plate
+   Off: machined dark recessed housing, crisp white/ivory tactile rocker knob
+   On:  illuminated emerald slot with overhead specular glint & spring throw */
+.sk-switch,
+.sk-switch > i,
+.sk-switch > .sk-switch-thumb,
+input[type="checkbox"].sk-switch::after {
+  box-sizing: border-box;
+}
+
+.sk-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  background: linear-gradient(180deg, #0b0d11 0%, #171a20 100%);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.88),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: background-color 180ms var(--sk-ease), border-color 180ms var(--sk-ease);
+}
+
+.sk-switch > i,
+.sk-switch > .sk-switch-thumb,
+input[type="checkbox"].sk-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, #ffffff 0%, #eceff4 58%, #b8c0cc 100%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 4px rgba(0, 0, 0, 0.65);
+  transform: translate3d(0, 0, 0);
+  transition: transform 200ms var(--sk-spring);
+  pointer-events: none;
+}
+
+.sk-switch.on,
+.sk-switch[aria-checked="true"],
+input[type="checkbox"].sk-switch:checked {
+  background: linear-gradient(180deg, #1d9f42 0%, #30d158 100%);
+  border-color: rgba(154, 247, 179, 0.72);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.38),
+    inset 0 0 8px rgba(130, 255, 165, 0.28),
+    0 0 10px rgba(48, 209, 88, 0.25);
+}
+
+.sk-switch.on > i,
+.sk-switch.on > .sk-switch-thumb,
+.sk-switch[aria-checked="true"] > i,
+.sk-switch[aria-checked="true"] > .sk-switch-thumb,
+input[type="checkbox"].sk-switch:checked::after {
+  transform: translate3d(20px, 0, 0);
+}
+
+.sk-switch:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Grooved Hardware Fader Track & Knurled Aluminum Thumb */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: 999px;
+  cursor: pointer;
+  background:
+    linear-gradient(90deg, #4ea3ff 0%, #4ea3ff var(--fill, 50%), transparent var(--fill, 50%)),
+    linear-gradient(180deg, #07080a 0%, #15181e 100%);
+  border: 1px solid #050608;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: opacity 150ms var(--sk-ease);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #ffffff 0%, #dfe3ea 52%, #8e96a4 100%);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 6px rgba(0, 0, 0, 0.75);
+  transition: transform 140ms var(--sk-spring);
+}
+
+input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+input[type="range"]:active:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(0.98);
+}
+
+input[type="range"]:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Compact Inline Exact Switch Pill (Status Strip & Session Topbar) */
+.exact-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 7px 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+  background: linear-gradient(180deg, #272b33 0%, #1b1e25 100%);
+  border: 1px solid #090b0f;
+  box-shadow: var(--sk-depth-raised);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--sk-ink-2);
+  transition: transform 95ms var(--sk-ease), color 160ms var(--sk-ease), border-color 160ms var(--sk-ease);
+}
+
+.exact-toggle-pill:hover {
+  color: var(--sk-ink);
+}
+
+.exact-toggle-pill:active {
+  transform: translate3d(0, 1px, 0);
+  box-shadow: var(--sk-depth-pressed);
+}
+
+.exact-toggle-pill.on {
+  color: #dcffe6;
+  border-color: rgba(48, 209, 88, 0.48);
+}
+
+.exact-toggle-switch,
+.exact-toggle-switch i {
+  box-sizing: border-box;
+}
+
+.exact-toggle-switch {
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  position: relative;
+  flex: none;
+  background: #0b0d11;
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85);
+  transition: background-color 180ms var(--sk-ease), border-color 180ms var(--sk-ease);
+}
+
+.exact-toggle-switch i {
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #d5dbe4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  transform: translate3d(0, 0, 0);
+  transition: transform 200ms var(--sk-spring);
+}
+
+.exact-toggle-pill.on .exact-toggle-switch {
+  background: linear-gradient(180deg, #1fa043 0%, #30d158 100%);
+  border-color: rgba(154, 247, 179, 0.72);
+}
+
+.exact-toggle-pill.on .exact-toggle-switch i {
+  transform: translate3d(13px, 0, 0);
+}
+
+/* Primary Signal Sweep Overlay */
+.sk-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.sk-sheen .sk-sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+  animation: sk-shimmer 4.8s linear infinite;
+}
+
+.primary-button:disabled .sk-sweep,
+.sk-sheen:disabled .sk-sweep {
+  display: none;
+  animation: none;
+}
+
+/* Recessed Chunk Matrix (Session Dashboard) */
+.chunks-panel {
+  margin-top: 16px;
+  padding: 15px 16px;
+  border-radius: 14px;
+  background: var(--sk-well);
+  border: 1px solid #060709;
+  box-shadow: var(--sk-depth-recessed);
+}
+
+.chunks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.chunks-head-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chunks-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.chunks-meta {
+  font-size: 12px;
+  color: var(--sk-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.chunks-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chunk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 8px;
+}
+
+.chunk-pill {
+  position: relative;
+  overflow: hidden;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #252931 0%, #1a1d23 100%);
+  border: 1px solid #090b0e;
+  box-shadow: var(--sk-depth-raised);
+  transition: transform 160ms var(--sk-ease), border-color 180ms var(--sk-ease);
+}
+
+.chunk-pill:hover {
+  transform: translate3d(0, -1px, 0);
+}
+
+.chunk-pill.done {
+  background: linear-gradient(180deg, #1b2f22 0%, #132219 100%);
+  border-color: rgba(48, 209, 88, 0.45);
+}
+
+.chunk-pill.active {
+  background: linear-gradient(180deg, #1c2a3f 0%, #141e2e 100%);
+  border-color: rgba(75, 161, 255, 0.55);
+}
+
+.chunk-pill-fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(var(--progress, 0));
+  background: linear-gradient(90deg, rgba(34, 132, 255, 0.16), rgba(48, 209, 88, 0.2));
+  pointer-events: none;
+  overflow: hidden;
+  transition: transform 320ms var(--sk-ease);
+}
+
+.chunk-pill.active .chunk-pill-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  animation: sk-shimmer 1.8s linear infinite;
+}
+
+.chunk-pill-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chunk-pill-time {
+  position: relative;
+  z-index: 1;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--sk-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.chunk-pill-state {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--sk-ink);
+}
+
+.chunk-pill.done .chunk-pill-state {
+  background: rgba(48, 209, 88, 0.2);
+  border-color: rgba(48, 209, 88, 0.4);
+  color: #c7f9d4;
+}
+
+.chunk-pill.active .chunk-pill-state {
+  background: rgba(34, 132, 255, 0.25);
+  border-color: rgba(75, 161, 255, 0.45);
+  color: #d6ebff;
+}
+
+/* Accessibility & Reduced-Motion Fallbacks */
+@media (forced-colors: active) {
+  .sk-panel,
+  .sk-key,
+  .sk-well,
+  .sk-switch,
+  .exact-toggle-pill {
+    border: 1px solid CanvasText;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --sk-rim-edge: rgba(255, 255, 255, 0.42);
+    --sk-ink-2: #d3d8e2;
+    --sk-ink-3: #a6aebc;
+  }
+  .sk-switch,
+  .exact-toggle-switch {
+    border-color: #ffffff;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

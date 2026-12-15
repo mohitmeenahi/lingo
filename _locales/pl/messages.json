@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — dubbing na żywo i napisy z AI"
+    "message": "Lingo — Live AI Subtitles"
   },
   "appDescription": {
-    "message": "Tłumaczenie AI dźwięku z wybranej karty: dubbing na żywo, dwujęzyczne napisy i zsynchronizowany odtwarzacz."
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — dubbing na żywo i napisy z AI"
+    "message": "Lingo — Live AI Subtitles"
   }
 }

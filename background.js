@@ -1,11 +1,17 @@
 import {
+  base64ToBytes,
+  bytesToBase64,
   DEFAULT_SETTINGS,
   GROQ_AUDIO_CONSENT_VERSION,
+  GROQ_VOICE_MODEL,
   LANGUAGES,
+  LIVE_VOICE_MODELS,
   normalizeSettings,
+  ORPHEUS_TO_GEMINI_VOICE,
   outputMix,
-  subtitlesEnabled,
-  usesGroqAudio
+  pcm24kFromWav,
+  speechRequest,
+  subtitlesEnabled
 } from './core.mjs';
 import {createUpdateNotice} from './update-notice.mjs';
 import {SNIFF_URL_PATTERNS, SniffStore, mergeCandidates} from './media-sniff.mjs';
@@ -26,12 +32,10 @@ const defaultState = {
   sourceSeq: 0,
   translatedSeq: 0,
   recordingReady: false,
-  videoRecordingReady: false,
   captureTabId: null,
-  playerTabId: null,
   sourceTitle: '',
-  syncArtifacts: null,
   completionReason: '',
+  hostAccessStatus: 'unknown',
   config: null
 };
 let stateQueue = Promise.resolve();
@@ -50,14 +54,11 @@ credentialAccessReady.catch(() => {});
 // ranks them) so exact prep still has a source when the DOM probe sees only
 // a blob:/MSE player or an iframe embed. Sniffing never downloads anything
 // and never blocks a request; fetching stays gated by assertAudioOnly() and
-// the HLS/direct builders in offscreen. Listeners only fire for origins the
-// extension holds host permission for — the optional <all_urls> grant the
-// popup requests on Start — so a first-ever Start on an already-loaded page
-// may start with an empty list (startExactSession waits briefly for the
-// player's next manifest fetch in that case). Entries mirror to
-// chrome.storage.session (trusted contexts only) so a service-worker restart
-// between page load and Start does not lose them; signed URLs are never
-// written to local storage and expire with the store TTL.
+// the HLS/direct builders in offscreen. Listeners fire for origins covered by
+// the extension's upfront host_permissions (<all_urls> in manifest.json);
+// entries mirror to chrome.storage.session (trusted contexts only) so a
+// service-worker restart between page load and Start does not lose them.
+// Signed URLs are never written to local storage and expire with the store TTL.
 const sniffStore = new SniffStore();
 // Initiator origin per sniffed URL (tabId -> Map<url, origin>): the frame
 // that actually requested the media (top page or cross-origin embed), so
@@ -117,16 +118,106 @@ function recordSniffed(details, contentType = '') {
       initiator = parsed.origin;
     }
   } catch { /* no usable initiator; lease falls back to the page */ }
+  let isNewInitiator = false;
   if (initiator) {
     let map = sniffInitiators.get(details.tabId);
     if (!map) sniffInitiators.set(details.tabId, map = new Map());
-    const isNew = map.get(details.url) !== initiator;
+    isNewInitiator = map.get(details.url) !== initiator;
     map.delete(details.url);
     map.set(details.url, initiator);
     while (map.size > 64) map.delete(map.keys().next().value);
-    if (isNew) persistSniffed();
+    if (isNewInitiator) persistSniffed();
   }
   if (result.added) persistSniffed();
+  if (result.added || isNewInitiator) scheduleLateCandidates(details.tabId);
+}
+
+const EARLY_SCRIPT_IDS = ['lingo-early-isolated', 'lingo-early-main'];
+async function resolveEarlyScriptMatches() {
+  try {
+    const allGranted = await chrome.permissions.contains({origins: ['<all_urls>']}).catch(() => false);
+    if (allGranted) return ['http://*/*', 'https://*/*'];
+    const allPerms = await chrome.permissions.getAll().catch(() => null);
+    const origins = Array.isArray(allPerms?.origins) ? allPerms.origins : [];
+    const matches = [];
+    for (const origin of origins) {
+      if (origin === '<all_urls>' || origin === '*://*/*') return ['http://*/*', 'https://*/*'];
+      if (/^https?:\/\//i.test(origin) && !/^https:\/\/(?:api\.groq\.com|generativelanguage\.googleapis\.com)\//i.test(origin)) {
+        matches.push(origin);
+      }
+    }
+    return [...new Set(matches)];
+  } catch {
+    return [];
+  }
+}
+
+async function syncEarlyScripts() {
+  if (!chrome.scripting?.registerContentScripts) return;
+  try {
+    const matches = await resolveEarlyScriptMatches();
+    const existing = await chrome.scripting.getRegisteredContentScripts({ids: EARLY_SCRIPT_IDS}).catch(() => []);
+    if (!matches.length) {
+      if (existing.length) {
+        await chrome.scripting.unregisterContentScripts({ids: EARLY_SCRIPT_IDS}).catch(() => {});
+      }
+      return;
+    }
+    const desiredJson = JSON.stringify(matches);
+    const needReset = existing.some((s) => JSON.stringify(s.matches || []) !== desiredJson);
+    if (needReset && existing.length) {
+      await chrome.scripting.unregisterContentScripts({ids: EARLY_SCRIPT_IDS}).catch(() => {});
+    }
+    const afterExisting = needReset
+      ? []
+      : existing;
+    const have = new Set(afterExisting.map((s) => s.id));
+    const toAdd = [];
+    if (!have.has('lingo-early-isolated')) {
+      toAdd.push({
+        id: 'lingo-early-isolated',
+        matches,
+        allFrames: true,
+        runAt: 'document_start',
+        js: ['player-probe-bridge.js'],
+        persistAcrossSessions: true
+      });
+    }
+    if (!have.has('lingo-early-main')) {
+      toAdd.push({
+        id: 'lingo-early-main',
+        matches,
+        allFrames: true,
+        runAt: 'document_start',
+        world: 'MAIN',
+        js: ['mse-dormant.js', 'page-player-probe.js', 'mse-capture.js'],
+        persistAcrossSessions: true
+      });
+    }
+    if (toAdd.length) await chrome.scripting.registerContentScripts(toAdd);
+  } catch { /* host permission / scripting may be unavailable */ }
+}
+void syncEarlyScripts();
+chrome.permissions?.onAdded?.addListener(() => { void syncEarlyScripts(); });
+chrome.permissions?.onRemoved?.addListener(() => { void syncEarlyScripts(); });
+
+async function inspectHostAccess(tabUrl = '') {
+  const allGranted = await chrome.permissions.contains({origins: ['<all_urls>']}).catch(() => false);
+  if (allGranted) return {allGranted: true, siteGranted: true, hostAccessStatus: 'granted_all'};
+  let sitePattern = '';
+  try {
+    const u = new URL(String(tabUrl || ''));
+    if (u.protocol === 'http:' || u.protocol === 'https:') sitePattern = `${u.origin}/*`;
+  } catch {}
+  if (sitePattern) {
+    const siteGranted = await chrome.permissions.contains({origins: [sitePattern]}).catch(() => false);
+    return {
+      allGranted: false,
+      siteGranted,
+      hostAccessStatus: siteGranted ? 'granted_site' : 'revoked_for_site'
+    };
+  }
+  return {allGranted: false, siteGranted: false, hostAccessStatus: 'revoked_all'};
 }
 
 // Registered synchronously at worker start (MV3 requirement for the events
@@ -187,7 +278,7 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
 // to the same host keep their own headers), resourceTypes =
 // xmlhttprequest (fetch/XHR only, never navigations/media elements).
 // declarativeNetRequestWithHostAccess needs host permission for the
-// target — the optional <all_urls> grant from Start; without it the rule
+// target (declared upfront in manifest.json); without it the rule
 // silently does not apply and the fetch proceeds unleased. Offscreen
 // acquires a lease per media host BEFORE fetching it (segment/key hosts
 // are leased as the builders discover them) and releases it when the
@@ -208,7 +299,9 @@ const dnrLeaseReady = (async () => {
     if (dnrLeaseRegistry && typeof dnrLeaseRegistry === 'object') {
       dnrNextRuleId = Math.max(dnrNextRuleId, Number(dnrLeaseRegistry.nextRuleId) || 0);
       dnrNextLeaseId = Math.max(dnrNextLeaseId, Number(dnrLeaseRegistry.nextLeaseId) || 0);
+      const now = Date.now();
       for (const [leaseId, lease] of Object.entries(dnrLeaseRegistry.leases || {})) {
+        if (lease?.expiresAt && lease.expiresAt < now) continue;
         if (Array.isArray(lease?.ruleIds) && lease.ruleIds.length) {
           dnrLeases.set(leaseId, lease);
         }
@@ -253,7 +346,7 @@ async function clearDnrLeases() {
 // One rule per distinct media host in urls. Referer is validated and
 // Origin is derived from it (never trusted separately), so a lease can
 // only ever replay the referer's own origin.
-async function acquireDnrLease({urls, referer} = {}) {
+async function acquireDnrLease({urls, referer, mode = 'both', userAgent = ''} = {}) {
   await dnrLeaseReady;
   if (!chrome.declarativeNetRequest?.updateSessionRules) return {leaseId: null};
   let refererUrl;
@@ -281,24 +374,39 @@ async function acquireDnrLease({urls, referer} = {}) {
   for (const [leaseId, lease] of dnrLeases) {
     if (lease.expiresAt && lease.expiresAt < now) void releaseDnrLease(leaseId);
   }
-  const leaseId = String(dnrNextLeaseId++);
-  const rules = hosts.map((host) => ({
-    id: dnrNextRuleId++,
+  const leaseId = String(dnrNextLeaseId);
+  const ALLOWED_YOUTUBE_UAS = new Set([
+    'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+    'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)'
+  ]);
+  const requestHeaders = [];
+  if (mode !== 'origin-only') {
+    requestHeaders.push({header: 'Referer', operation: 'set', value: refererValue});
+  }
+  if (mode !== 'referer-only') {
+    requestHeaders.push({header: 'Origin', operation: 'set', value: refererUrl.origin});
+  }
+  if (userAgent && ALLOWED_YOUTUBE_UAS.has(String(userAgent))) {
+    requestHeaders.push({header: 'User-Agent', operation: 'set', value: String(userAgent)});
+  }
+  if (!requestHeaders.length) return {leaseId: null};
+  const baseRuleId = dnrNextRuleId;
+  const rules = hosts.map((host, idx) => ({
+    id: baseRuleId + idx,
     priority: 1,
     action: {
       type: 'modifyHeaders',
-      requestHeaders: [
-        {header: 'Referer', operation: 'set', value: refererValue},
-        {header: 'Origin', operation: 'set', value: refererUrl.origin}
-      ]
+      requestHeaders
     },
     condition: {
       requestDomains: [host],
       initiatorDomains: [chrome.runtime.id],
-      resourceTypes: ['xmlhttprequest']
+      resourceTypes: ['xmlhttprequest', 'other']
     }
   }));
   await chrome.declarativeNetRequest.updateSessionRules({addRules: rules});
+  dnrNextLeaseId = Number(leaseId) + 1;
+  dnrNextRuleId = baseRuleId + hosts.length;
   dnrLeases.set(leaseId, {
     ruleIds: rules.map((rule) => rule.id), hosts,
     referer: refererValue, expiresAt: now + DNR_LEASE_TTL_MS
@@ -323,7 +431,104 @@ const playerStore = new PlayerConfigStore();
 // cleared on stop — a page can forge bridge messages, so segments from
 // any other tab are dropped here and never reach the assembler.
 let mseForwardTabId = null;
+let activeExactSession = null;
+let lastBridgePlayhead = null;
+let lateCandidateTimer = null;
 const playerWaiters = new Map(); // tabId -> Set<resolve>
+
+function enrichExactCandidates(tabId, sourceUrl, candidates, embeds = []) {
+  const initiators = sniffInitiators.get(tabId);
+  const embedByOrigin = new Map();
+  for (const embed of embeds || []) {
+    try { embedByOrigin.set(new URL(embed.src).origin, embed.src); } catch {}
+  }
+  let pageOrigin = '';
+  try { pageOrigin = new URL(sourceUrl).origin; } catch {}
+  return candidates.map((candidate) => {
+    const initiator = initiators?.get(candidate.url) || '';
+    if (initiator) {
+      const referer = initiator === pageOrigin ? sourceUrl
+        : (embedByOrigin.get(initiator) || candidate.framePageUrl || `${initiator}/`);
+      return {...candidate, initiator, referer};
+    }
+    if (candidate.framePageUrl && !candidate.referer) {
+      return {...candidate, referer: candidate.framePageUrl};
+    }
+    return candidate;
+  });
+}
+
+function scheduleLateCandidates(tabId) {
+  if (!activeExactSession || activeExactSession.tabId !== tabId) return;
+  if (lateCandidateTimer) return;
+  lateCandidateTimer = setTimeout(async () => {
+    lateCandidateTimer = null;
+    if (!activeExactSession || activeExactSession.tabId !== tabId) return;
+    if (activeExactSession.lateSent >= 48) return;
+    if (!await hasOffscreenDocument()) return;
+    const sniffed = sniffStore.list(tabId, 24);
+    const player = playerStore.get(tabId);
+    const merged = mergePlayerCandidates(
+      mergeCandidates([], sniffed, 6), player?.candidates || [], 6);
+    const enriched = enrichExactCandidates(
+      tabId, activeExactSession.url, merged, player?.embeds || []);
+    const manifests = Array.isArray(player?.manifests) ? player.manifests : [];
+    const byUrl = new Map(manifests.map((m) => [m.url, m]));
+    const fresh = [];
+    for (const candidate of enriched) {
+      if (activeExactSession.pushedUrls.has(candidate.url)) continue;
+      activeExactSession.pushedUrls.add(candidate.url);
+      const manifest = byUrl.get(candidate.url);
+      fresh.push(manifest ? {...candidate, manifestBody: manifest.body} : candidate);
+    }
+    for (const manifest of manifests) {
+      if (activeExactSession.pushedUrls.has(manifest.url)) continue;
+      if (fresh.some((c) => c.url === manifest.url)) continue;
+      activeExactSession.pushedUrls.add(manifest.url);
+      fresh.push({
+        url: manifest.url, kind: manifest.kind, origin: 'player',
+        manifestBody: manifest.body, referer: activeExactSession.url
+      });
+    }
+    const segmentObservations = sniffStore.listSegments(tabId);
+    if (!fresh.length && !segmentObservations.length) return;
+    activeExactSession.lateSent += fresh.length;
+    const lateRes = await chrome.runtime.sendMessage({
+      target: 'offscreen', type: 'exact-late-candidate', tabId,
+      candidates: fresh.slice(0, 12),
+      manifests,
+      cueTracks: player?.cueTracks || [],
+      segmentObservations
+    }).catch(() => null);
+    if (lateRes?.needsRestart && activeExactSession?.tabId === tabId
+        && (activeExactSession.autoRestarts || 0) < 6) {
+      const now = Date.now();
+      if (now - (activeExactSession.lastRestartAt || 0) >= 3500) {
+        activeExactSession.autoRestarts = (activeExactSession.autoRestarts || 0) + 1;
+        activeExactSession.lastRestartAt = now;
+        const [st, tabObj, credRes] = await Promise.all([
+          getState(),
+          chrome.tabs.get(tabId).catch(() => null),
+          runCredentials(readCredentials).catch(() => ({keys: {}}))
+        ]);
+        if (st.active && st.captureTabId === tabId && st.config?.exactPrepEnabled && tabObj) {
+          void startExactSession(tabObj, normalizeSettings(st.config), {
+            apiKey: credRes?.keys?.apiKey || '',
+            groqApiKey: credRes?.keys?.groqApiKey || ''
+          });
+        }
+      }
+    }
+  }, 280);
+}
+
+const nativePorts = new Map();
+function releaseNativePort(reqId) {
+  const port = nativePorts.get(reqId);
+  if (!port) return;
+  nativePorts.delete(reqId);
+  try { port.disconnect(); } catch {}
+}
 
 function notifyPlayerWaiters(tabId) {
   const waiters = playerWaiters.get(tabId);
@@ -336,7 +541,7 @@ async function injectPlayerProbe(tabId) {
   if (!tabId || !chrome.scripting?.executeScript) return;
   // Bridge first (isolated world) so the probe's first postMessage is
   // heard; probe second (MAIN world). allFrames needs host permission
-  // per frame origin (the optional <all_urls> grant from Start); fall
+  // per frame origin (declared upfront in manifest.json); fall
   // back to the top frame alone if a subframe rejects the injection.
   const inject = async (allFrames) => {
     await chrome.scripting.executeScript({
@@ -486,16 +691,14 @@ async function broadcastOverlay(state) {
   if (!state.captureTabId || !chrome.tabs?.sendMessage) return;
   try {
     await chrome.tabs.sendMessage(state.captureTabId, {
-      type: 'avorythm-overlay',
+      type: 'lingo-overlay',
       active: state.active,
       sourceText: state.sourceText,
       translatedText: state.translatedText,
       sourceSeq: state.sourceSeq,
       translatedSeq: state.translatedSeq,
       settings: state.config || DEFAULT_SETTINGS,
-      sameTab: Boolean(state.config?.sameTabSync),
-      output: outputMix(state.config || DEFAULT_SETTINGS,
-        state.config?.sameTabSync ? 'synchronized' : 'low-latency')
+      output: outputMix(state.config || DEFAULT_SETTINGS)
     });
   } catch {}
 }
@@ -505,13 +708,17 @@ function runSettings(operation) {
   return serialize(settingsQueue, operation, (next) => { settingsQueue = next; });
 }
 
+function shouldInjectOverlay(config) {
+  return Boolean(subtitlesEnabled(config) || config?.exactPrepEnabled || config?.captionStyle?.autoSync);
+}
+
 async function applySettingsLive(settings) {
   const normalized = normalizeSettings(settings);
   await chrome.storage.local.set({settings: normalized});
   const state = await getState();
   if (state.active) {
-    const config = normalizeSettings({...state.config, ...normalized, playbackMode: state.config?.playbackMode || normalized.playbackMode, sameTabSync: state.config?.sameTabSync, syncLeadSeconds: state.config?.syncLeadSeconds});
-    if (subtitlesEnabled(config) && (config.playbackMode !== 'synchronized' || config.sameTabSync) && state.captureTabId) {
+    const config = normalizeSettings({...state.config, ...normalized});
+    if (shouldInjectOverlay(config) && state.captureTabId) {
       await injectOverlay(state.captureTabId).catch(() => {});
     }
     const next = await setState({config});
@@ -541,7 +748,7 @@ function patchCaptionStyle(patch) {
 function toggleTranslatedSubtitles() {
   return runSettings(async () => {
     const current = await readStoredSettings();
-    const mix = outputMix(current, 'low-latency');
+    const mix = outputMix(current);
     const enabled = !mix.translatedSubtitlesEnabled;
     const settings = await applySettingsLive({
       ...current,
@@ -559,12 +766,16 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     const state = await getState();
     if (!state.active) return;
     const incoming = normalizeSettings(changes.settings.newValue);
-    const config = normalizeSettings({...state.config, ...incoming, playbackMode: state.config?.playbackMode || incoming.playbackMode, sameTabSync: state.config?.sameTabSync, syncLeadSeconds: state.config?.syncLeadSeconds});
+    const config = normalizeSettings({...state.config, ...incoming});
     if (JSON.stringify(config) === JSON.stringify(normalizeSettings(state.config || {}))) return;
-    if (subtitlesEnabled(config) && (config.playbackMode !== 'synchronized' || config.sameTabSync) && state.captureTabId) {
+    if (shouldInjectOverlay(config) && state.captureTabId) {
       await injectOverlay(state.captureTabId).catch(() => {});
     }
-    await broadcastOverlay(await setState({config}));
+    const nextState = await setState({config});
+    await broadcastOverlay(nextState);
+    if (await hasOffscreenDocument()) {
+      await chrome.runtime.sendMessage({target: 'offscreen', type: 'audio', config}).catch(() => {});
+    }
   }).catch(() => {});
 });
 
@@ -629,25 +840,17 @@ async function disconnectSourceBridge(tabId) {
   if (!tabId || !chrome.scripting?.executeScript) return;
   try {
     await chrome.scripting.executeScript({
-      target: {tabId},
-      func: () => window.__avorythmPlusSourceBridge?.disconnect?.()
+      target: {tabId, allFrames: true},
+      func: () => window.__lingoSourceBridge?.disconnect?.()
     });
-  } catch {}
-}
-
-async function closeStalePlayerTabs() {
-  if (!chrome.tabs?.query || !chrome.tabs?.remove) return;
-  const playerUrl = chrome.runtime.getURL('player.html');
-  let tabs;
-  try {
-    tabs = await chrome.tabs.query({url: `${playerUrl}*`});
   } catch {
-    return;
+    try {
+      await chrome.scripting.executeScript({
+        target: {tabId},
+        func: () => window.__lingoSourceBridge?.disconnect?.()
+      });
+    } catch {}
   }
-  const staleIds = tabs
-    .filter((tab) => tab.id && String(tab.url || '').startsWith(playerUrl))
-    .map((tab) => tab.id);
-  await Promise.all(staleIds.map((tabId) => chrome.tabs.remove(tabId).catch(() => {})));
 }
 
 async function bootstrap() {
@@ -684,86 +887,109 @@ async function verifyGroqAccess(apiKey) {
   throw new Error('groq_connection_failed');
 }
 
-async function probeDirectMedia(tabId) {
-  try {
-    const [{result} = {}] = await chrome.scripting.executeScript({
-      target: {tabId},
-      func: () => {
-        const media = [...document.querySelectorAll('video,audio')]
-          .filter((el) => !el.dataset?.avorythmClone && (Number.isFinite(el.duration) || !el.paused))
-          .sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight))[0];
-        if (!media) return {direct: false, reason: 'no_media'};
-        const src = String(media.currentSrc || media.src || '');
-        const direct = /^https?:\/\//i.test(src) && !/\.(m3u8|mpd)(\?|#|$)/i.test(src) &&
-          Number.isFinite(media.duration) && media.duration > 0;
-        return {direct, src: direct ? src : '', currentTime: media.currentTime, duration: media.duration};
-      }
-    });
-    return result || {direct: false, reason: 'probe_failed'};
-  } catch {
-    return {direct: false, reason: 'probe_failed'};
-  }
-}
-
-// ---- Exact captions (background side) ------------------------------------
-// The offscreen document owns the exact session (cache, YouTube timedtext,
-// direct/HLS audio-only fetch + Whisper). Background only probes the tab for
-// a source descriptor, starts/stops the session alongside the live one, and
-// relays cues/pill/SRT between offscreen and the content overlay. Every
-// exact failure is contained here: live modes never depend on it.
 let sessionProbeCache = null;
 async function probeExactSource(tabId) {
+  const probeFrame = () => {
+    const mediaList = [...document.querySelectorAll('video,audio')];
+    const media = mediaList.sort((a, b) => {
+      const aPlaying = !a.paused && !a.ended ? 1 : 0;
+      const bPlaying = !b.paused && !b.ended ? 1 : 0;
+      const aScore = (aPlaying ? 10 : 1) * ((a.clientWidth * a.clientHeight) + (Number(a.duration) > 0 ? 1000 : 0));
+      const bScore = (bPlaying ? 10 : 1) * ((b.clientWidth * b.clientHeight) + (Number(b.duration) > 0 ? 1000 : 0));
+      return bScore - aScore;
+    })[0] || null;
+    const candidates = [];
+    const seen = new Set();
+    const frameUrl = location.href;
+    const addCandidate = (url, origin) => {
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
+      const kind = /\.m3u8(\?|#|$)/i.test(url) ? 'hls'
+        : /\.mpd(\?|#|$)/i.test(url) ? 'dash'
+        : /\.(?:vtt|srt|ttml|dfxp|ass|ssa)(\?|#|$)/i.test(url) ? 'subtitle'
+        : /\.(?:m4a|mp3|aac|ogg|oga|opus|wav|flac)(?=$|\?|#)/i.test(url) ? 'audio'
+        : /\.(mp4|webm|mov|m4v|flv)(\?|#|$)/i.test(url) ? 'direct' : '';
+      if (!kind) return;
+      seen.add(url);
+      candidates.push({url, kind, origin, referer: frameUrl});
+    };
+    const mediaSrc = String(media?.currentSrc || media?.src || '');
+    addCandidate(mediaSrc, 'media');
+    for (const srcEl of media?.querySelectorAll?.('source[src]') || []) {
+      addCandidate(String(srcEl.src || ''), 'media');
+    }
+    const names = performance.getEntriesByType('resource').map((e) => e.name);
+    for (const name of [...names].reverse()) addCandidate(name, 'sniffed');
+    const bounded = [
+      ...candidates.filter((c) => c.kind === 'subtitle').slice(0, 6),
+      ...candidates.filter((c) => c.kind === 'hls').slice(0, 6),
+      ...candidates.filter((c) => c.kind === 'dash').slice(0, 6),
+      ...candidates.filter((c) => c.kind === 'audio').slice(0, 6),
+      ...candidates.filter((c) => c.kind === 'direct').slice(0, 6)
+    ];
+    const playing = Boolean(media && !media.paused && !media.ended);
+    const score = media
+      ? (playing ? 10 : 1) * ((media.clientWidth * media.clientHeight) + (Number(media.duration) > 0 ? 1000 : 0))
+      : 0;
+    return {
+      url: frameUrl,
+      title: document.title || '',
+      src: /^https?:\/\//i.test(mediaSrc) ? mediaSrc : (bounded[0]?.url || ''),
+      candidates: bounded,
+      hasMedia: Boolean(media),
+      score,
+      currentTime: Number.isFinite(media?.currentTime) ? media.currentTime : 0,
+      duration: Number.isFinite(media?.duration) ? media.duration : 0
+    };
+  };
   try {
-    const [{result} = {}] = await chrome.scripting.executeScript({
-      target: {tabId},
-      func: () => {
-        const media = [...document.querySelectorAll('video,audio')]
-          .filter((el) => !el.dataset?.avorythmClone)
-          .sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight))[0];
-        // Failover candidates for the exact ladder (Builder 4): every
-        // distinct HLS/direct URL we can see, tagged by origin — the
-        // element's own src ('media') vs resource-timing sniffing
-        // ('sniffed', for MSE/blob players that hide the real URL).
-        // Offscreen tries HLS candidates before direct ones and fails
-        // over between candidates; URLs themselves never reach the
-        // session dashboard (attempt log records source+reason only).
-        const candidates = [];
-        const seen = new Set();
-        const addCandidate = (url, origin) => {
-          if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
-          const kind = /\.m3u8(\?|#|$)/i.test(url) ? 'hls'
-            : /\.mpd(\?|#|$)/i.test(url) ? 'dash'
-            : /\.(mp4|m4a|webm|mov)(\?|#|$)/i.test(url) ? 'direct' : '';
-          if (!kind) return;
-          seen.add(url);
-          candidates.push({url, kind, origin});
-        };
-        const mediaSrc = String(media?.currentSrc || media?.src || '');
-        addCandidate(mediaSrc, 'media');
-        const names = performance.getEntriesByType('resource').map((e) => e.name);
-        for (const name of [...names].reverse()) addCandidate(name, 'sniffed');
-        // Bound the ladder: at most 3 candidates per kind (signed-URL
-        // variants of one stream would otherwise retry forever).
-        const bounded = [
-          ...candidates.filter((c) => c.kind === 'hls').slice(0, 3),
-          ...candidates.filter((c) => c.kind === 'dash').slice(0, 3),
-          ...candidates.filter((c) => c.kind === 'direct').slice(0, 3)
-        ];
-        // Back-compat single src: media src if usable, else first sniffed.
-        const src = /^https?:\/\//i.test(mediaSrc) ? mediaSrc
-          : (bounded[0]?.url || '');
-        return {
-          url: location.href,
-          title: document.title || '',
-          src,
-          candidates: bounded,
-          clonePresent: Boolean(document.querySelector('[data-avorythm-clone]')),
-          currentTime: Number.isFinite(media?.currentTime) ? media.currentTime : 0,
-          duration: Number.isFinite(media?.duration) ? media.duration : 0
-        };
+    let frames;
+    try {
+      frames = await chrome.scripting.executeScript({
+        target: {tabId, allFrames: true}, func: probeFrame
+      });
+    } catch {
+      frames = await chrome.scripting.executeScript({
+        target: {tabId}, func: probeFrame
+      });
+    }
+    const results = (frames || []).filter((f) => f?.result);
+    if (!results.length) return null;
+    const top = results.find((f) => f.frameId === 0)?.result || results[0].result;
+    const bestMedia = [...results]
+      .filter((f) => f.result.hasMedia)
+      .sort((a, b) => (b.result.score || 0) - (a.result.score || 0)
+        || (b.result.duration || 0) - (a.result.duration || 0))[0]?.result || top;
+    const seenUrls = new Set();
+    const allCandidates = [];
+    // Prefer candidates from frames with media first, then other frames.
+    const ordered = [
+      ...results.filter((f) => f.result.hasMedia),
+      ...results.filter((f) => !f.result.hasMedia)
+    ];
+    for (const frame of ordered) {
+      for (const candidate of frame.result.candidates || []) {
+        const key = `${candidate.kind}:${candidate.url}`;
+        if (seenUrls.has(key)) continue;
+        seenUrls.add(key);
+        allCandidates.push({...candidate, frameId: frame.frameId ?? 0});
       }
-    });
-    return result || null;
+    }
+    const mediaFramesCount = results.filter((f) => f.result.hasMedia).length;
+    return {
+      url: top.url,
+      title: top.title || bestMedia.title || '',
+      src: bestMedia.src || allCandidates[0]?.url || '',
+      candidates: [
+        ...allCandidates.filter((c) => c.kind === 'subtitle').slice(0, 6),
+        ...allCandidates.filter((c) => c.kind === 'hls').slice(0, 6),
+        ...allCandidates.filter((c) => c.kind === 'dash').slice(0, 6),
+        ...allCandidates.filter((c) => c.kind === 'audio').slice(0, 6),
+        ...allCandidates.filter((c) => c.kind === 'direct').slice(0, 6)
+      ],
+      currentTime: bestMedia.currentTime || 0,
+      duration: bestMedia.duration || 0,
+      mediaFramesCount
+    };
   } catch {
     return null;
   }
@@ -771,10 +997,8 @@ async function probeExactSource(tabId) {
 
 async function startExactSession(tab, config, {apiKey, groqApiKey}) {
   try {
-    // Exact cues render in the on-page overlay; the Synchronized player tab
-    // has its own caption path, so exact only runs on-page / same-tab.
+    if (!config?.exactPrepEnabled) return;
     if (!subtitlesEnabled(config)) return;
-    if (config.playbackMode === 'synchronized' && !config.sameTabSync) return;
     mseForwardTabId = tab.id;
     await sniffRestoreReady;
     const probed = await probeExactSource(tab.id);
@@ -782,12 +1006,12 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
     // webRequest-sniffed candidates can still drive exact prep.
     const source = probed || {
       url: tab.url || '', title: tab.title || '', src: '', candidates: [],
-      clonePresent: false, currentTime: 0, duration: 0
+      currentTime: 0, duration: 0
     };
     // Page-world player configs (JWPlayer/Video.js/hls.js/Dash.js,
     // iframe embeds, fetch-observed manifests): the source list behind
     // blob:/MSE players, including caption tracks the DOM cannot see.
-    const player = await collectPlayerConfig(tab.id);
+    let player = await collectPlayerConfig(tab.id);
     const stateAfterProbe = await getState();
     if (!stateAfterProbe.active || stateAfterProbe.captureTabId !== tab.id) return;
     let sniffed = sniffStore.list(tab.id);
@@ -800,19 +1024,22 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
       ? player.embeds.find((embed) => embed.platform === 'youtube') : null;
     let segmentObservations = sniffStore.listSegments(tab.id);
     if (!source.candidates?.length && !player.candidates.length
+        && !(player.manifests || []).length
         && !youtubeEmbed && !isYouTube && !sniffed.length
         && !(player.cueTracks || []).length
         && segmentObservations.length < 3) {
-      // No source yet: the player may (re)fetch its manifest/audio only
-      // after the <all_urls> grant that just happened on Start. Exact prep
-      // runs async alongside live captions, so wait briefly for a sniffed
-      // candidate instead of giving up immediately.
+      // No source yet: the player may still be initializing or fetching its
+      // manifest/audio. Exact prep runs async alongside live captions, so wait
+      // briefly for a sniffed or player-probed candidate instead of giving up.
       const deadline = Date.now() + 5000;
-      while (Date.now() < deadline && !sniffed.length) {
+      while (Date.now() < deadline
+          && !sniffed.length && !player.candidates.length
+          && !(player.manifests || []).length && segmentObservations.length < 3) {
         await new Promise((resolve) => setTimeout(resolve, 400));
         const state = await getState();
         if (!state.active || state.captureTabId !== tab.id) return; // stopped meanwhile
         sniffed = sniffStore.list(tab.id);
+        player = playerStore.get(tab.id) || player;
         segmentObservations = sniffStore.listSegments(tab.id);
       }
     }
@@ -821,26 +1048,9 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
     // then player-config candidates ranked after the element's own src
     // and before sniffed URLs within each kind.
     source.candidates = mergePlayerCandidates(
-      mergeCandidates(source.candidates || [], sniffed), player.candidates);
-    // Attach the captured initiator (requesting frame origin) so the
-    // offscreen DNR lease replays the right Referer/Origin per candidate:
-    // full page URL when the top frame requested it, the embed URL when
-    // a cross-origin iframe did, initiator origin otherwise. Candidates
-    // never seen on the wire fall back to the page URL in offscreen.
-    const initiators = sniffInitiators.get(tab.id);
-    const embedByOrigin = new Map();
-    for (const embed of player.embeds || []) {
-      try { embedByOrigin.set(new URL(embed.src).origin, embed.src); } catch {}
-    }
-    let pageOrigin = '';
-    try { pageOrigin = new URL(source.url).origin; } catch {}
-    source.candidates = source.candidates.map((candidate) => {
-      const initiator = initiators?.get(candidate.url) || '';
-      if (!initiator) return candidate;
-      const referer = initiator === pageOrigin ? source.url
-        : (embedByOrigin.get(initiator) || `${initiator}/`);
-      return {...candidate, initiator, referer};
-    });
+      mergeCandidates(source.candidates || [], sniffed, 6), player.candidates, 6);
+    source.candidates = enrichExactCandidates(
+      tab.id, source.url, source.candidates, player.embeds || []);
     // Manifest-body clone (#10): bodies the page itself fetched
     // (fetch/XHR hook in the probe) ride along on the matching
     // candidate, so offscreen can parse a signed/one-shot manifest
@@ -863,6 +1073,14 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
       }
     }
     source.embedUrl = youtubeEmbed?.src || '';
+    const rawEmbeds = (player.embeds || [])
+      .map((embed) => (typeof embed === 'string' ? embed : embed?.src || ''))
+      .filter((u) => /^https?:\/\//i.test(u));
+    source.embedUrls = [...new Set([
+      ...rawEmbeds,
+      ...(source.url && /^https?:\/\//i.test(source.url) ? [source.url] : [])
+    ])].slice(0, 10);
+    source.imdbId = /tt\d{6,9}/i.exec(String(source.url || ''))?.[0]?.toLowerCase() || '';
     if (!source.src) {
       source.src = source.candidates.find(
         (c) => c.kind === 'hls' || c.kind === 'dash' || c.kind === 'direct')?.url || '';
@@ -899,22 +1117,32 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
         });
       }
     }
+    const [groqPermissionGranted, nativeReady] = await Promise.all([
+      chrome.permissions.contains({origins: ['https://api.groq.com/*']}).catch(() => false),
+      chrome.permissions.contains({permissions: ['nativeMessaging']}).catch(() => false)
+    ]);
     const groqReady = Boolean(groqApiKey)
       && config.groqAudioConsentVersion === GROQ_AUDIO_CONSENT_VERSION
-      && await chrome.permissions.contains({origins: ['https://api.groq.com/*']}).catch(() => false);
+      && groqPermissionGranted;
     // Fresh session, fresh leases: a previous session's rules (old
     // referer, same host) must not compete with this one's.
     await clearDnrLeases().catch(() => {});
+    const stateBeforeExact = await getState();
+    if (!stateBeforeExact.active || stateBeforeExact.captureTabId !== tab.id) return;
+    activeExactSession = {
+      tabId: tab.id,
+      url: source.url || tab.url || '',
+      startedAt: Date.now(),
+      pushedUrls: new Set(source.candidates.map((c) => c.url)),
+      lateSent: 0,
+      mediaFramesCount: source.mediaFramesCount || 0
+    };
     await chrome.runtime.sendMessage({
       target: 'offscreen', type: 'exact-start', tabId: tab.id,
       ...source, title: source.title || tab.title || '',
-      // Clone fallback rung exists only when a same-tab clone is actually
-      // running (probed in the page, or same-tab sync is the live mode).
-      cloneFallback: Boolean(source.clonePresent || config.sameTabSync),
-      // PCM rolling rung is its low-latency counterpart: capture hears
-      // the main video at the playhead and the source bridge anchors it.
-      // Exactly one of the two can apply per session.
-      pcmFallback: config.playbackMode === 'low-latency',
+      signals: player.signals || null,
+      pcmFallback: true,
+      nativeReady,
       // Harvested textTracks cues, segment observations for template
       // inference, and provider references — the newer race rungs.
       cueTracks: player.cueTracks || [],
@@ -928,6 +1156,14 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
 
 async function stopExactSession() {
   mseForwardTabId = null;
+  activeExactSession = null;
+  lastBridgePlayhead = null;
+  sessionProbeCache = null;
+  if (lateCandidateTimer) {
+    clearTimeout(lateCandidateTimer);
+    lateCandidateTimer = null;
+  }
+  for (const reqId of [...nativePorts.keys()]) releaseNativePort(reqId);
   try {
     if (await hasOffscreenDocument()) {
       await chrome.runtime.sendMessage({target: 'offscreen', type: 'exact-stop'});
@@ -942,71 +1178,32 @@ async function toastTab(tabId, text) {
   if (!tabId) return;
   try {
     await injectOverlay(tabId);
-    await chrome.tabs.sendMessage(tabId, {type: 'avorythm-toast', text});
+    await chrome.tabs.sendMessage(tabId, {type: 'lingo-toast', text});
   } catch {}
 }
 
-async function performStart(config, forcePlayer = false) {
+async function performStart(config) {
   const current = await getState();
   if (current.active) return current;
-  let nextConfig = normalizeSettings(config);
-  nextConfig = {...nextConfig, sameTabSync: false};
+  const nextConfig = normalizeSettings(config);
   if (nextConfig.consentVersion !== 1) throw new Error('consent_required');
-  if (nextConfig.recording && !await chrome.permissions.contains({permissions: ['downloads']})) {
-    throw new Error('downloads_permission_missing');
-  }
   const {keys: {apiKey, groqApiKey}} = await runCredentials(readCredentials);
   if (!apiKey) throw new Error('api_key_missing');
-  if (usesGroqAudio(nextConfig) && !groqApiKey) {
-    throw new Error('groq_key_missing');
-  }
-  if (usesGroqAudio(nextConfig) && nextConfig.groqAudioConsentVersion !== GROQ_AUDIO_CONSENT_VERSION) {
-    throw new Error('groq_consent_required');
-  }
-  if (usesGroqAudio(nextConfig) && !await chrome.permissions.contains({origins: ['https://api.groq.com/*']})) {
-    throw new Error('groq_permission_missing');
-  }
-  if (usesGroqAudio(nextConfig)) {
-    await verifyGroqAccess(groqApiKey);
-  }
+  // Never block or delay Live Start on Groq readiness, Groq key, <all_urls> host access,
+  // or background exact prep.
   await ensureOffscreenDocument();
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
   if (!tab?.id) throw new Error('active_tab_missing');
-  // Synchronized tries same-tab first (hidden clone ahead, no encode);
-  // MSE/blob/HLS sources fall back to the recorded player tab.
-  let sameTab = false;
-  if (nextConfig.playbackMode === 'synchronized' && !forcePlayer) {
-    const probe = await probeDirectMedia(tab.id);
-    sameTab = Boolean(probe.direct);
-    if (!sameTab) {
-      // Toast after start succeeds would need the overlay; show it now.
-      setTimeout(() => toastTab(tab.id,
-        'Same-tab sync unavailable for this video — using Synchronized player.'), 800);
-    }
+  const access = await inspectHostAccess(tab.url || '').catch(() => ({hostAccessStatus: 'unknown'}));
+  if (shouldInjectOverlay(nextConfig)) {
+    await injectOverlay(tab.id).catch(() => {});
   }
-  if (sameTab) {
-    nextConfig = {...nextConfig, sameTabSync: true,
-      syncLeadSeconds: nextConfig.syncCaptionEngine === 'whisper' ? 20 : 8};
-  }
-  if (nextConfig.playbackMode === 'synchronized' && !sameTab) await closeStalePlayerTabs();
-  if (subtitlesEnabled(nextConfig) &&
-      (nextConfig.playbackMode !== 'synchronized' || sameTab)) await injectOverlay(tab.id);
   const streamId = await chrome.tabCapture.getMediaStreamId({targetTabId: tab.id});
-  let playerTabId = null;
-  let sourceMediaFound = false;
-  if (nextConfig.playbackMode === 'synchronized') {
-    await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['source-bridge.js']});
-    if (!sameTab) {
-      const paused = await controlSourceMedia(tab.id, 'pause');
-      sourceMediaFound = Boolean(paused.ok);
-      await chrome.storage.session.remove('playerSession');
-    }
-  } else {
-    // Low-latency: the bridge only anchors the main media for the exact
-    // PCM rolling fallback (and its 'completed' report stops the session
-    // at video end, same as synchronized). Best-effort — a page that
-    // refuses injection must not lose live captions; the PCM rung then
-    // simply has no anchors and skips/fails honestly downstream.
+  // Best-effort source bridge injection: a page/domain with revoked host access
+  // must still start live Gemini captions without blocking.
+  try {
+    await chrome.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, files: ['source-bridge.js']});
+  } catch {
     try {
       await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['source-bridge.js']});
     } catch {}
@@ -1019,74 +1216,32 @@ async function performStart(config, forcePlayer = false) {
     translatedText: '',
     sourceLanguage: '',
     recordingReady: false,
-    videoRecordingReady: false,
-    syncArtifacts: null,
     completionReason: '',
+    hostAccessStatus: access.hostAccessStatus || 'unknown',
     captureTabId: tab.id,
-    playerTabId,
     sourceTitle: tab.title || '',
     config: nextConfig
   });
-  if (nextConfig.playbackMode === 'synchronized' && !sameTab) {
-    try {
-      const player = await chrome.tabs.create({url: chrome.runtime.getURL('player.html'), active: false});
-      playerTabId = player.id || null;
-      await setState({playerTabId});
-    } catch (error) {
-      if (sourceMediaFound) await controlSourceMedia(tab.id, 'play').catch(() => {});
-      throw error;
-    }
-  }
   await broadcastOverlay(await getState());
   let response;
   try {
-    response = await chrome.runtime.sendMessage({target: 'offscreen', type: 'start', streamId, config: nextConfig, apiKey, groqApiKey: groqApiKey || ''});
+    response = await chrome.runtime.sendMessage({
+      target: 'offscreen', type: 'start', streamId, config: nextConfig,
+      apiKey, groqApiKey: groqApiKey || '',
+      tabId: tab.id, url: tab.url || '', title: tab.title || ''
+    });
   } catch (error) {
     response = {ok: false, error: error.message || 'capture_failed'};
   }
   if (!response?.ok) {
     if (await hasOffscreenDocument()) await chrome.offscreen.closeDocument();
-    if (playerTabId && chrome.tabs?.remove) await chrome.tabs.remove(playerTabId).catch(() => {});
-    if (sourceMediaFound) await controlSourceMedia(tab.id, 'play').catch(() => {});
     const failed = await setState({active: false, status: 'error', error: response?.error || 'capture_failed'});
     await broadcastOverlay(failed);
-    await setState({captureTabId: null, playerTabId: null, config: null});
+    await setState({captureTabId: null, config: null});
     throw new Error(response?.error || 'capture_failed');
   }
-  if (sameTab) {
-    let cloneResult = null;
-    try {
-      cloneResult = await chrome.tabs.sendMessage(tab.id, {
-        type: 'avorythm-same-tab', action: 'start', leadSeconds: nextConfig.syncLeadSeconds
-      });
-    } catch {}
-    if (!cloneResult?.ok) {
-      await chrome.runtime.sendMessage({target: 'offscreen', type: 'stop'}).catch(() => {});
-      if (await hasOffscreenDocument()) await chrome.offscreen.closeDocument().catch(() => {});
-      await setState({active: false, status: 'idle', captureTabId: null, playerTabId: null, config: null});
-      setTimeout(() => toastTab(tab.id,
-        'Same-tab sync could not start — using Synchronized player.'), 800);
-      return performStart(config, true);
-    }
-    await chrome.runtime.sendMessage({
-      target: 'offscreen', type: 'same-tab-anchor', mediaTime: cloneResult.mediaTime
-    }).catch(() => {});
-    toastTab(tab.id,
-      `Same-tab sync on — captions in about ${nextConfig.syncLeadSeconds}s, then perfectly synced.`);
-  }
-  if (sourceMediaFound) {
-    const resumed = await controlSourceMedia(tab.id, 'play');
-    if (!resumed.ok) {
-      await chrome.runtime.sendMessage({target: 'offscreen', type: 'stop'}).catch(() => {});
-      if (await hasOffscreenDocument()) await chrome.offscreen.closeDocument();
-      if (playerTabId && chrome.tabs?.remove) await chrome.tabs.remove(playerTabId).catch(() => {});
-      await setState({active: false, status: 'error', error: 'source_resume_failed', captureTabId: null, playerTabId: null, config: null});
-      throw new Error('source_resume_failed');
-    }
-  }
-  if (playerTabId && chrome.tabs?.update) await chrome.tabs.update(playerTabId, {active: true});
-  // Exact preparation runs alongside live captions and auto-switches the
-  // overlay when it is >=60s ahead; it must never delay or fail Start.
+  // Exact preparation runs alongside live captions asynchronously and must
+  // never delay or fail Start.
   void startExactSession(tab, nextConfig, {apiKey, groqApiKey});
   return getState();
 }
@@ -1098,15 +1253,11 @@ async function cleanupFailedStart(error) {
   if (await hasOffscreenDocument()) {
     await chrome.offscreen.closeDocument().catch(() => {});
   }
-  if (current.playerTabId && chrome.tabs?.remove) {
-    await chrome.tabs.remove(current.playerTabId).catch(() => {});
-  }
   const failed = await setState({
     active: false,
     status: 'error',
     error: error.message || 'capture_failed',
     captureTabId: null,
-    playerTabId: null,
     config: null
   });
   await broadcastOverlay({...current, ...failed, active: false});
@@ -1123,8 +1274,9 @@ function start(config) {
   });
 }
 
-async function performStop(requestingTabId = null, keepPlayer = false, completionReason = 'manual') {
+async function performStop(completionReason = 'manual') {
   const current = await getState();
+  sessionProbeCache = null;
   if (!current.active && !await hasOffscreenDocument()) return current;
   await setState({status: 'finalizing', completionReason});
   await stopExactSession();
@@ -1144,22 +1296,19 @@ async function performStop(requestingTabId = null, keepPlayer = false, completio
       failure ||= error;
     }
   }
-  const state = await setState({
+  await setState({
     active: false,
     status: failure ? 'error' : 'idle',
     error: failure ? failure.message || 'stop_failed' : ''
   });
   await broadcastOverlay({...current, active: false});
-  if (!keepPlayer && current.playerTabId && current.playerTabId !== requestingTabId && chrome.tabs?.remove) {
-    await chrome.tabs.remove(current.playerTabId).catch(() => {});
-  }
-  const stopped = await setState({captureTabId: null, playerTabId: null, config: null});
+  const stopped = await setState({captureTabId: null, config: null});
   if (failure) throw failure;
   return stopped;
 }
 
-function stop(requestingTabId = null, keepPlayer = false, completionReason = 'manual') {
-  return runLifecycle(() => performStop(requestingTabId, keepPlayer, completionReason));
+function stop(completionReason = 'manual') {
+  return runLifecycle(() => performStop(completionReason));
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
@@ -1168,20 +1317,20 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   const {settings} = await chrome.storage.local.get('settings');
   if (!settings) await chrome.storage.local.set({settings: normalizeSettings(DEFAULT_SETTINGS)});
   else await chrome.storage.local.set({settings: normalizeSettings(settings)});
+  await syncEarlyScripts();
   await updates.onInstalled(details).catch(() => {});
 });
 
 // Chrome downloads updates by itself; surface a ready one so the user can apply it
-// at a moment that does not interrupt a recording.
+// at a moment that does not interrupt a session.
 chrome.runtime.onUpdateAvailable?.addListener((details) => { updates.onUpdateAvailable(details).catch(() => {}); });
-chrome.runtime.onStartup?.addListener(() => { updates.paintBadge().catch(() => {}); });
+chrome.runtime.onStartup?.addListener(() => {
+  void syncEarlyScripts();
+  updates.paintBadge().catch(() => {});
+});
 
 async function updateBlocker() {
   if ((await getState()).active) return 'update_blocked_active';
-  if (chrome.tabs?.query) {
-    const open = await chrome.tabs.query({url: `${chrome.runtime.getURL('player.html')}*`}).catch(() => []);
-    if (open.length) return 'update_blocked_player';
-  }
   return '';
 }
 
@@ -1206,12 +1355,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }));
         await broadcastOverlay(state);
       }
-      else if (message.type === 'same-tab-cue' || message.type === 'same-tab-cue-clear') {
+      else if (message.type === 'exact-autosync') {
+        if (!sender.url?.startsWith(chrome.runtime.getURL(''))) throw new Error('exact_relay_denied');
         const state = await getState();
-        if (state.captureTabId && state.config?.sameTabSync) {
+        if (state.active && message.tabId === state.captureTabId) {
+          const drift = Number(message.driftSec ?? message.offsetSec) || 0;
           await chrome.tabs.sendMessage(state.captureTabId, {
-            type: message.type === 'same-tab-cue' ? 'avorythm-cue' : 'avorythm-cue-clear',
-            translated: message.translated, cue: message.cue
+            type: 'lingo-exact-autosync',
+            driftSec: drift,
+            offsetSec: drift
           }).catch(() => {});
         }
       }
@@ -1222,7 +1374,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         const state = await getState();
         if (state.active && message.tabId === state.captureTabId) {
-          await chrome.tabs.sendMessage(state.captureTabId, {
+          const relay = {
             type: message.type === 'exact-cues' ? 'lingo-exact-cues' : 'lingo-exact-pill',
             cues: message.cues || [],
             phase: message.phase || '',
@@ -1230,9 +1382,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             coverageStart: message.coverageStart || 0,
             duration: message.duration || 0,
             complete: Boolean(message.complete),
-            source: message.source || ''
-          }).catch(() => {});
+            source: message.source || '',
+            autoSyncActive: Boolean(message.autoSyncActive)
+          };
+          if (Array.isArray(message.coveredRanges)) relay.coveredRanges = message.coveredRanges;
+          if (Array.isArray(message.replaceRange)) relay.replaceRange = message.replaceRange;
+          if (Number.isFinite(Number(message.etaSeconds))) relay.etaSeconds = Number(message.etaSeconds);
+          await chrome.tabs.sendMessage(state.captureTabId, relay).catch(() => {});
         }
+      }
+      else if (message.type === 'exact-origin-permission') {
+        if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+          throw new Error('permission_check_denied');
+        }
+        const originPattern = String(message.originPattern || '');
+        const granted = originPattern
+          ? await chrome.permissions.contains({origins: [originPattern]}).catch(() => false)
+          : false;
+        sendResponse({ok: true, granted});
+        return;
       }
       else if (message.type === 'dnr-lease-acquire' || message.type === 'dnr-lease-release') {
         // DNR Referer/Origin lease for exact fetches (extension pages
@@ -1247,11 +1415,175 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         return;
       }
+      else if (message.type === 'native-ytdlp-extract') {
+        if (!sender.url?.startsWith(chrome.runtime.getURL('offscreen.html'))) {
+          throw new Error('native_access_denied');
+        }
+        const permitted = await chrome.permissions
+          .contains({permissions: ['nativeMessaging']}).catch(() => false);
+        if (!permitted || !chrome.runtime?.connectNative) {
+          sendResponse({ok: false, error: 'native_not_configured'});
+          return;
+        }
+        const reqId = String(message.reqId || Date.now());
+        releaseNativePort(reqId);
+        let port;
+        try {
+          port = chrome.runtime.connectNative('com.lingo.exact_helper');
+        } catch (err) {
+          sendResponse({ok: false, error: 'native_host_missing', detail: err?.message || ''});
+          return;
+        }
+        nativePorts.set(reqId, port);
+        port.onMessage.addListener((msg) => {
+          chrome.runtime.sendMessage({
+            target: 'offscreen', type: 'exact-native-event', reqId, event: msg
+          }).catch(() => {});
+          if (msg?.type === 'done' || msg?.type === 'error' || msg?.type === 'pong') {
+            releaseNativePort(reqId);
+          }
+        });
+        port.onDisconnect.addListener(() => {
+          const lastErr = chrome.runtime.lastError?.message || '';
+          const wasOpen = nativePorts.has(reqId);
+          nativePorts.delete(reqId);
+          if (wasOpen) {
+            chrome.runtime.sendMessage({
+              target: 'offscreen', type: 'exact-native-event', reqId,
+              event: {
+                type: 'error',
+                code: /not found|not installed|specified native messaging host/i.test(lastErr)
+                  ? 'native_host_missing' : 'native_unavailable',
+                detail: lastErr
+              }
+            }).catch(() => {});
+          }
+        });
+        try {
+          port.postMessage({
+            action: 'extract',
+            url: message.url,
+            urls: Array.isArray(message.urls) ? message.urls.slice(0, 5) : undefined,
+            referer: message.referer || '',
+            startTimeSec: Number(message.startTimeSec) || 0
+          });
+          sendResponse({ok: true, reqId});
+        } catch (err) {
+          releaseNativePort(reqId);
+          sendResponse({ok: false, error: 'native_unavailable', detail: err?.message || ''});
+        }
+        return;
+      }
+      else if (message.type === 'native-ytdlp-abort') {
+        if (!sender.url?.startsWith(chrome.runtime.getURL('offscreen.html'))) {
+          throw new Error('native_access_denied');
+        }
+        releaseNativePort(String(message.reqId || ''));
+        sendResponse({ok: true});
+        return;
+      }
+      else if (message.type === 'native-ytdlp-test') {
+        if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+          throw new Error('native_access_denied');
+        }
+        const permitted = await chrome.permissions
+          .contains({permissions: ['nativeMessaging']}).catch(() => false);
+        if (!permitted || !chrome.runtime?.connectNative) {
+          sendResponse({ok: false, error: 'native_not_configured'});
+          return;
+        }
+        const reply = await new Promise((resolve) => {
+          let settled = false;
+          let port;
+          const finish = (val) => {
+            if (settled) return;
+            settled = true;
+            try { port?.disconnect(); } catch {}
+            resolve(val);
+          };
+          const timer = setTimeout(() => finish({ok: false, error: 'native_timeout'}), 4000);
+          try {
+            port = chrome.runtime.connectNative('com.lingo.exact_helper');
+          } catch (err) {
+            clearTimeout(timer);
+            finish({ok: false, error: 'native_host_missing', detail: err?.message || ''});
+            return;
+          }
+          port.onMessage.addListener((msg) => {
+            clearTimeout(timer);
+            finish({ok: true, ...msg});
+          });
+          port.onDisconnect.addListener(() => {
+            clearTimeout(timer);
+            finish({ok: false, error: 'native_host_missing', detail: chrome.runtime.lastError?.message || ''});
+          });
+          try { port.postMessage({action: 'ping'}); } catch { clearTimeout(timer); finish({ok: false, error: 'native_unavailable'}); }
+        });
+        sendResponse(reply);
+        return;
+      }
+      else if (message.type === 'page-fetch') {
+        if (!sender.url?.startsWith(chrome.runtime.getURL('offscreen.html'))) {
+          throw new Error('page_fetch_denied');
+        }
+        let targetUrl;
+        try { targetUrl = new URL(String(message.url || '')); } catch { targetUrl = null; }
+        if (!targetUrl || (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:')
+            || DNR_LEASE_EXCLUDED_HOSTS.has(targetUrl.hostname.toLowerCase())) {
+          sendResponse({ok: false, status: 0, error: 'page_fetch_invalid_url'});
+          return;
+        }
+        const state = await getState();
+        const tabId = Number.isInteger(message.tabId) ? message.tabId : state.captureTabId;
+        if (!tabId) {
+          sendResponse({ok: false, status: 0, error: 'active_tab_missing'});
+          return;
+        }
+        const payload = {
+          type: 'lingo-page-fetch',
+          url: targetUrl.href,
+          targetFrameUrl: String(message.frameUrl || ''),
+          range: String(message.range || ''),
+          allowAnyOrigin: false
+        };
+        let result = null;
+        if (Number.isInteger(message.frameId) && message.frameId >= 0) {
+          result = await chrome.tabs.sendMessage(tabId, payload, {frameId: message.frameId}).catch(() => null);
+        }
+        if (!result) {
+          result = await chrome.tabs.sendMessage(tabId, payload).catch(() => null);
+        }
+        if (!result) {
+          const allowedOrigins = new Set();
+          try { if (message.frameUrl) allowedOrigins.add(new URL(String(message.frameUrl)).origin); } catch {}
+          try { if (activeExactSession?.url) allowedOrigins.add(new URL(activeExactSession.url).origin); } catch {}
+          for (const item of sniffStore.list(tabId, 48)) {
+            try { allowedOrigins.add(new URL(item.url).origin); } catch {}
+          }
+          const initiators = sniffInitiators.get(tabId);
+          if (initiators) {
+            for (const orig of initiators.values()) allowedOrigins.add(orig);
+          }
+          for (const item of playerStore.get(tabId)?.candidates || []) {
+            try { allowedOrigins.add(new URL(item.url).origin); } catch {}
+          }
+          if (allowedOrigins.has(targetUrl.origin)) {
+            result = await chrome.tabs.sendMessage(tabId, {
+              ...payload,
+              targetFrameUrl: '',
+              allowAnyOrigin: true
+            }, {frameId: 0}).catch((err) => ({ok: false, status: 0, error: err?.message || 'page_fetch_failed'}));
+          }
+        }
+        sendResponse(result || {ok: false, status: 0, error: 'page_fetch_failed'});
+        return;
+      }
       else if (message.type === 'download') {
         // Only our own extension pages may trigger a download, and only of
         // blob URLs they created (recordings/subtitles) — never arbitrary URLs.
+        const extOrigin = new URL(chrome.runtime.getURL('')).origin;
         if (!sender.url?.startsWith(chrome.runtime.getURL('')) ||
-            typeof message.url !== 'string' || !message.url.startsWith(`blob:${chrome.runtime.getURL('').slice(0, -1)}`)) {
+            typeof message.url !== 'string' || !message.url.startsWith(`blob:${extOrigin}/`)) {
           throw new Error('download_access_denied');
         }
         const id = await chrome.downloads.download({url: message.url, filename: message.filename, saveAs: false});
@@ -1301,27 +1633,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           probeExactSource(tabId).catch(() => null),
           collectPlayerConfig(tabId).catch(() => null)
         ]);
-        const pool = [
+        const manifests = Array.isArray(player?.manifests) ? player.manifests : [];
+        const byManifestUrl = new Map(manifests.map((m) => [m.url, m]));
+        const allPool = [
           ...(probed?.candidates || []),
           ...(player?.candidates || []),
           ...sniffStore.list(tabId)
-        ].filter((c) => c && c.kind === kind && c.url && c.url !== staleUrl);
+        ].filter((c) => c && c.kind === kind && c.url);
+        const diffPool = allPool.filter((c) => c.url !== staleUrl);
         let stale = null;
         try { stale = new URL(staleUrl); } catch {}
-        fresh = pool.find((c) => {
+        fresh = diffPool.find((c) => {
           try {
             const u = new URL(c.url);
             return stale && u.host === stale.host && u.pathname === stale.pathname;
           } catch { return false; }
-        }) || pool.find((c) => {
+        }) || diffPool.find((c) => {
           try { return stale && new URL(c.url).host === stale.host; }
           catch { return false; }
-        }) || pool[0] || null;
-        if (fresh) {
-          const manifest = (player?.manifests || [])
-            .find((m) => m.url === fresh.url);
-          fresh = {...fresh, ...(manifest
-            ? {manifestBody: manifest.body} : {})};
+        }) || diffPool[0] || null;
+        if (!fresh) {
+          const sameUrlManifest = byManifestUrl.get(staleUrl);
+          const sameUrlCandidate = allPool.find((c) => c.url === staleUrl);
+          if (sameUrlManifest?.body && sameUrlManifest.body !== message.staleManifestBody) {
+            fresh = {...(sameUrlCandidate || {url: staleUrl, kind, origin: 'player'}), manifestBody: sameUrlManifest.body};
+          }
+        }
+        if (fresh && !fresh.manifestBody) {
+          const manifest = byManifestUrl.get(fresh.url);
+          if (manifest?.body) fresh = {...fresh, manifestBody: manifest.body};
         }
       }
       sendResponse({ok: Boolean(fresh), candidate: fresh});
@@ -1356,6 +1696,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
         if (normalized && playerStore.record(sender.tab.id, sender.frameId || 0, normalized)) {
           notifyPlayerWaiters(sender.tab.id);
+          scheduleLateCandidates(sender.tab.id);
         }
       }
       sendResponse({ok: true});
@@ -1395,10 +1736,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             probe: await probeExactSource(state.captureTabId).catch(() => null)};
         }
         const probe = sessionProbeCache.probe;
-        if (probe) playhead = {
-          currentTime: probe.currentTime, duration: probe.duration,
-          title: probe.title, url: probe.url
-        };
+        const bridge = lastBridgePlayhead?.tabId === state.captureTabId ? lastBridgePlayhead : null;
+        if (probe || bridge) {
+          const useBridge = Boolean(bridge && (!probe?.duration && !probe?.currentTime));
+          playhead = {
+            currentTime: useBridge ? bridge.currentTime : (probe?.currentTime || 0),
+            duration: (probe?.duration || 0) || (bridge?.duration || 0),
+            title: probe?.title || state.sourceTitle || '',
+            url: probe?.url || ''
+          };
+        }
       }
       if (exact && playhead) {
         exact.playhead = playhead.currentTime;
@@ -1407,14 +1754,194 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!exact.title && playhead.title) exact.title = playhead.title;
         if (!exact.url && playhead.url) exact.url = playhead.url;
       }
+      const tabIdForDiag = state.captureTabId;
+      const sniffedList = tabIdForDiag ? sniffStore.list(tabIdForDiag, 24) : [];
+      const playerSnap = tabIdForDiag ? playerStore.get(tabIdForDiag) : null;
+      const activeTabObj = tabIdForDiag ? await chrome.tabs.get(tabIdForDiag).catch(() => null) : null;
+      const [access, groqPermissionGranted, nativeReady, creds, storedCfg] = await Promise.all([
+        inspectHostAccess(activeTabObj?.url || playhead?.url || '').catch(() => ({
+          allGranted: false, siteGranted: false, hostAccessStatus: state.hostAccessStatus || 'unknown'
+        })),
+        chrome.permissions.contains({origins: ['https://api.groq.com/*']}).catch(() => false),
+        chrome.permissions.contains({permissions: ['nativeMessaging']}).catch(() => false),
+        runCredentials(readCredentials).catch(() => ({keys: {}})),
+        chrome.storage.local.get('settings').catch(() => ({}))
+      ]);
+      const hostPermission = access.allGranted;
+      const curCfg = normalizeSettings(storedCfg?.settings || state.config);
+      const hasGroqKey = Boolean(creds?.keys?.groqApiKey);
+      const hasGroqConsent = curCfg.groqAudioConsentVersion === GROQ_AUDIO_CONSENT_VERSION;
+      const diagnostics = {
+        hostPermission,
+        siteHostPermission: access.siteGranted,
+        hostAccessStatus: access.hostAccessStatus,
+        groqPermissionGranted,
+        hasGroqConsent,
+        groqReady: hasGroqKey && hasGroqConsent && groqPermissionGranted,
+        exactPrepEnabled: Boolean(curCfg.exactPrepEnabled),
+        nativeReady,
+        hasGeminiKey: Boolean(creds?.keys?.apiKey),
+        hasGroqKey,
+        sniffedTotal: sniffedList.length,
+        sniffedHls: sniffedList.filter((c) => c.kind === 'hls').length,
+        sniffedDash: sniffedList.filter((c) => c.kind === 'dash').length,
+        sniffedAudio: sniffedList.filter((c) => c.kind === 'audio').length,
+        playerFrames: playerSnap ? (playerStore.tabs.get(tabIdForDiag)?.frames?.size || 0) : 0,
+        tabMediaFrames: (sessionProbeCache?.probe?.mediaFramesCount ?? activeExactSession?.mediaFramesCount) || 0,
+        lateCandidatesSent: activeExactSession?.lateSent || 0
+      };
       sendResponse({ok: true, live: {
         active: Boolean(state.active), status: state.status || 'idle',
         error: state.error || '', sourceTitle: state.sourceTitle || '',
         sourceLanguage: state.sourceLanguage || '',
         targetLanguage: state.config?.targetLanguage || '',
-        playbackMode: state.config?.playbackMode || '',
-        sameTabSync: Boolean(state.config?.sameTabSync)
-      }, exact, playhead});
+        hostAccessStatus: access.hostAccessStatus,
+        exactPrepEnabled: Boolean(curCfg.exactPrepEnabled)
+      }, exact, playhead, diagnostics});
+    }
+    else if (message.type === 'toggle-exact-prep') {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('exact_toggle_denied');
+      }
+      const enabled = Boolean(message.enabled);
+      const [state, storedCfg, creds] = await Promise.all([
+        getState(),
+        chrome.storage.local.get('settings').catch(() => ({})),
+        runCredentials(readCredentials).catch(() => ({keys: {}}))
+      ]);
+      const nextCfg = normalizeSettings({...(storedCfg?.settings || state.config || {}), exactPrepEnabled: enabled});
+      await chrome.storage.local.set({settings: nextCfg});
+      if (state.config) await setState({config: {...state.config, exactPrepEnabled: enabled}});
+      if (!enabled) {
+        await stopExactSession();
+        if (state.captureTabId) {
+          await chrome.tabs.sendMessage(state.captureTabId, {
+            type: 'lingo-exact-pill',
+            phase: state.active ? 'live-only' : 'off',
+            autoSyncActive: Boolean(nextCfg.captionStyle?.autoSync)
+          }).catch(() => {});
+        }
+        sendResponse({ok: true, exactPrepEnabled: false, started: false});
+        return;
+      }
+      let started = false;
+      if (state.active && state.captureTabId) {
+        const tabObj = await chrome.tabs.get(state.captureTabId).catch(() => null);
+        if (tabObj) {
+          started = true;
+          void startExactSession(tabObj, nextCfg, {
+            apiKey: creds?.keys?.apiKey || '',
+            groqApiKey: creds?.keys?.groqApiKey || ''
+          });
+        }
+      }
+      sendResponse({ok: true, exactPrepEnabled: true, started});
+      return;
+    }
+    else if (message.type === 'preview-voice') {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('voice_preview_denied');
+      }
+      const creds = await runCredentials(readCredentials).catch(() => ({keys: {}}));
+      const model = String(message.voiceModel || 'gemini-2.5-flash-preview-tts');
+      const voice = String(message.voiceName || 'Sulafat');
+      const sampleScript = String(message.sampleText ||
+        `Hello! I'm ${voice} on Lingo. When you watch anime, movies, interviews, or online courses, I deliver clear translated dialogue right on time so you never miss a moment. You can switch voices anytime right here to find the tone you enjoy most.`
+      ).slice(0, 340);
+      const apiKey = creds?.keys?.apiKey || '';
+      const groqKey = creds?.keys?.groqApiKey || '';
+      const orphEn = new Set(['hannah', 'diana', 'autumn', 'daniel', 'austin', 'troy']);
+      const orphAr = new Set(['noura', 'lulwa', 'aisha', 'fahad', 'sultan']);
+      const lowerVoice = voice.toLowerCase();
+      const wantsOrpheus = model === GROQ_VOICE_MODEL || orphEn.has(lowerVoice) || orphAr.has(lowerVoice);
+      if (wantsOrpheus && groqKey) {
+        const isAr = orphAr.has(lowerVoice);
+        const orphModel = isAr ? 'canopylabs/orpheus-arabic-saudi' : 'canopylabs/orpheus-v1-english';
+        const chosen = (isAr ? orphAr : orphEn).has(lowerVoice) ? lowerVoice : 'hannah';
+        const partsText = isAr
+          ? ['مرحبا! أنا صوتك المساعد على لينغو لترجمة الفيديوهات بشكل طبيعي وواضح.', 'يمكنك التبديل بين الأصوات في أي وقت لاختيار النبرة التي تفضلها أثناء المشاهدة.']
+          : [
+              `Hello! I'm ${voice} on Lingo. When you watch anime, movies, or podcasts, I read translated lines cleanly and naturally.`,
+              `Switch between voices anytime right from this menu to pick the warm storytelling tone that fits your video best.`
+            ];
+        const fetched = await Promise.all(partsText.map(async (part) => {
+          const res = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+            method: 'POST',
+            headers: {Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json'},
+            body: JSON.stringify({model: orphModel, voice: chosen, input: part.slice(0, 190), response_format: 'wav'})
+          });
+          if (!res.ok) throw new Error(`groq_tts_${res.status}`);
+          return pcm24kFromWav(new Uint8Array(await res.arrayBuffer()));
+        })).catch((err) => err);
+        if (Array.isArray(fetched)) {
+          const total = fetched.reduce((n, b) => n + b.byteLength, 0);
+          const merged = new Uint8Array(total);
+          let off = 0;
+          for (const b of fetched) { merged.set(b, off); off += b.byteLength; }
+          if (merged.byteLength > 0) {
+            sendResponse({ok: true, pcmBase64: bytesToBase64(merged), sampleRate: 24000, engine: orphModel});
+            return;
+          }
+        }
+        if (model === GROQ_VOICE_MODEL && !apiKey) {
+          throw fetched instanceof Error ? fetched : new Error('groq_tts_failed');
+        }
+      } else if (model === GROQ_VOICE_MODEL && !apiKey) {
+        throw new Error('groq_key_missing');
+      }
+      if (!apiKey) throw new Error('api_key_missing');
+      // Use production Gemini 2.5 Flash TTS directly to avoid 404 retry latency on experimental 3.8 ids.
+      const geminiModel = model === 'gemini-2.5-pro-preview-tts' ? 'gemini-2.5-pro-preview-tts' : 'gemini-2.5-flash-preview-tts';
+      const geminiVoice = ORPHEUS_TO_GEMINI_VOICE[voice] || ORPHEUS_TO_GEMINI_VOICE[lowerVoice] || voice || 'Sulafat';
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'x-goog-api-key': apiKey},
+          body: JSON.stringify(speechRequest(sampleScript, geminiVoice))
+        }
+      );
+      if (!res.ok) throw new Error(`gemini_tts_${res.status}`);
+      const json = await res.json();
+      const parts = [];
+      for (const c of json?.candidates || []) {
+        for (const p of c.content?.parts || []) {
+          const inline = p.inlineData || p.inline_data;
+          if (inline?.data) parts.push(pcm24kFromWav(base64ToBytes(inline.data)));
+        }
+      }
+      const total = parts.reduce((n, b) => n + b.byteLength, 0);
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) { merged.set(p, off); off += p.byteLength; }
+      if (!merged.byteLength) throw new Error('empty_audio');
+      sendResponse({ok: true, pcmBase64: bytesToBase64(merged), sampleRate: 24000, engine: geminiModel});
+      return;
+    }
+    else if (message.type === 'retry-exact') {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('retry_access_denied');
+      }
+      const [state, storedCfg, creds] = await Promise.all([
+        getState(),
+        chrome.storage.local.get('settings').catch(() => ({})),
+        runCredentials(readCredentials).catch(() => ({keys: {}}))
+      ]);
+      const cfg = normalizeSettings({...(storedCfg?.settings || state.config), exactPrepEnabled: true});
+      await chrome.storage.local.set({settings: cfg});
+      if (state.config) await setState({config: {...state.config, exactPrepEnabled: true}});
+      if (state.active && state.captureTabId) {
+        const tabObj = await chrome.tabs.get(state.captureTabId).catch(() => null);
+        if (tabObj) {
+          void startExactSession(tabObj, cfg, {
+            apiKey: creds?.keys?.apiKey || '',
+            groqApiKey: creds?.keys?.groqApiKey || ''
+          });
+          sendResponse({ok: true, restarted: true});
+          return;
+        }
+      }
+      sendResponse({ok: true, restarted: false});
     }
     else if (message.type === 'caption-style') sendResponse({ok: true, data: await patchCaptionStyle(message.patch)});
     else if (message.type === 'caption-toggle') sendResponse({ok: true, data: await toggleTranslatedSubtitles()});
@@ -1434,14 +1961,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (typeof message.remember !== 'boolean') throw new Error('credential_preference_invalid');
       sendResponse({ok: true, data: await changeCredential(message.provider, {remember: message.remember})});
     } else if (message.type === 'start') sendResponse({ok: true, state: await start(message.config)});
-    else if (message.type === 'stop') sendResponse({ok: true, state: await stop(sender.tab?.id || null, Boolean(message.keepPlayer))});
+    else if (message.type === 'stop') sendResponse({ok: true, state: await stop()});
     else if (message.type === 'source-seek') {
-      // Only the captured tab may declare a seek, and only while a
-      // synchronized session is live; forward to offscreen so it can drop
-      // in-flight captions/dub from the old position.
+      // Forward unconditionally for the active capture tab so offscreen
+      // resets live trackers, updates playhead, checkpoints partial captions,
+      // and calls pcmRecorder.noteSeek().
       const state = await getState();
-      if (sender.tab?.id === state.captureTabId && state.active &&
-          state.config?.playbackMode === 'synchronized' && await hasOffscreenDocument()) {
+      if (sender.tab?.id === state.captureTabId && state.active && await hasOffscreenDocument()) {
         await chrome.runtime.sendMessage({
           target: 'offscreen',
           type: 'source-seek',
@@ -1452,85 +1978,71 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       sendResponse({ok: true});
     }
-    else if (message.type === 'same-tab-anchor') {
-      const state = await getState();
-      if (sender.tab?.id === state.captureTabId && state.active && state.config?.sameTabSync &&
-          await hasOffscreenDocument()) {
-        await chrome.runtime.sendMessage({
-          target: 'offscreen', type: 'same-tab-anchor', mediaTime: message.mediaTime,
-          paused: Boolean(message.paused), rate: Number(message.rate) || 1
-        }).catch(() => {});
-      }
-      sendResponse({ok: true});
-    }
-    else if (message.type === 'exact-clone-anchor') {
-      // Clone media-time anchors for the exact clone-record fallback
-      // (exact-clone.js). Same sender gate as same-tab-anchor; relay
-      // only, background keeps no clone state.
-      const state = await getState();
-      if (sender.tab?.id === state.captureTabId && state.active && state.config?.sameTabSync &&
-          await hasOffscreenDocument()) {
-        await chrome.runtime.sendMessage({
-          target: 'offscreen', type: 'exact-clone-anchor',
-          mediaTime: message.mediaTime, mainTime: message.mainTime,
-          paused: Boolean(message.paused), rate: Number(message.rate) || 1,
-          ended: Boolean(message.ended)
-        }).catch(() => {});
-      }
-      sendResponse({ok: true});
-    }
     else if (message.type === 'exact-pcm-anchor') {
-      // Main-media anchors for the low-latency PCM rolling exact
-      // fallback. Relay only from the captured tab while active and
-      // NOT same-tab (there capture hears the clone, and
-      // exact-clone-anchor carries that mapping instead). Offscreen
-      // additionally only feeds its PCM recorder in low-latency mode,
-      // so synchronized-player anchors relayed here are dropped there.
       const state = await getState();
-      if (sender.tab?.id === state.captureTabId && state.active && !state.config?.sameTabSync &&
-          await hasOffscreenDocument()) {
-        await chrome.runtime.sendMessage({
-          target: 'offscreen', type: 'exact-pcm-anchor',
-          mediaTime: message.mediaTime, mainTime: message.mainTime,
-          paused: Boolean(message.paused), rate: Number(message.rate) || 1,
-          ended: Boolean(message.ended)
-        }).catch(() => {});
-      }
-      sendResponse({ok: true});
-    }
-    else if (message.type === 'same-tab-failed') {
-      const state = await getState();
-      const fromCapture = sender.tab?.id === state.captureTabId;
-      const fromOffscreen = sender.url?.startsWith(chrome.runtime.getURL(''));
-      if (state.active && state.config?.sameTabSync && (fromCapture || fromOffscreen)) {
-        const cfg = state.config;
-        const tabId = state.captureTabId;
-        // One-way fallback to the recorded player; sameTabSync is off there,
-        // so this cannot loop.
-        runLifecycle(async () => {
-          await performStop();
-          setTimeout(() => toastTab(tabId,
-            'Same-tab sync stopped (silent/blocked clone) — using Synchronized player.'), 800);
-          await performStart(cfg, true);
-        }).catch(() => {});
+      if (sender.tab?.id === state.captureTabId && state.active) {
+        const dur = Number(message.duration) || 0;
+        const t = Number(message.mainTime ?? message.mediaTime) || 0;
+        if (!lastBridgePlayhead || lastBridgePlayhead.tabId !== sender.tab.id
+            || dur > 0 || t > 0 || (sender.frameId || 0) === lastBridgePlayhead.frameId) {
+          lastBridgePlayhead = {
+            tabId: sender.tab.id, frameId: sender.frameId || 0,
+            currentTime: t, duration: dur || lastBridgePlayhead?.duration || 0,
+            paused: Boolean(message.paused), rate: Number(message.rate) || 1,
+            at: Date.now()
+          };
+        }
+        chrome.tabs.sendMessage(state.captureTabId, {
+          type: 'lingo-exact-playhead',
+          currentTime: t,
+          duration: dur || lastBridgePlayhead?.duration || 0,
+          paused: Boolean(message.paused),
+          rate: Number(message.rate) || 1,
+          frameUrl: message.frameUrl || sender.url || ''
+        }, {frameId: 0}).catch(() => {});
+        if (await hasOffscreenDocument()) {
+          await chrome.runtime.sendMessage({
+            target: 'offscreen', type: 'exact-pcm-anchor',
+            mediaTime: t, mainTime: t,
+            duration: dur || lastBridgePlayhead?.duration || 0,
+            paused: Boolean(message.paused), rate: Number(message.rate) || 1,
+            ended: Boolean(message.ended)
+          }).catch(() => {});
+        }
       }
       sendResponse({ok: true});
     }
     else if (message.type === 'source-media-state') {
       const state = await getState();
-      if (sender.tab?.id === state.captureTabId && (message.state?.ended || message.state?.completed) && state.active) {
-        sendResponse({ok: true, state: await stop(null, true, message.state?.completionReason || 'ended')});
-      } else sendResponse({ok: true});
+      if (sender.tab?.id === state.captureTabId && state.active) {
+        if (message.state?.ended || message.state?.completed) {
+          sendResponse({ok: true, state: await stop(message.state?.completionReason || 'ended')});
+          return;
+        }
+        if (await hasOffscreenDocument()) {
+          await chrome.runtime.sendMessage({
+            target: 'offscreen', type: 'source-media-state',
+            event: message.event || 'state', state: message.state || null
+          }).catch(() => {});
+        }
+      }
+      sendResponse({ok: true});
     }
     else if (message.type === 'audio') {
-      let state = await getState();
-      const nextConfig = normalizeSettings({captionStyle: state.config?.captionStyle, ...message.config, sameTabSync: state.config?.sameTabSync, syncLeadSeconds: state.config?.syncLeadSeconds});
-      if (state.active) {
-        if (subtitlesEnabled(nextConfig) && nextConfig.playbackMode !== 'synchronized') await injectOverlay(state.captureTabId);
-        state = await setState({config: nextConfig});
-        await broadcastOverlay(state);
-      }
-      if (await hasOffscreenDocument()) await chrome.runtime.sendMessage({target: 'offscreen', type: 'audio', config: nextConfig});
+      await runSettings(async () => {
+        let state = await getState();
+        const nextConfig = normalizeSettings({...(state.config || {}), ...(message.config || {})});
+        if (state.active) {
+          if (shouldInjectOverlay(nextConfig) && state.captureTabId) {
+            await injectOverlay(state.captureTabId).catch(() => {});
+          }
+          state = await setState({config: nextConfig});
+          await broadcastOverlay(state);
+        }
+        if (await hasOffscreenDocument()) {
+          await chrome.runtime.sendMessage({target: 'offscreen', type: 'audio', config: nextConfig}).catch(() => {});
+        }
+      });
       sendResponse({ok: true});
     } else if (message.type === 'update-status') {
       sendResponse({ok: true, ...await updates.status(), blocked: await updateBlocker()});
@@ -1559,8 +2071,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.tabs?.onRemoved?.addListener(async (tabId) => {
+  if (sessionProbeCache?.tabId === tabId) sessionProbeCache = null;
   const state = await getState();
   if (!state.active) return;
-  if (tabId === state.playerTabId) await stop().catch(() => {});
-  else if (tabId === state.captureTabId) await stop(null, true).catch(() => {});
+  if (tabId === state.captureTabId) {
+    sessionProbeCache = null;
+    await stop('tab_closed').catch(() => {});
+  }
 });

@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — ИИ-озвучка и субтитры в реальном времени"
+    "message": "Lingo — Live AI Subtitles"
   },
   "appDescription": {
-    "message": "ИИ-перевод звука выбранной вкладки: живая озвучка, двуязычные субтитры, независимый микс аудио и синхронизированный плеер."
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — ИИ-озвучка и субтитры в реальном времени"
+    "message": "Lingo — Live AI Subtitles"
   }
 }

@@ -5,137 +5,284 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="icons/icon32.png" type="image/png">
-  <link rel="stylesheet" href="options.css?v=dark-20261212">
-  <style>
-    /* Force-dark settings background: inline so a cached options.css can never override it */
-    html{background:#05070f!important}
-    body{background:#05070f!important;background-image:linear-gradient(180deg,#0a0e1c,#05070f 55%,#03050c)!important;color:#fff!important}
-    .ambient{display:none!important}
-    .topbar,.shell{background:rgba(10,14,28,.92)!important;backdrop-filter:blur(18px) saturate(150%)}
-    .settings-card,.featured-card,.quick-card,.section-nav,.channel-option,.consent-row,.output-scope,.notice,.consent-tip{background:rgba(16,21,38,.94)!important}
-    input,select{background:rgba(0,0,0,.55)!important;color:#fff!important}
-  </style>
+  <link rel="stylesheet" href="skeuomorphic.css">
+  <link rel="stylesheet" href="options.css">
   <title>Lingo · Settings</title>
 </head>
 <body>
-  <div class="ambient" aria-hidden="true"></div>
-  <header class="topbar">
+  <header class="topbar sk-panel" data-bevel>
     <a class="brand" href="popup.html">
       <span class="brand-mark"><img src="assets/lingo-logo.png" alt=""></span>
-      <span><b>Lingo</b><small data-i18n="settingsTitle">Extension settings</small></span>
+      <span><b>Lingo</b><small>Extension settings</small></span>
     </a>
     <div class="top-actions">
-      <span id="saveState" class="save-state" data-i18n="saved">Changes save automatically</span>
-      <select id="localeToggle" class="small-button" aria-label="Switch language">
-        <option value="fa">فارسی</option>
-        <option value="en" selected>English</option>
-        <option value="zh-Hans">中文（简体）</option>
-      </select>
+      <span id="saveState" class="save-state">Changes save automatically</span>
     </div>
   </header>
 
   <main class="shell">
     <section class="intro">
-      <span class="eyebrow">AVORYTHM PLUS / SETTINGS</span>
-      <h1 data-i18n="heading">تجربهٔ ترجمه را دقیقاً برای خودت تنظیم کن.</h1>
-      <p data-i18n="intro">کنترل صدا، زیرنویس، ضبط و پلیر هماهنگ در یک جای آرام و خوانا؛ صفحهٔ اصلی اکستنشن فقط برای شروع سریع می‌ماند.</p>
+      <span class="eyebrow">LINGO / SETTINGS</span>
+      <h1>Shape the translation experience around you.</h1>
+      <p>API keys, audio mix, dubbing voice, captions, and privacy live in one calm space—keeping the popup fast and focused.</p>
     </section>
 
-    <div id="notice" class="notice" role="status" hidden></div>
-    <section class="settings-card quick-card">
-      <div class="card-heading"><span class="card-icon">⚡</span><div><h2>Quick setup</h2><p>Recommended settings, consents and permissions in one click. Only API keys remain, if not added yet.</p></div></div>
-      <button id="quickSetupButton" class="primary-button" type="button">⚡ Quick setup</button>
-      <p id="quickSetupStatus" aria-live="polite"></p>
-    </section>
-    <div id="consentTip" class="consent-tip" role="note" hidden><b data-i18n="consentTipTitle">One required step</b><span data-i18n="consentTipBody">Before the first translation, open Privacy below and confirm that audio from the selected tab may be sent to Google Gemini.</span><a href="#privacy" data-i18n="consentTipAction">Review consent ↓</a></div>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <div id="consentTip" class="consent-tip" role="note" hidden>
+      <b>One required step</b>
+      <span>Before your first translation, open Privacy below and confirm that tab audio may be sent to Google Gemini.</span>
+      <a href="#privacy">Review consent</a>
+    </div>
 
     <div class="settings-layout">
-      <nav class="section-nav" aria-label="Settings sections">
-        <a href="#connection" data-i18n="navConnection">اتصال</a>
-        <a href="#output" data-i18n="navOutput">خروجی</a>
-        <a href="#captions" data-i18n="navCaptions">زیرنویس</a>
-        <a href="#sync" data-i18n="navSync">هماهنگی</a>
-        <a href="#privacy" data-i18n="navPrivacy">حریم خصوصی</a>
-        <a href="#about" data-i18n="navAbout">About</a>
+      <nav class="section-nav sk-panel" aria-label="Settings sections" data-bevel>
+        <a href="#connection">Connection</a>
+        <a href="#output">Output</a>
+        <a href="#captions">Captions</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#companion">Helper</a>
+        <a href="#about">About</a>
       </nav>
 
       <div class="settings-stack">
-        <section id="connection" class="settings-card">
-          <div class="card-heading"><span class="card-icon">01</span><div><h2 data-i18n="connection">اتصال به Gemini</h2><p data-i18n="connectionHelp">پیش‌فرض، کلید فقط تا پایان نشست مرورگر می‌ماند. ذخیره روی دستگاه اختیاری است.</p></div></div>
-          <label class="field"><span>Gemini API Key</span><div class="input-action"><input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…"><button id="saveKeyButton" type="button" data-i18n="saveKey">ذخیره</button></div><small id="keyStatus"></small></label>
-          <label class="switch-row remember-key"><input id="rememberGeminiKey" type="checkbox" checked aria-describedby="rememberGeminiHelp"><span><b data-i18n="rememberKey">کلید را روی این دستگاه به خاطر بسپار</b><small id="rememberGeminiHelp" data-i18n="rememberKeyHelp">کلید در پروفایل همین مرورگر ذخیره می‌شود و Sync نمی‌شود. این ذخیره رمزنگاری‌شده نیست؛ روی دستگاه مشترک فعال نکن.</small></span></label>
-          <button id="clearKeyButton" class="text-button danger" type="button" data-i18n="clearKey">پاک‌کردن کلید Gemini</button>
+        <section id="connection" class="settings-card sk-panel" data-bevel>
+          <div class="card-heading">
+            <span class="card-icon tabular-nums">01</span>
+            <div>
+              <h2>API keys &amp; access</h2>
+              <p>Free-tier BYOK keys stay local to this browser profile and are never synced or sent to third-party servers.</p>
+            </div>
+          </div>
+
+          <div class="key-block">
+            <label class="field">
+              <span>Gemini API Key (Required for live translation)</span>
+              <div class="input-action">
+                <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…">
+                <button id="saveKeyButton" type="button">Save</button>
+              </div>
+              <small id="keyStatus"></small>
+            </label>
+            <label class="switch-row remember-key">
+              <input id="rememberGeminiKey" type="checkbox" class="sk-switch" checked aria-describedby="rememberGeminiHelp">
+              <span>
+                <b>Remember Gemini key on this device</b>
+                <small id="rememberGeminiHelp">Stored locally in this browser profile (not encrypted). Leave off on shared devices.</small>
+              </span>
+            </label>
+            <button id="clearKeyButton" class="text-button danger" type="button">Clear Gemini key</button>
+          </div>
+
+          <div class="key-block key-divider">
+            <label class="field">
+              <span>Groq API Key (Optional — unlocks third-party audio download &amp; Orpheus voices)</span>
+              <div class="input-action">
+                <input id="groqApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…">
+                <button id="saveGroqKeyButton" type="button">Save</button>
+              </div>
+              <small id="groqKeyStatus"></small>
+            </label>
+            <label class="switch-row remember-key">
+              <input id="rememberGroqKey" type="checkbox" class="sk-switch" checked aria-describedby="rememberGroqHelp">
+              <span>
+                <b>Remember Groq key on this device</b>
+                <small id="rememberGroqHelp">Stored locally in this browser profile. Leave off on shared devices.</small>
+              </span>
+            </label>
+            <div class="access-row">
+              <span id="siteAccessStatus" class="access-status">Site &amp; Groq access: Checking…</span>
+              <button id="openExtPermissionsButton" class="small-button" type="button" hidden>Manage in Brave settings</button>
+            </div>
+            <button id="clearGroqKeyButton" class="text-button danger" type="button">Clear Groq key</button>
+          </div>
         </section>
 
-        <section id="output" class="settings-card">
-          <div class="card-heading"><span class="card-icon">02</span><div><h2 data-i18n="pageOutput">پخش داخل تب</h2><p data-i18n="pageOutputHelp">این تنظیمات فقط روی حالت سریع «داخل همین صفحه» اثر دارند.</p></div></div>
+        <section id="output" class="settings-card sk-panel" data-bevel>
+          <div class="card-heading">
+            <span class="card-icon tabular-nums">02</span>
+            <div>
+              <h2>Audio &amp; caption output</h2>
+              <p>Combine original audio, dubbed voice, original captions, and output captions independently.</p>
+            </div>
+          </div>
           <div class="channel-grid">
-            <label class="channel-option"><input id="pageOriginalAudioEnabled" type="checkbox" checked><span><b data-i18n="originalAudio">صدای اصلی</b><small data-i18n="originalAudioHelp">صدای واقعی ویدئو یا صفحه</small></span></label>
-            <label class="channel-option"><input id="pageDubAudioEnabled" type="checkbox"><span><b data-i18n="dubbedAudio">صدای دوبله</b><small data-i18n="dubbedAudioHelp">صدای ترجمه‌شدهٔ Gemini</small></span></label>
-            <label class="channel-option"><input id="pageSourceSubtitlesEnabled" type="checkbox"><span><b data-i18n="sourceSubtitles">زیرنویس اصلی</b><small data-i18n="sourceSubtitlesHelp">متن زبان گوینده</small></span></label>
-            <label class="channel-option"><input id="pageTranslatedSubtitlesEnabled" type="checkbox" checked><span><b data-i18n="translatedSubtitles">زیرنویس ترجمه</b><small data-i18n="translatedSubtitlesHelp">متن زبان مقصد</small></span></label>
+            <label class="channel-option">
+              <input id="pageOriginalAudioEnabled" type="checkbox" class="sk-switch" checked>
+              <span><b>Original audio</b><small>Real audio from the video or tab</small></span>
+            </label>
+            <label class="channel-option">
+              <input id="pageDubAudioEnabled" type="checkbox" class="sk-switch">
+              <span><b>Dubbed audio</b><small>Translated speech narration</small></span>
+            </label>
+            <label class="channel-option">
+              <input id="pageSourceSubtitlesEnabled" type="checkbox" class="sk-switch">
+              <span><b>Original captions</b><small>Transcript in the spoken language</small></span>
+            </label>
+            <label class="channel-option">
+              <input id="pageTranslatedSubtitlesEnabled" type="checkbox" class="sk-switch" checked>
+              <span><b>Output captions</b><small>Translated captions in your target language</small></span>
+            </label>
           </div>
+
           <div class="range-grid">
-            <label class="range-field"><span><b data-i18n="originalVolume">بلندی صدای اصلی</b><output id="pageOriginalVolumeValue">100%</output></span><input id="pageOriginalVolume" type="range" min="0" max="1.5" step="0.05" value="1"></label>
-            <label class="range-field"><span><b data-i18n="dubVolume">بلندی صدای دوبله</b><output id="pageDubVolumeValue">100%</output></span><input id="pageDubVolume" type="range" min="0" max="1.5" step="0.05" value="1"></label>
+            <label class="range-field">
+              <span><b>Original volume</b><output id="pageOriginalVolumeValue" class="tabular-nums">100%</output></span>
+              <input id="pageOriginalVolume" type="range" min="0" max="1.5" step="0.05" value="1">
+            </label>
+            <label class="range-field">
+              <span><b>Dubbed volume</b><output id="pageDubVolumeValue" class="tabular-nums">100%</output></span>
+              <input id="pageDubVolume" type="range" min="0" max="1.5" step="0.05" value="1">
+            </label>
           </div>
-          <label class="switch-row"><input id="pageAutoDuck" type="checkbox" checked><span><b data-i18n="autoDuck">کاهش هوشمند صدای اصلی</b><small data-i18n="autoDuckHelp">هنگام صحبت دوبله، صدای اصلی آرام‌تر می‌شود.</small></span></label>
-          <label class="switch-row"><input id="recording" type="checkbox"><span><b data-i18n="recording">ذخیرهٔ چهار خروجی</b><small data-i18n="recordingHelp">دو WAV و دو SRT در Downloads؛ پیش‌فرض خاموش است.</small></span></label>
-        </section>
 
-        <section id="captions" class="settings-card">
-          <div class="card-heading"><span class="card-icon">03</span><div><h2 data-i18n="captions">کادر زیرنویس</h2><p data-i18n="captionsHelp">کادر روی صفحه قابل جابه‌جایی، تغییر اندازه و اسکرول است.</p></div></div>
+          <label class="switch-row">
+            <input id="pageAutoDuck" type="checkbox" class="sk-switch" checked>
+            <span><b>Smart original-audio ducking</b><small>Automatically lowers original audio while dubbed speech plays.</small></span>
+          </label>
+
           <div class="field-grid">
-            <p class="style-note" data-i18n="captionsStyleNote">Caption style — presets, size, colour, background and position — lives in the popup.</p>
-            <label class="field"><span data-i18n="subtitleMode">Display style</span><select id="subtitleMode"><option value="scroll" data-i18n="modeScroll">Scrolling lines</option><option value="sentence" data-i18n="modeSentence">One sentence at a time</option></select><small data-i18n="subtitleModeHelp">Scrolling keeps the latest lines on screen; one sentence at a time waits until the current one has been readable before showing the next.</small></label>
-            <label class="range-field"><span><b data-i18n="subtitleLines">Lines shown</b><output id="subtitleLinesValue">3</output></span><input id="subtitleLines" type="range" min="1" max="6" step="1" value="3"></label>
-            <label class="range-field"><span><b data-i18n="subtitleHold">Keep each line for</b><output id="subtitleHoldSecondsValue">6s</output></span><input id="subtitleHoldSeconds" type="range" min="2" max="30" step="1" value="6"><small data-i18n="subtitleHoldHelp">How long a line stays after its last update. Longer values leave more time to read.</small></label>
+            <label class="field">
+              <span>Dubbing voice model</span>
+              <select id="syncVoiceModel">
+                <option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS · Crisp exact narrator</option>
+                <option value="groq-orpheus-v1">Groq Orpheus v1 · Conversational human (Free Groq key)</option>
+                <option value="gemini-2.5-flash-preview-tts">Gemini 2.5 Studio Neural · Free tier HD</option>
+                <option value="gemini-3.8-live">Gemini 3.8 Live · Expressive dialogue</option>
+                <option value="gemini-4-live">Gemini 4 Live · Expressive dialogue</option>
+                <option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite · Lightest quota</option>
+                <option value="gemini-2.5-pro-preview-tts">Gemini 2.5 Pro Studio · Richest nuance</option>
+              </select>
+              <small>Groq Orpheus v1 uses your free Groq key (English &amp; Arabic); Gemini Studio supports all languages.</small>
+            </label>
+
+            <div class="field">
+              <label for="syncVoiceName">Voice persona</label>
+              <div class="voice-picker-row">
+                <select id="syncVoiceName" aria-label="Voice persona"></select>
+                <button id="previewVoiceButton" class="small-button preview-btn" type="button" aria-pressed="false" aria-label="Play voice sample">
+                  <svg id="previewPlayIcon" viewBox="0 0 24 24" fill="currentColor" width="12" height="12" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.5-.86l11 6.75a1 1 0 0 1 0 1.72l-11 6.75a1 1 0 0 1-1.5-.86V5.25Z"/></svg>
+                  <svg id="previewStopIcon" viewBox="0 0 24 24" fill="currentColor" width="11" height="11" aria-hidden="true" hidden><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+                  <span id="previewVoiceText">Play sample</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <label class="switch-row">
+            <input id="recording" type="checkbox" class="sk-switch">
+            <span><b>Save four outputs</b><small>Export original &amp; dubbed WAV + original &amp; output SRT files to Downloads when a session stops.</small></span>
+          </label>
+        </section>
+
+        <section id="captions" class="settings-card sk-panel" data-bevel>
+          <div class="card-heading">
+            <span class="card-icon tabular-nums">03</span>
+            <div>
+              <h2>Captions &amp; AI sync</h2>
+              <p>Visual styles, presets, and drag-to-place positioning live in the popup's Customize view.</p>
+            </div>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span>Display style</span>
+              <select id="subtitleMode">
+                <option value="scroll">Scrolling lines</option>
+                <option value="sentence">One sentence at a time</option>
+              </select>
+              <small>Scrolling keeps the latest lines visible; sentence mode waits until the current sentence finishes.</small>
+            </label>
+            <div class="range-stack">
+              <label class="range-field">
+                <span><b>Lines shown</b><output id="subtitleLinesValue" class="tabular-nums">3</output></span>
+                <input id="subtitleLines" type="range" min="1" max="6" step="1" value="3">
+              </label>
+              <label class="range-field">
+                <span><b>Keep each line for</b><output id="subtitleHoldSecondsValue" class="tabular-nums">6s</output></span>
+                <input id="subtitleHoldSeconds" type="range" min="2" max="30" step="1" value="6">
+              </label>
+            </div>
+          </div>
+          <label class="switch-row">
+            <input id="autoSync" type="checkbox" class="sk-switch" checked>
+            <span><b>AI auto-sync</b><small>Continuously aligns caption timing to spoken audio (0.75s early in Exact mode; exact timestamps in exported SRT).</small></span>
+          </label>
+          <label class="switch-row">
+            <input id="exactPrepEnabled" type="checkbox" class="sk-switch" checked>
+            <span><b>Background Exact audio preparation</b><small>Automatically downloads audio-only chunks ahead of playback for zero-delay synced captions and instant rewind.</small></span>
+          </label>
+        </section>
+
+        <section id="privacy" class="settings-card privacy-card sk-panel" data-bevel>
+          <div class="card-heading">
+            <span class="card-icon tabular-nums">04</span>
+            <div>
+              <h2>Consent &amp; privacy</h2>
+              <p>Lingo has no ads, analytics, or developer-operated servers.</p>
+            </div>
+          </div>
+          <div class="consent-stack">
+            <label class="consent-row">
+              <input id="dataConsent" type="checkbox" class="sk-switch">
+              <span>
+                <b>I allow audio from my selected tab to be sent to Google Gemini</b>
+                <small>Processing starts only after you press Start. Video bytes are never retained or uploaded.</small>
+              </span>
+            </label>
+            <label class="consent-row">
+              <input id="groqAudioConsent" type="checkbox" class="sk-switch">
+              <span>
+                <b>I allow short audio windows to be sent to Groq Whisper</b>
+                <small>Used only to transcribe downloaded audio chunks and return word timestamps; text then goes to Google Gemini for translation.</small>
+              </span>
+            </label>
+          </div>
+          <div class="policy-links">
+            <a href="https://github.com/mohitmeenahi/lingo#readme" target="_blank" rel="noreferrer">Privacy policy</a>
+            <a id="helpPageLink" href="https://github.com/mohitmeenahi/lingo#readme" target="_blank" rel="noreferrer">Complete guide</a>
+            <a href="https://github.com/mohitmeenahi/lingo" target="_blank" rel="noreferrer">Project page</a>
           </div>
         </section>
 
-        <section id="sync" class="settings-card featured-card">
-          <div class="card-heading"><span class="card-icon">04</span><div><h2><span data-i18n="syncPlayer">پلیر هماهنگ</span> <span class="sync-badge" data-i18n="syncBadge">Recommended · 1 min</span></h2><p data-i18n="syncHelp">ویدئوی تب را بافر می‌کند تا دوبله روی timeline نزدیک‌تری پخش شود.</p></div></div>
-          <div class="output-scope">
-            <div class="scope-heading"><b data-i18n="syncOutput">پخش و خروجی پلیر هماهنگ</b><small data-i18n="syncOutputHelp">مستقل از پخش داخل تب؛ همین ترکیب در ویدیوی خروجی اعمال می‌شود.</small></div>
-            <div class="channel-grid">
-              <label class="channel-option"><input id="syncOriginalAudioEnabled" type="checkbox" checked><span><b data-i18n="originalAudio">صدای اصلی</b><small data-i18n="originalAudioHelp">صدای واقعی ویدئو یا صفحه</small></span></label>
-              <label class="channel-option"><input id="syncDubAudioEnabled" type="checkbox"><span><b data-i18n="dubbedAudio">صدای دوبله</b><small data-i18n="dubbedAudioHelp">صدای ترجمه‌شدهٔ Gemini</small></span></label>
-              <label class="channel-option"><input id="syncSourceSubtitlesEnabled" type="checkbox"><span><b data-i18n="sourceSubtitles">زیرنویس اصلی</b><small data-i18n="sourceSubtitlesHelp">متن زبان گوینده</small></span></label>
-              <label class="channel-option"><input id="syncTranslatedSubtitlesEnabled" type="checkbox" checked><span><b data-i18n="translatedSubtitles">زیرنویس ترجمه</b><small data-i18n="translatedSubtitlesHelp">متن زبان مقصد</small></span></label>
+        <section id="companion" class="settings-card sk-panel" data-bevel>
+          <div class="card-heading">
+            <span class="card-icon tabular-nums">05</span>
+            <div>
+              <h2>Local companion helper (optional)</h2>
+              <p>Optional Native Messaging bridge using locally installed <code>yt-dlp</code> + <code>ffmpeg</code> (audio-only) as an extra backup.</p>
             </div>
-            <div class="range-grid">
-              <label class="range-field"><span><b data-i18n="originalVolume">بلندی صدای اصلی</b><output id="syncOriginalVolumeValue">100%</output></span><input id="syncOriginalVolume" type="range" min="0" max="1.5" step="0.05" value="1"></label>
-              <label class="range-field"><span><b data-i18n="dubVolume">بلندی صدای دوبله</b><output id="syncDubVolumeValue">100%</output></span><input id="syncDubVolume" type="range" min="0" max="1.5" step="0.05" value="1"></label>
-            </div>
-            <label class="switch-row"><input id="syncAutoDuck" type="checkbox" checked><span><b data-i18n="autoDuck">کاهش هوشمند صدای اصلی</b><small data-i18n="autoDuckHelp">هنگام صحبت دوبله، صدای اصلی آرام‌تر می‌شود.</small></span></label>
           </div>
-          <label class="range-field buffer-range"><span><b data-i18n="buffer">فاصلهٔ ضبط تا پخش</b><output id="syncBufferValue">1m (60s)</output></span><input id="syncBufferSeconds" type="range" min="10" max="300" step="10" value="60"><small data-i18n="bufferHelp">ضبط جلوتر از پلیر ادامه پیدا می‌کند؛ ۲۰ ثانیه برای پایداری پیشنهاد می‌شود.</small></label>
-          <label class="switch-row"><input id="syncAutoCheck" type="checkbox" checked><span><b>AI sync check</b><small>Continuously measures caption–audio sync and corrects drift. Status shows in the player.</small></span></label>
-          <div id="bufferChips" role="group" aria-label="Recording lead minutes"><button type="button" class="buffer-chip" data-buffer="30" aria-pressed="false">30 sec</button><button type="button" class="buffer-chip" data-buffer="60" aria-pressed="true">1 min · Recommended</button><button type="button" class="buffer-chip" data-buffer="120" aria-pressed="false">2 min</button><button type="button" class="buffer-chip" data-buffer="180" aria-pressed="false">3 min</button><button type="button" class="buffer-chip" data-buffer="240" aria-pressed="false">4 min</button><button type="button" class="buffer-chip" data-buffer="300" aria-pressed="false">5 min</button></div>
-          <div class="sync-scale"><span data-i18n="faster">شروع سریع‌تر</span><span data-i18n="steadier">هماهنگی پایدارتر</span></div>
-          <label class="field"><span data-i18n="timingEngine">موتور دوبله</span><select id="syncCaptionEngine"><option value="gemini" data-i18n="geminiTiming">Gemini 3.5 Live · سریع‌تر</option><option value="gemini-4-live-translate">Gemini 4 Live Translate</option><option value="whisper" data-i18n="whisperTiming">Whisper + LLM + Gemini 3.8 TTS · دقیق‌تر ★ Recommended</option></select><small data-i18n="timingEngineHelp">در حالت دقیق، جمله، صدا و هر دو زیرنویس روی یک بازهٔ ضبط‌شده قرار می‌گیرند.</small></label>
-          <label class="field"><span data-i18n="voiceModel">Voice model</span><select id="syncVoiceModel"><option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option><option value="gemini-3.8-live">Gemini 3.8 Live</option><option value="gemini-4-live">Gemini 4 Live</option><option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite TTS</option></select><small data-i18n="voiceModelHelp">Flash TTS reads the text exactly (default); Live sounds the most natural; Flash-Lite is the fastest and lightest on quota.</small></label>
-          <label class="field"><span data-i18n="voiceName">گویندهٔ حالت دقیق</span><select id="syncVoiceName"><option value="Aoede">Aoede</option><option value="Charon">Charon</option><option value="Fenrir">Fenrir</option><option value="Kore">Kore</option><option value="Leda">Leda</option><option value="Orus">Orus</option><option value="Puck">Puck</option><option value="Zephyr">Zephyr</option></select></label>
-          <div id="groqConnection" class="field"><span>Groq API Key</span><div class="input-action"><input id="groqApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…"><button id="saveGroqKeyButton" type="button" data-i18n="saveKey">Save</button></div><small id="groqKeyStatus"></small><small id="groqPermissionStatus"></small><label class="switch-row remember-key"><input id="rememberGroqKey" type="checkbox" checked aria-describedby="rememberGroqHelp"><span><b data-i18n="rememberKey">Remember key on this device</b><small id="rememberGroqHelp" data-i18n="rememberKeyHelp">Saved in this browser profile, never synced. This storage is not encrypted; leave it off on shared devices.</small></span></label><button id="grantGroqPermissionButton" class="text-button" type="button" data-i18n="grantGroqPermission">Allow access to Groq</button><button id="clearGroqKeyButton" class="text-button danger" type="button" data-i18n="clearGroqKey">Clear Groq key</button></div>
-          <label class="consent-row"><input id="groqAudioConsent" type="checkbox"><span><b data-i18n="groqConsentTitle">I allow short audio windows from the selected tab to be sent directly to Groq Whisper</b><small data-i18n="groqConsentBody">Precise mode uses them only to transcribe speech and return timestamps. The resulting text then goes to Google Gemini for translation and voice generation.</small></span></label>
+          <p class="style-note" id="nativeStatus">Not enabled yet — browser-native methods run first automatically.</p>
+          <div class="btn-row">
+            <button id="grantNativeButton" class="small-button" type="button">Enable native permission</button>
+            <button id="testNativeButton" class="small-button" type="button">Test helper</button>
+          </div>
+          <p class="about-body">macOS install command (run inside <code>native-host/</code> after <code>brew install yt-dlp ffmpeg</code>):</p>
+          <div class="input-action">
+            <input id="nativeInstallCmd" type="text" readonly aria-label="macOS companion install command" value="./native-host/install-mac.sh">
+            <button id="copyNativeCmdButton" type="button">Copy</button>
+          </div>
         </section>
 
-        <section id="privacy" class="settings-card privacy-card">
-          <div class="card-heading"><span class="card-icon">05</span><div><h2 data-i18n="privacyTitle">اجازه و حریم خصوصی</h2><p data-i18n="privacyHelp">Avorythm تبلیغ، آنالیتیکس یا سرور توسعه‌دهنده ندارد.</p></div></div>
-          <label class="consent-row"><input id="dataConsent" type="checkbox"><span><b data-i18n="consentTitle">ارسال صدای تب انتخاب‌شده به Google Gemini را تأیید می‌کنم</b><small data-i18n="consentBody">پردازش فقط پس از زدن «شروع» انجام می‌شود. ذخیرهٔ چهار خروجی پیش‌فرض خاموش است؛ پلیر هماهنگ برای Seek و خروجی WebM، تب را محلی ضبط می‌کند.</small></span></label>
-          <div class="policy-links"><a href="https://github.com/msmahdinejad/avorythm/blob/main/PRIVACY.md" target="_blank" rel="noreferrer" data-i18n="privacyPolicy">سیاست حریم خصوصی ↗</a><a id="helpPageLink" href="https://github.com/msmahdinejad/avorythm/blob/main/docs/HELP.fa.md" target="_blank" rel="noreferrer" data-i18n="helpPage">راهنمای کامل ↗</a><a href="https://github.com/msmahdinejad/avorythm" target="_blank" rel="noreferrer" data-i18n="projectPage">صفحهٔ پروژه ↗</a></div>
+        <section id="about" class="settings-card sk-panel" data-bevel>
+          <div class="card-heading">
+            <span class="card-icon tabular-nums">06</span>
+            <div>
+              <h2>About</h2>
+              <p>Lingo is built for instant live subtitles, persistent 2-minute caption checkpoints, and exact cached playback.</p>
+            </div>
+          </div>
+          <p class="about-body">Based on Avorythm by Mohammad Saleh Mahdinejad, MIT License.</p>
+          <div class="policy-links">
+            <a href="https://github.com/mohitmeenahi/lingo" target="_blank" rel="noreferrer">Lingo on GitHub</a>
+            <a href="https://github.com/msmahdinejad/avorythm" target="_blank" rel="noreferrer">Upstream Avorythm</a>
+          </div>
         </section>
 
-        <section id="about" class="settings-card">
-          <div class="card-heading"><span class="card-icon">06</span><div><h2 data-i18n="about">About</h2><p data-i18n="aboutHelp">Lingo is a personal fork with clean, fully styleable captions.</p></div></div>
-          <p class="about-body">Based on Avorythm by Mohammad Saleh Mahdinejad, MIT License</p>
-          <div class="policy-links"><a href="https://github.com/msmahdinejad/avorythm" target="_blank" rel="noreferrer">Avorythm on GitHub ↗</a></div>
-        </section>
-
-        <button id="resetButton" class="reset-button" type="button" data-i18n="reset">بازگرداندن تنظیمات پیش‌فرض</button>
+        <button id="resetButton" class="reset-button" type="button">Restore default settings</button>
       </div>
     </div>
   </main>
+  <script src="skeuomorphic.js"></script>
   <script type="module" src="options.js"></script>
 </body>
 </html>

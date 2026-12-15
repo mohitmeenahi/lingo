@@ -518,3 +518,93 @@ seg0.m4s
     (err) => err.code === 'muxed_fmp4_encrypted');
   assert.ok(!fetched.some((u) => u.includes('seg0')));
 });
+
+test('disguised fake-PNG TS headers with non-188 per-segment offsets demux cleanly', async () => {
+  const pngPrefix = (len) => {
+    const out = new Uint8Array(len).fill(0xaa);
+    out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    return out;
+  };
+  const seg0 = concat([pngPrefix(77), makeMuxedTs()]);
+  const seg1 = concat([pngPrefix(131), makeMuxedTs()]);
+  const sniff = sniffContainer(seg0);
+  assert.equal(sniff.container, 'ts');
+  assert.equal(sniff.hasVideo, true);
+  assert.equal(sniff.hasAudio, true);
+  const media = `#EXTM3U
+#EXT-X-PLAYLIST-TYPE:VOD
+#EXT-X-TARGETDURATION:1
+#EXTINF:1.0,
+seg0.png
+#EXTINF:1.0,
+seg1.jpg
+`;
+  const {fetchFn} = mockFetch({
+    'https://cdn.example.com/vod.m3u8': media,
+    'https://cdn.example.com/seg0.png': seg0,
+    'https://cdn.example.com/seg1.jpg': seg1
+  });
+  const result = await downloadExactHlsAudio(
+    'https://cdn.example.com/vod.m3u8',
+    {fetch: fetchFn, allowMuxed: true});
+  assert.equal(result.chunks.length, 1);
+  assert.equal(result.chunks[0].extension, 'm4a');
+  assert.equal(result.chunks[0].whisperReady, true);
+  const outBytes = new Uint8Array(await result.chunks[0].blob.arrayBuffer());
+  assert.equal(contains(outBytes, new Uint8Array(16).fill(0x56)), false);
+});
+
+test('download muxed HLS: fails over to next variant when lowest variant preflight fails', async () => {
+  const master = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=200000,CODECS="avc1.42c01e,mp4a.40.2"
+broken.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=500000,CODECS="avc1.42c01e,mp4a.40.2"
+good.m3u8
+`;
+  const media = `#EXTM3U
+#EXT-X-TARGETDURATION:2
+#EXTINF:2.0,
+seg0.ts
+#EXT-X-ENDLIST
+`;
+  const {fetchFn} = mockFetch({
+    'https://cdn.example.com/master.m3u8': master,
+    'https://cdn.example.com/good.m3u8': media,
+    'https://cdn.example.com/seg0.ts': makeMuxedTs()
+  });
+  const result = await downloadExactHlsAudio(
+    'https://cdn.example.com/master.m3u8',
+    {fetch: fetchFn, allowMuxed: true, muxedOnly: true});
+  assert.equal(result.source.mediaPlaylistUrl, 'https://cdn.example.com/good.m3u8');
+  assert.equal(result.chunks.length, 1);
+  assert.equal(result.chunks[0].whisperReady, true);
+});
+
+test('download HLS: case-insensitive Identity KEYFORMAT and allowDvr window pass', async () => {
+  const media = `#EXTM3U
+#EXT-X-TARGETDURATION:30
+#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.com/k.bin",KEYFORMAT="Identity",IV=0x00000000000000000000000000000001
+#EXTINF:35.0,
+s0.ts
+#EXTINF:35.0,
+s1.ts
+`;
+  const rawTs = makeMuxedTs();
+  const webcrypto = globalThis.crypto;
+  const keyBytes = new Uint8Array(16).fill(0x42);
+  const cryptoKey = await webcrypto.subtle.importKey('raw', keyBytes, 'AES-CBC', false, ['encrypt']);
+  const iv = new Uint8Array(16);
+  iv[15] = 1;
+  const enc = new Uint8Array(await webcrypto.subtle.encrypt({name: 'AES-CBC', iv}, cryptoKey, rawTs));
+  const {fetchFn} = mockFetch({
+    'https://cdn.example.com/live.m3u8': media,
+    'https://cdn.example.com/k.bin': keyBytes,
+    'https://cdn.example.com/s0.ts': enc,
+    'https://cdn.example.com/s1.ts': enc
+  });
+  const result = await downloadExactHlsAudio(
+    'https://cdn.example.com/live.m3u8',
+    {fetch: fetchFn, allowMuxed: true, allowDvr: true});
+  assert.equal(result.chunks.length, 1);
+  assert.equal(result.chunks[0].extension, 'm4a');
+});

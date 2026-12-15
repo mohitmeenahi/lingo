@@ -98,7 +98,7 @@ export const LIMITATIONS = Object.freeze([
 ]);
 
 export const PROVIDERS = Object.freeze(
-  ['jw', 'vimeo', 'cloudflare', 'brightcove', 'mux', 'bunny']);
+  ['jw', 'vimeo', 'cloudflare', 'brightcove', 'mux', 'bunny', 'wistia', 'dailymotion']);
 
 export class ExactProvidersError extends Error {
   constructor(code, message = code, details = {}) {
@@ -207,6 +207,7 @@ function finish(result) {
   result.captions = dedupe(result.captions);
   result.audio = dedupe(result.audio);
   result.manifests = dedupe(result.manifests);
+  result.subtitlePlaylists = result.captions.filter((item) => item.playlist);
   result.candidates = [
     ...result.captions.filter((item) => !item.playlist),
     ...result.audio,
@@ -253,7 +254,7 @@ async function fetchBody(provider, url, opts = {}, {json = true, headers = {}} =
   try {
     const response = await fetchFn(url, {
       method: 'GET',
-      credentials: 'omit',
+      credentials: opts.credentials ?? 'include',
       headers: {
         Accept: json ? 'application/json' : '*/*',
         ...(opts.referer ? {Referer: String(opts.referer)} : {}),
@@ -262,7 +263,32 @@ async function fetchBody(provider, url, opts = {}, {json = true, headers = {}} =
       signal: controller.signal,
     });
     if (!response.ok) throw codedError(`${provider}_http_${response.status}`, response.status);
-    const text = await response.text();
+    const MAX_BODY_BYTES = 2 * 1024 * 1024;
+    let text;
+    if (response.body?.getReader) {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let total = 0;
+      try {
+        while (total < MAX_BODY_BYTES) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          if (value?.length) {
+            const take = Math.min(value.length, MAX_BODY_BYTES - total);
+            chunks.push(take === value.length ? value : value.subarray(0, take));
+            total += take;
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      const combined = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) { combined.set(c, off); off += c.length; }
+      text = new TextDecoder().decode(combined);
+    } else {
+      text = String(await response.text()).slice(0, MAX_BODY_BYTES);
+    }
     if (!json) return text;
     try { return JSON.parse(text); } catch { throw codedError(`${provider}_invalid_json`); }
   } catch (error) {
@@ -324,6 +350,12 @@ export function detectProvider(input) {
         expires: input.expires,
         tokenScope: input.tokenScope,
       });
+    }
+    if (provider === 'wistia' && /^[a-z0-9]{8,20}$/iu.test(String(input.mediaId || input.id || ''))) {
+      return {provider, id: String(input.mediaId || input.id)};
+    }
+    if (provider === 'dailymotion' && /^[a-z0-9]{5,12}$/iu.test(String(input.videoId || input.id || ''))) {
+      return {provider, id: String(input.videoId || input.id)};
     }
     return null;
   }
@@ -449,6 +481,34 @@ export function detectProvider(input) {
       expires: url.searchParams.get('expires') || '',
       tokenScope: 'cdn',
     });
+  }
+
+  if (/(?:^|\.)(?:wistia\.com|wistia\.net)$/u.test(host)) {
+    // fast.wistia.net/embed/iframe/{id}, fast.wistia.com/embed/medias/{id}.json,
+    // *.wistia.com/medias/{id}
+    const qId = url.searchParams.get('wmediaid') || '';
+    if (/^[a-z0-9]{8,20}$/iu.test(qId)) return {provider: 'wistia', id: qId};
+    for (let i = 0; i < parts.length; i += 1) {
+      if ((parts[i] === 'iframe' || parts[i] === 'medias') && parts[i + 1]) {
+        const clean = parts[i + 1].replace(/\.(?:json|m3u8|jsonp)$/iu, '');
+        if (/^[a-z0-9]{8,20}$/iu.test(clean)) return {provider: 'wistia', id: clean};
+      }
+    }
+    return null;
+  }
+
+  if (/(?:^|\.)(?:dailymotion\.com|dai\.ly)$/u.test(host)) {
+    const qVideo = url.searchParams.get('video') || '';
+    if (/^[a-z0-9]{5,12}$/iu.test(qVideo)) return {provider: 'dailymotion', id: qVideo};
+    if (host === 'dai.ly' && /^[a-z0-9]{5,12}$/iu.test(parts[0] || '')) {
+      return {provider: 'dailymotion', id: parts[0]};
+    }
+    for (let i = 0; i < parts.length; i += 1) {
+      if (parts[i] === 'video' && /^[a-z0-9]{5,12}$/iu.test(parts[i + 1] || '')) {
+        return {provider: 'dailymotion', id: parts[i + 1]};
+      }
+    }
+    return null;
   }
   return null;
 }
@@ -1155,8 +1215,8 @@ export function parseBunnyEmbed(html, videoId = '') {
     ? String(videoId).toLowerCase()
     : '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
   const match = new RegExp(
-    `([a-z0-9-]+\\.b-cdn\\.net)/(${guid})/playlist\\.m3u8`, 'iu').exec(text)
-    || new RegExp(`([a-z0-9-]+\\.b-cdn\\.net)/(${guid})/`, 'iu').exec(text);
+    `(?:https?:)?\\/\\/([a-z0-9.-]+\\.[a-z]{2,})\\/(${guid})\\/playlist\\.m3u8`, 'iu').exec(text)
+    || new RegExp(`([a-z0-9-]+\\.b-cdn\\.net)\\/(${guid})\\/`, 'iu').exec(text);
   if (!match) return null;
   const host = match[1].toLowerCase();
   const id = match[2].toLowerCase();
@@ -1240,6 +1300,105 @@ export async function resolveBunny(input, opts = {}) {
   return finish(result);
 }
 
+// ------------------------------------------------------------------- Wistia
+
+export function buildWistiaMediaUrl(mediaId) {
+  const id = String(mediaId || '').trim();
+  if (!/^[a-z0-9]{8,20}$/iu.test(id)) throw codedError('wistia_media_id_invalid');
+  return `https://fast.wistia.com/embed/medias/${id}.json`;
+}
+
+/** Parse Wistia embed media JSON into captions + audio/HLS sources. */
+export function parseWistiaMedia(json, opts = {}) {
+  const media = json?.media;
+  if (!media || typeof media !== 'object') throw codedError('wistia_media_not_found');
+  const id = String(media.hashedId || opts.id || '');
+  const result = emptyResult('wistia', id, id ? `wistia:${id}` : 'wistia:unknown');
+  result.title = cleanText(media.name || '');
+  result.durationSeconds = Math.max(0, Number(media.duration) || 0);
+  const upgradeHttps = (u) => String(u || '').replace(/^http:\/\//i, 'https://');
+  const captions = Array.isArray(media.captions) ? media.captions : (Array.isArray(media.text_tracks) ? media.text_tracks : []);
+  for (const capTrack of captions.slice(0, MAX_ITEMS)) {
+    const lang = cleanLang(capTrack.language || capTrack.lang || capTrack.srclang);
+    addCaption(result, {
+      url: upgradeHttps(capTrack.url || capTrack.src),
+      lang,
+      label: capTrack.label || capTrack.name || lang,
+      isDefault: capTrack.isDefault === true || capTrack.default === true,
+    });
+  }
+  const assets = Array.isArray(media.assets) ? media.assets : [];
+  for (const asset of assets.slice(0, MAX_ITEMS)) {
+    const assetUrl = upgradeHttps(String(asset?.url || '').replace(/\.bin(?=[?#]|$)/iu,
+      asset?.ext ? `.${String(asset.ext).replace(/[^a-z0-9]/gi, '')}` : '.mp4'));
+    const isHlsAsset = asset?.type === 'hls_video' || /mpegurl/i.test(asset?.contentType || '') || /\.m3u8/i.test(assetUrl);
+    addSource(result, {
+      url: assetUrl,
+      type: isHlsAsset ? 'application/vnd.apple.mpegurl' : (asset?.contentType || ''),
+      container: asset?.ext || asset?.container || '',
+      label: asset?.display_name || asset?.type || '',
+      bitrate: asset?.bitrate || 0,
+      drm: Boolean(asset?.drm),
+    });
+  }
+  return finish(result);
+}
+
+export async function resolveWistia(input, opts = {}) {
+  const ref = detectProvider(input);
+  if (!ref || ref.provider !== 'wistia') throw codedError('wistia_media_id_invalid');
+  const json = await fetchBody('wistia', buildWistiaMediaUrl(ref.id), opts);
+  return parseWistiaMedia(json, {id: ref.id});
+}
+
+// -------------------------------------------------------------- Dailymotion
+
+export function buildDailymotionMetadataUrl(videoId) {
+  const id = String(videoId || '').trim();
+  if (!/^[a-z0-9]{5,12}$/iu.test(id)) throw codedError('dailymotion_video_id_invalid');
+  return `https://www.dailymotion.com/player/metadata/video/${id}`;
+}
+
+/** Parse Dailymotion player metadata JSON into captions + HLS manifest. */
+export function parseDailymotionMetadata(json, opts = {}) {
+  if (!json || typeof json !== 'object' || json.error) throw codedError('dailymotion_video_not_found');
+  const id = String(json.id || opts.id || '');
+  const result = emptyResult('dailymotion', id, id ? `dailymotion:${id}` : 'dailymotion:unknown');
+  result.title = cleanText(json.title || '');
+  result.durationSeconds = Math.max(0, Number(json.duration) || 0);
+  result.isLive = Boolean(json.is_live);
+  const subData = json?.subtitles?.data && typeof json.subtitles.data === 'object' ? json.subtitles.data : {};
+  for (const [langKey, entry] of Object.entries(subData).slice(0, MAX_ITEMS)) {
+    const urls = Array.isArray(entry?.urls) ? entry.urls : (entry?.url ? [entry.url] : []);
+    if (!urls.length) continue;
+    addCaption(result, {
+      url: urls[0],
+      lang: langKey,
+      label: entry?.label || langKey,
+      isDefault: entry?.default === true,
+    });
+  }
+  const qualities = json?.qualities && typeof json.qualities === 'object' ? json.qualities : {};
+  for (const [qKey, list] of Object.entries(qualities).slice(0, MAX_ITEMS)) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list.slice(0, MAX_ITEMS)) {
+      addSource(result, {
+        url: item?.url,
+        type: item?.type || '',
+        label: qKey,
+      });
+    }
+  }
+  return finish(result);
+}
+
+export async function resolveDailymotion(input, opts = {}) {
+  const ref = detectProvider(input);
+  if (!ref || ref.provider !== 'dailymotion') throw codedError('dailymotion_video_id_invalid');
+  const json = await fetchBody('dailymotion', buildDailymotionMetadataUrl(ref.id), opts);
+  return parseDailymotionMetadata(json, {id: ref.id});
+}
+
 // ----------------------------------------------------------------- dispatch
 
 /**
@@ -1257,6 +1416,8 @@ export async function resolveProvider(input, opts = {}) {
     case 'brightcove': return resolveBrightcove(ref, opts);
     case 'mux': return resolveMux(ref, opts);
     case 'bunny': return resolveBunny(ref, opts);
+    case 'wistia': return resolveWistia(ref, opts);
+    case 'dailymotion': return resolveDailymotion(ref, opts);
     default: return null;
   }
 }

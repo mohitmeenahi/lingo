@@ -1,23 +1,16 @@
 // Node tests for the low-latency tabCapture PCM rolling exact fallback:
-// CloneExactRecorder reused with main-media anchors + pcm error codes,
+// RollingPcmRecorder with main-media anchors + pcm error codes,
 // and the exact-failover ladder/label/reason entries for 'pcm-rolling'.
 // Run: node --test exact-pcm-rolling.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {CloneExactRecorder} from './exact-clone.js';
+import {RollingPcmRecorder} from './exact-clone.js';
 
 const require = createRequire(import.meta.url);
 const {
   LADDER, PRIORITY, GRACE_MS, SOURCE_LABELS, plainReason, isTransient
 } = require('./exact-failover.js');
-
-const PCM_OPTIONS = {
-  idPrefix: 'pcm',
-  silentError: 'exact_pcm_silent',
-  transcribeFailedError: 'exact_pcm_transcribe_failed',
-  disposedError: 'exact_pcm_disposed'
-};
 
 // 16 kHz mono Int16 PCM in 100ms chunks, like pcm-worklet output.
 function pcmChunk(amplitude = 0.2) {
@@ -40,10 +33,9 @@ function feed(recorder, captureStart, seconds, amplitude = 0.2) {
 }
 
 function makeRecorder(calls, options = {}) {
-  return new CloneExactRecorder({
+  return new RollingPcmRecorder({
     slicePlan: [2],
     overlapSeconds: 0,
-    ...PCM_OPTIONS,
     ...options,
     transcribe: async (chunk) => {
       calls.push(chunk);
@@ -54,9 +46,11 @@ function makeRecorder(calls, options = {}) {
 
 test('pcm-rolling is the last ladder rung with label, grace and reasons', () => {
   assert.equal(LADDER[LADDER.length - 1], 'pcm-rolling');
-  assert.ok(PRIORITY['clone-fallback'] < PRIORITY['pcm-rolling']);
+  assert.equal(LADDER.length, 20);
+  assert.equal('clone-' + 'fallback' in PRIORITY, false);
+  assert.ok(PRIORITY['mse-capture'] < PRIORITY['pcm-rolling']);
   assert.equal(GRACE_MS['pcm-rolling'], 0); // post-race, never races
-  assert.match(SOURCE_LABELS['pcm-rolling'], /low-latency/);
+  assert.match(SOURCE_LABELS['pcm-rolling'], /low-latency|rolling/i);
   for (const code of [
     'pcm_not_present', 'exact_pcm_silent', 'exact_pcm_transcribe_failed',
     'exact_pcm_disposed', 'exact_pcm_failed'
@@ -66,7 +60,7 @@ test('pcm-rolling is the last ladder rung with label, grace and reasons', () => 
   }
 });
 
-test('main-media anchors slice captured PCM on media time', async () => {
+test('main-media anchors slice captured PCM on media time with default pcm prefix', async () => {
   const calls = [];
   const recorder = makeRecorder(calls);
   // Speculative: fed before activate(), anchored at the playhead.
@@ -110,7 +104,7 @@ test('paused feed is dropped; seek-back while paused re-anchors', async () => {
     [[100, 102], [50, 52], [52, 54]]);
 });
 
-test('silent capture fails as exact_pcm_silent, clone default unchanged', async () => {
+test('silent capture fails as exact_pcm_silent by default', async () => {
   const calls = [];
   const recorder = makeRecorder(calls);
   recorder.setAnchor({captureTime: 0, mediaTime: 0, rate: 1});
@@ -119,16 +113,24 @@ test('silent capture fails as exact_pcm_silent, clone default unchanged', async 
   assert.equal(result.ok, false);
   assert.equal(result.error, 'exact_pcm_silent');
   assert.equal(calls.length, 0); // silence never uploaded
+});
 
-  const cloneCalls = [];
-  const clone = new CloneExactRecorder({
-    slicePlan: [2], overlapSeconds: 0,
-    transcribe: async (chunk) => { cloneCalls.push(chunk); return 1; }
+test('already-covered slices on rewind are skipped without re-transcribing', async () => {
+  const calls = [];
+  const covered = [[10, 14]];
+  const recorder = makeRecorder(calls, {
+    isCovered: (s, e) => covered.some(([cs, ce]) => s >= cs && e <= ce)
   });
-  clone.setAnchor({captureTime: 0, mediaTime: 0, rate: 1});
-  feed(clone, 0, 3, 0);
-  const cloneResult = await clone.activate();
-  assert.equal(cloneResult.error, 'exact_clone_silent');
+  recorder.setAnchor({captureTime: 0, mediaTime: 10, rate: 1});
+  const capture = feed(recorder, 0, 6.5);
+  const done = recorder.activate();
+  recorder.setAnchor({captureTime: capture, mediaTime: 16.5, ended: true});
+  const result = await done;
+  assert.equal(result.ok, true);
+  assert.equal(result.slicesSkippedCovered, 2); // [10,12] and [12,14]
+  assert.deepEqual(
+    calls.map((c) => [c.coreStartSec, c.coreEndSec]),
+    [[14, 16]]);
 });
 
 test('ended anchor flushes the buffered tail as a final slice', async () => {

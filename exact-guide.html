@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lingo — How Exact Mode Works</title>
+  <link rel="stylesheet" href="skeuomorphic.css">
+  <style>
+    @font-face {
+      font-family: "Vazirmatn";
+      src: url("assets/vazirmatn-latin.woff2") format("woff2");
+      font-display: swap;
+    }
+    :root {
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Vazirmatn", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      color: #f4f6f9;
+      background:
+        radial-gradient(960px 520px at 14% -8%, rgba(56, 189, 248, 0.14), transparent 62%),
+        radial-gradient(840px 480px at 88% 8%, rgba(52, 211, 153, 0.12), transparent 60%),
+        linear-gradient(180deg, #0d0f13 0%, #090a0d 100%);
+      padding: 36px 20px 64px;
+      line-height: 1.55;
+    }
+    .shell {
+      max-width: 860px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .hero {
+      padding: 26px 28px;
+      border-radius: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .hero-brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .hero-logo {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      object-fit: cover;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 0;
+      color: rgba(235, 241, 249, 0.72);
+      font-size: 13.5px;
+    }
+    .pill-badge {
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #6ee7b7;
+      border: 1px solid rgba(52, 211, 153, 0.32);
+      background: rgba(16, 185, 129, 0.12);
+      white-space: nowrap;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      padding: 20px;
+      border-radius: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .step-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .step-emoji {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      font-size: 19px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02));
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .step-num {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #7dd3fc;
+    }
+    .card h2 {
+      margin: 2px 0 0;
+      font-size: 15.5px;
+      font-weight: 680;
+      color: #f8fafc;
+    }
+    .card p {
+      margin: 0;
+      font-size: 13px;
+      color: rgba(226, 232, 240, 0.74);
+    }
+    .ladder {
+      padding: 22px 24px;
+      border-radius: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .ladder-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .ladder h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+    .ladder-bars {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr 2.4fr;
+      gap: 10px;
+    }
+    .chunk-box {
+      padding: 13px 14px;
+      border-radius: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .chunk-box b {
+      font-size: 13.5px;
+      color: #93c5fd;
+    }
+    .chunk-box span {
+      font-size: 12px;
+      color: rgba(226, 232, 240, 0.72);
+    }
+    .compare {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .tag {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      color: rgba(241, 245, 249, 0.86);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="hero sk-panel" data-bevel>
+      <div class="hero-brand">
+        <img class="hero-logo" src="assets/lingo-logo.png" alt="Lingo logo">
+        <div>
+          <h1>How Exact Mode Works</h1>
+          <p class="sub">Zero-wait live captions first, stitched into a frame-accurate, seek-proof subtitle track in the background.</p>
+        </div>
+      </div>
+      <span class="pill-badge">Audio-Only Pipeline</span>
+    </header>
+
+    <section class="grid" aria-label="Exact pipeline steps">
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">🚀</span>
+          <span class="step-num">Step 01</span>
+        </div>
+        <h2>Instant Live Fallback First</h2>
+        <p>The moment you press Start, Gemini Live Translate streams subtitles immediately over tab audio so you never wait on downloads.</p>
+      </article>
+
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">🎧</span>
+          <span class="step-num">Step 02</span>
+        </div>
+        <h2>20-Source Parallel Audio Race</h2>
+        <p>Streams, subtitle tracks, HLS/DASH audio renditions, provider adapters, and clone/MSE capture race in parallel and lock onto the top working source.</p>
+      </article>
+
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">✂️</span>
+          <span class="step-num">Step 03</span>
+        </div>
+        <h2>Audio Extracted, Video Discarded</h2>
+        <p>Video bytes are never saved. If an HLS segment carries muxed video + audio, Lingo strips the AAC/Opus audio per segment and discards video immediately.</p>
+      </article>
+
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">⏱️</span>
+          <span class="step-num">Step 04</span>
+        </div>
+        <h2>Whisper Timestamps + Batch Translate</h2>
+        <p>Groq Whisper extracts exact speech word &amp; segment timestamps, then Gemini translates 60 cues per batch cleanly while locking timestamps.</p>
+      </article>
+
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">🎯</span>
+          <span class="step-num">Step 05</span>
+        </div>
+        <h2>Seamless Live → Exact Handoff</h2>
+        <p>Once Exact cues cover at least 60s ahead of the playhead (or reach the end), Lingo switches automatically to Exact mode with zero prompt.</p>
+      </article>
+
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">💾</span>
+          <span class="step-num">Step 06</span>
+        </div>
+        <h2>1,000-Video Instant Replay Cache</h2>
+        <p>Completed tracks are saved locally in IndexedDB (1,000 LRU slots). Reopening a saved video loads Exact captions instantly with zero AI calls.</p>
+      </article>
+    </section>
+
+    <section class="ladder sk-panel" data-bevel>
+      <div class="ladder-head">
+        <h2>Progressive Chunk Primer Ladder</h2>
+        <span class="sub">Playhead-first ordering keeps your current scene fast while remaining chunks fill behind it</span>
+      </div>
+      <div class="ladder-bars">
+        <div class="chunk-box sk-well">
+          <b>Chunk 1 · 2 min primer</b>
+          <span>Fastest first exact captions near your playhead (5–10s target)</span>
+        </div>
+        <div class="chunk-box sk-well">
+          <b>Chunk 2 · 5 min bridge</b>
+          <span>Builds smooth lead buffer ahead of playback</span>
+        </div>
+        <div class="chunk-box sk-well">
+          <b>Chunks 3+ · 10 min blocks</b>
+          <span>5s overlap stitches cues seamlessly up to full duration</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="compare">
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">🎛️</span>
+          <span class="step-num">AI Auto-Sync vs Manual Timing</span>
+        </div>
+        <h2>When AI Auto-Sync Is Enabled</h2>
+        <p>Lingo locks the manual Timing slider and continuously aligns caption timing directly to speech energy &amp; drift telemetry. Turn off AI Auto-Sync anytime if you want manual early/late shift (-5.0s to +5.0s).</p>
+      </article>
+
+      <article class="card sk-panel" data-bevel>
+        <div class="step-top">
+          <span class="step-emoji" aria-hidden="true">🔒</span>
+          <span class="step-num">Privacy &amp; Cost</span>
+        </div>
+        <h2>100% Free-Tier BYOK on Your Device</h2>
+        <p>Everything runs locally inside Brave/Chrome using your own Gemini and Groq keys—no Lingo servers, no subscription, and SRT export keeps original speech timing intact.</p>
+        <div class="tag-row">
+          <span class="tag">Zero backend servers</span>
+          <span class="tag">SRT &amp; VTT export</span>
+          <span class="tag">Seek-proof playback</span>
+        </div>
+      </article>
+    </section>
+  </main>
+  <script src="skeuomorphic.js"></script>
+</body>
+</html>

@@ -35,7 +35,7 @@ export const SNIFF_LIMITS = Object.freeze({
 export const SNIFF_URL_PATTERNS = Object.freeze([
   '*://*/*.m3u8*', '*://*/*.mpd*', '*://*/*.mp4*', '*://*/*.m4a*', '*://*/*.mp3*',
   '*://*/*.aac*', '*://*/*.webm*', '*://*/*.ogg*', '*://*/*.opus*',
-  '*://*/*.wav*', '*://*/*.mov*', '*://*/*.vtt*', '*://*/*.srt*',
+  '*://*/*.wav*', '*://*/*.mov*', '*://*/*.flv*', '*://*/*.vtt*', '*://*/*.srt*',
   '*://*/*.ttml*', '*://*/*.dfxp*', '*://*/*.ass*', '*://*/*.ssa*',
   '*://*/*.ts*', '*://*/*.m2ts*', '*://*/*.m4s*', '*://*/*.cmfa*', '*://*/*.cmfv*'
 ]);
@@ -48,15 +48,16 @@ const EXT_KIND = {
   ass: 'subtitle', ssa: 'subtitle',
   m4a: 'audio', mp3: 'audio', aac: 'audio', ogg: 'audio', oga: 'audio',
   opus: 'audio', wav: 'audio', flac: 'audio',
-  mp4: 'direct', webm: 'direct', mov: 'direct', m4v: 'direct'
+  mp4: 'direct', webm: 'direct', mov: 'direct', m4v: 'direct', flv: 'direct'
 };
 
 // Media segments / init fragments: never a standalone source.
 const SEGMENT_EXTS = new Set(['ts', 'm2ts', 'm4s', 'cmfv', 'cmfa', 'frag', 'part']);
 const INIT_SEGMENT = /(?:^|[/_-])init(?:[-_][^/]*)?\.(?:mp4|webm|m4s)$/i;
 
-// Hosts owned by another ladder or by Lingo itself.
-const SKIP_HOST = /(?:^|\.)(?:googlevideo\.com|youtube\.com|youtu\.be|googleapis\.com|groq\.com)$/i;
+// Hosts owned by another ladder, Lingo itself, or ad/tracking CDNs.
+const SKIP_HOST = /(?:^|\.)(?:googlevideo\.com|youtube\.com|youtu\.be|googleapis\.com|groq\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|moatads\.com|taboola\.com|outbrain\.com|criteo\.com|amazon-adsystem\.com|adnxs\.com|adsrvr\.org|rubiconproject\.com|pubmatic\.com)$/i;
+const AD_HOST_OR_PATH = /(?:^|[.-])ad-site(?:[.-]|$)|\/ad-site[-/]|~tplv-[a-z0-9]+-ttam-origin\.image|\.(?:jpe?g|png|webp|gif|bmp|svg|ico|image)$/i;
 
 const CONTENT_TYPE_KIND = [
   [/^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl)|audio\/(?:mpegurl|x-mpegurl))/, 'hls', 'm3u8'],
@@ -78,7 +79,9 @@ const CONTENT_TYPE_KIND = [
   [/^audio\//, 'audio', ''],
   [/^video\/mp4/, 'direct', 'mp4'],
   [/^video\/webm/, 'direct', 'webm'],
-  [/^video\/quicktime/, 'direct', 'mov']
+  [/^video\/quicktime/, 'direct', 'mov'],
+  [/^video\/(?:x-)?flv/, 'direct', 'flv'],
+  [/^flv-application\/octet-stream/, 'direct', 'flv']
 ];
 
 const LANG_ALIASES = {
@@ -100,7 +103,8 @@ function subtitleLang(pathname) {
 function hintScore(url, kind) {
   const path = url.toLowerCase();
   let score = 0;
-  if (/(?:master|main|index|playlist)/.test(path)) score += 3;
+  if (/(?:master|main)/.test(path)) score += 4;
+  else if (/(?:index|playlist|manifest)/.test(path)) score += 2;
   if ((kind === 'hls' || kind === 'dash') && /audio/.test(path)) score += 2;
   if (/(?:^|[/_-])(?:ad|ads|preview|trailer|teaser|thumb|poster)(?:[/_.\-]|$)/.test(path)) score -= 6;
   if (/(?:chunklist|media[-_]\d|seg(?:ment)?[-_]\d|frag(?:ment)?[-_]\d)/.test(path)) score -= 4;
@@ -119,9 +123,13 @@ export function classifySniffedUrl(rawUrl, contentType = '') {
   try { url = new URL(rawUrl); } catch { return null; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (SKIP_HOST.test(url.hostname)) return null;
+  if (/(?:^|[.-])ad-site(?:[.-]|$)/i.test(url.hostname) || /\/ad-site[-/]/i.test(url.pathname) || /~tplv-[a-z0-9]+-ttam-origin\.image/i.test(url.pathname)) {
+    return null;
+  }
 
   const extMatch = /\.([a-z0-9]{2,5})$/i.exec(url.pathname);
   const ext = extMatch ? extMatch[1].toLowerCase() : '';
+  if (AD_HOST_OR_PATH.test(url.pathname) && !contentType) return null;
   if (SEGMENT_EXTS.has(ext) || INIT_SEGMENT.test(url.pathname)) return null;
 
   const type = String(contentType || '').toLowerCase().split(';')[0].trim();
@@ -175,6 +183,9 @@ export function classifySegmentUrl(rawUrl, contentType = '') {
   try { url = new URL(rawUrl); } catch { return null; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (SKIP_HOST.test(url.hostname)) return null;
+  if (/(?:^|[.-])ad-site(?:[.-]|$)/i.test(url.hostname) || /\/ad-site[-/]/i.test(url.pathname) || /~tplv-[a-z0-9]+-ttam-origin\.image/i.test(url.pathname)) {
+    return null;
+  }
   const extMatch = /\.([a-z0-9]{2,5})$/i.exec(url.pathname);
   let ext = extMatch ? extMatch[1].toLowerCase() : '';
   const isInit = INIT_SEGMENT.test(url.pathname);
@@ -519,7 +530,12 @@ export function mergeCandidates(probeCandidates = [], sniffedEntries = [], perKi
     byKind.get(candidate.kind).push(candidate);
   };
   for (const candidate of probeCandidates || []) {
-    if (candidate?.origin === 'media') add({url: candidate.url, kind: candidate.kind, origin: 'media'});
+    if (candidate?.origin === 'media') {
+      add({
+        url: candidate.url, kind: candidate.kind, origin: 'media',
+        ...(candidate.referer ? {referer: candidate.referer} : {})
+      });
+    }
   }
   for (const entry of sniffedEntries || []) {
     add({
@@ -535,7 +551,10 @@ export function mergeCandidates(probeCandidates = [], sniffedEntries = [], perKi
   }
   for (const candidate of probeCandidates || []) {
     if (candidate?.origin !== 'media') {
-      add({url: candidate.url, kind: candidate.kind, origin: candidate.origin || 'sniffed'});
+      add({
+        url: candidate.url, kind: candidate.kind, origin: candidate.origin || 'sniffed',
+        ...(candidate.referer ? {referer: candidate.referer} : {})
+      });
     }
   }
   return kinds.flatMap((kind) => byKind.get(kind).slice(0, Math.max(0, perKind)));
@@ -928,6 +947,26 @@ const FORMAT_ALIASES = {
   ttml: 'ttml', dfxp: 'ttml', xml: 'ttml',
   ass: 'ass', ssa: 'ass', vtt: 'vtt', srt: 'vtt'
 };
+
+export function isThumbnailSpriteTrack(cues, rawUrl = '') {
+  const list = Array.isArray(cues) ? cues : [];
+  if (!list.length) return false;
+  let spriteHits = 0;
+  for (const cue of list) {
+    const text = String(cue?.source ?? cue?.text ?? '').trim();
+    if (!text) continue;
+    if (/#xywh=\d+,\d+,\d+,\d+/i.test(text)
+        || /^data:image\//i.test(text)
+        || /(?:^|[/?])\S+\.(?:jpe?g|png|webp|gif|avif|bmp)(?:[#?]\S*)?$/i.test(text)) {
+      spriteHits += 1;
+    }
+  }
+  if (spriteHits / list.length >= 0.6) return true;
+  if (rawUrl && /(?:^|[/_-])(?:thumbs?|thumbnails?|sprites?|storyboard|seek[-_]?preview)(?:[._/-]|$)/i.test(rawUrl)) {
+    return spriteHits > 0;
+  }
+  return false;
+}
 
 export function parseSubtitleCues(text, {maxCues = 10000, format = ''} = {}) {
   const kind = FORMAT_ALIASES[String(format || '').toLowerCase().replace(/^\./, '')]

@@ -417,6 +417,38 @@ test('capture: encrypted init and muxed init stop capture; unknown mime sniffed'
   assert.ok(stats.skippedEncrypted >= 2);
 });
 
+test('capture: clear muxed fMP4 (video/mp4;codecs=avc1,mp4a) strips video bytes in-page', () => {
+  const {window, posted, toRealm} = loadCapture();
+  const ms = new window.MediaSource();
+  const mux = ms.addSourceBuffer('video/mp4; codecs="avc1.640028, mp4a.40.2"');
+  const initBytes = makeInit({videoTrak: true});
+  mux.appendBuffer(toRealm(initBytes));
+  // Build muxed segment: audio samples [0xaa x 8] (track 1) + video samples [0xvv x 64] (track 2)
+  const audioPayload = u8(0xaa, 0xaa, 0xaa, 0xaa, 0xab, 0xab, 0xab, 0xab);
+  const videoPayload = new Uint8Array(64).fill(0x56);
+  const trunAudio = fullBox('trun', 0, 0x000300, u32(2), u32(48000), u32(4), u32(48000), u32(4));
+  const trafAudio = box('traf', fullBox('tfhd', 0, 0x020000, u32(1)), fullBox('tfdt', 0, 0, u32(0)), trunAudio);
+  const trunVideo = fullBox('trun', 0, 0x000300, u32(1), u32(90000), u32(64));
+  const trafVideo = box('traf', fullBox('tfhd', 0, 0x020000, u32(2)), fullBox('tfdt', 0, 0, u32(0)), trunVideo);
+  const muxSeg = concat([
+    box('styp', ascii('msdh'), u32(0), ascii('msdh')),
+    box('moof', fullBox('mfhd', 0, 0, u32(1)), trafAudio, trafVideo),
+    box('mdat', audioPayload, videoPayload)
+  ]);
+  mux.appendBuffer(toRealm(muxSeg));
+
+  const sent = segmentsOf(posted);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].mime, 'audio/mp4');
+  const parsedInit = parseFmp4Init(new Uint8Array(sent[0].data));
+  assert.equal(parsedInit.hasAudio, true);
+  assert.equal(parsedInit.hasVideo, false);
+  const parsedSeg = parseFmp4Segment(new Uint8Array(sent[1].data), parsedInit);
+  assert.equal(parsedSeg.fragments[0].durationSec, 2);
+  assert.ok(!new Uint8Array(sent[1].data).includes(0x56)); // zero video bytes transferred
+  assert.ok(window.__lingoMseCapture.stats().videoBytesDiscarded >= 64);
+});
+
 test('capture: throwing append propagates, dispose = pass-through, cap', () => {
   const {window, posted, dispatch, toRealm} = loadCapture();
   const ms = new window.MediaSource();
