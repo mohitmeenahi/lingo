@@ -82,7 +82,6 @@ export function createSessionController({
   onConfirm,
   onNavigateSettingsApi,
   onSyncAllViews,
-  onPlaySound,
   onTabTransition,
   onRefreshMotion
 }) {
@@ -153,9 +152,8 @@ export function createSessionController({
     if (els.savedPane) els.savedPane.hidden = isLive;
     if (animate && prevTab !== tab) {
       onTabTransition?.(isLive ? els.livePane : els.savedPane, {
-        direction: isLive ? -1 : 1,
-        intensity: 'tab',
-        accent: isLive ? 'rgba(85, 230, 255, 0.34)' : 'rgba(140, 191, 255, 0.34)'
+        tablistEl: els.tabLive?.parentElement || null,
+        outgoingPaneEl: isLive ? els.savedPane : els.livePane
       });
     }
     onRefreshMotion?.();
@@ -430,7 +428,6 @@ export function createSessionController({
         }
         const safeName = String(entry.title || 'lingo-subtitles').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
         triggerDownload(`${safeName}.srt`, engine.cuesToSrt(cues));
-        onPlaySound?.('downloadComplete');
         onShowToast?.('SRT downloaded');
       });
       row.querySelector('[data-del]')?.addEventListener('click', () => {
@@ -476,11 +473,10 @@ export function createSessionController({
     els.retryBtn?.classList.add('is-syncing');
     try {
       await retryExactPrep();
-      onPlaySound?.('timingSync');
       onShowToast?.('Retrying Exact audio extraction');
       await refreshSessionNow();
     } catch {
-      onPlaySound?.('error');
+      // Retry failure already surfaces in session status
     } finally {
       els.retryBtn?.classList.remove('is-syncing');
     }
@@ -489,13 +485,11 @@ export function createSessionController({
   els.downloadSrtBtn?.addEventListener('click', () => {
     const cues = latestData?.exact?.cues;
     if (!cues?.length || !engine?.cuesToSrt) {
-      onPlaySound?.('error');
       onShowToast?.('Exact cues are still building.');
       return;
     }
     const safeName = String(latestData?.exact?.title || 'lingo-session').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
     triggerDownload(`${safeName}.srt`, engine.cuesToSrt(cues));
-    onPlaySound?.('downloadComplete');
     onShowToast?.('SRT exported');
   });
 
@@ -511,10 +505,8 @@ export function createSessionController({
         if (slot) slot.innerHTML = iconMarkup('copy');
         els.copyLogBtn?.classList.remove('is-copied');
       }, 1200);
-      onPlaySound?.('confirm');
       onShowToast?.('Redacted session log copied');
     } catch {
-      onPlaySound?.('error');
       onShowToast?.('Clipboard unavailable');
     }
   });
@@ -539,9 +531,6 @@ export function createSessionController({
         turnedOn = !cur[key];
         Object.assign(s, updateOutputMix(s, {[key]: turnedOn}));
       }, {immediate: true});
-      if (key === 'dubAudioEnabled') onPlaySound?.(turnedOn ? 'starlightOn' : 'starlightOff');
-      else if (key === 'originalAudioEnabled') onPlaySound?.(turnedOn ? 'audioWaveOn' : 'toggleOff');
-      else onPlaySound?.(turnedOn ? 'captionOn' : 'toggleOff');
       onSyncAllViews?.();
     });
   }
@@ -552,7 +541,6 @@ export function createSessionController({
       nextAuto = !(s.captionStyle.autoSync !== false);
       s.captionStyle.autoSync = nextAuto;
     }, {immediate: true});
-    onPlaySound?.(nextAuto ? 'timingSync' : 'toggleOff');
     syncTimingControls();
     onSyncAllViews?.();
   });
@@ -566,7 +554,6 @@ export function createSessionController({
 
   els.resetDelayBtn?.addEventListener('click', () => {
     mutateSettings((s) => { s.captionStyle.delayMs = -750; }, {immediate: true});
-    onPlaySound?.('reset');
     syncTimingControls();
     onSyncAllViews?.();
   });

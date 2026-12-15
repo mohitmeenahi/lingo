@@ -42,6 +42,7 @@ import {createLibraryController} from './library-controller.mjs';
 import {initLiquidGlassMotion} from './motion-tracker.mjs';
 import {createSessionController} from './session-controller.mjs';
 import {createSettingsController} from './settings-controller.mjs';
+import {createSilkControls} from './silk-controls.mjs';
 import {createUiSoundManager} from './sound-manager.mjs';
 import {createStudioController} from './studio-controller.mjs';
 import {createTransitionEngine} from './transition-engine.mjs';
@@ -94,6 +95,7 @@ let motionCtrl = null;
 let typoCtrl = null;
 let soundMgr = null;
 let transitionEng = null;
+let silkCtrl = null;
 let exactBurstTimer = null;
 let dubBurstTimer = null;
 let langDirShiftTimer = null;
@@ -484,7 +486,7 @@ function triggerExactBurst() {
     for (const badge of document.querySelectorAll('.exact-badge')) {
       badge.classList.remove('is-exact-burst');
     }
-  }, 480);
+  }, 1580);
 }
 
 async function applyExactModeToggle(next, {userInitiated = false} = {}) {
@@ -500,7 +502,9 @@ async function applyExactModeToggle(next, {userInitiated = false} = {}) {
     triggerExactBurst();
     void playUiSound('exactOn', {userInitiated: true});
   } else if (userInitiated && prev && !next) {
-    void playUiSound('toggleOff', {userInitiated: true});
+    clearTimeout(exactBurstTimer);
+    document.querySelectorAll('.exact-badge').forEach((b) => b.classList.remove('is-exact-burst'));
+    soundMgr?.stop();
   }
 
   try {
@@ -514,7 +518,6 @@ async function applyExactModeToggle(next, {userInitiated = false} = {}) {
     clearTimeout(exactBurstTimer);
     document.querySelectorAll('.exact-badge').forEach((b) => b.classList.remove('is-exact-burst'));
     soundMgr?.stop();
-    if (userInitiated) void playUiSound('error', {userInitiated: true});
     mutateSettings((s) => { s.exactPrepEnabled = prev; }, {immediate: true});
     syncAllViews();
     showToast(err?.message ? `Could not update Exact Mode (${err.message})` : 'Could not update Exact Mode');
@@ -541,14 +544,6 @@ function navigateTo(route, {
   }
   stopVoiceSample();
   currentRoute = route;
-
-  if (userInitiated && fromRoute !== route) {
-    if (route === 'studio') void playUiSound('studioUnfold', {userInitiated: true});
-    else if (route === 'library') void playUiSound('archiveOpen', {userInitiated: true});
-    else if ((fromRoute === 'home' && route === 'session') || (fromRoute === 'session' && route === 'home')) {
-      void playUiSound('photonSweep', {userInitiated: true});
-    }
-  }
 
   const views = {
     home: $('#viewHome'),
@@ -662,7 +657,8 @@ function openBackdropModal(modalId) {
       if (show) activeModal = el;
     }
   });
-  transitionEng?.transitionTabPane(activeModal, {direction: 1, accent: 'var(--accent-glass)'});
+  silkCtrl?.unfold(activeModal);
+  silkCtrl?.refresh();
   motionCtrl?.refresh();
 }
 
@@ -998,24 +994,14 @@ function bindHomeAndShell() {
       renderHome();
       const res = await startTranslation(settings).catch((e) => ({ok: false, error: e.message}));
       isConnecting = false;
-      if (!res?.ok) {
-        lastEngineError = res?.error || 'capture_failed';
-        void playUiSound('error', {userInitiated: true});
-      } else {
-        void playUiSound('launch', {userInitiated: true});
-      }
+      if (!res?.ok) lastEngineError = res?.error || 'capture_failed';
     } else {
       isConnecting = true;
       renderHome();
       const res = await stopTranslation().catch((e) => ({ok: false, error: e.message}));
       isConnecting = false;
-      if (!res?.ok) {
-        lastEngineError = res?.error || 'error';
-        void playUiSound('error', {userInitiated: true});
-      } else {
-        void playUiSound('toggleOff', {userInitiated: true});
-        showToast('Session stopped');
-      }
+      if (!res?.ok) lastEngineError = res?.error || 'error';
+      else showToast('Session stopped');
     }
     await refreshEngineState();
   });
@@ -1045,7 +1031,7 @@ function bindHomeAndShell() {
     renderHomeContextualAlert();
   });
 
-  // Playback 2x2 Independent Output Toggles
+  // Playback 2x2 Independent Output Toggles (silent per Project Silk)
   const bindOutputToggle = (id, key) => {
     document.getElementById(id)?.addEventListener('click', () => {
       let turnedOn = false;
@@ -1054,14 +1040,7 @@ function bindHomeAndShell() {
         turnedOn = !cur[key];
         Object.assign(s, updateOutputMix(s, {[key]: turnedOn}));
       }, {immediate: true});
-      if (key === 'dubAudioEnabled') {
-        if (turnedOn) triggerDubBurst();
-        void playUiSound(turnedOn ? 'starlightOn' : 'starlightOff', {userInitiated: true});
-      } else if (key === 'originalAudioEnabled') {
-        void playUiSound(turnedOn ? 'audioWaveOn' : 'toggleOff', {userInitiated: true});
-      } else {
-        void playUiSound(turnedOn ? 'captionOn' : 'toggleOff', {userInitiated: true});
-      }
+      if (key === 'dubAudioEnabled' && turnedOn) triggerDubBurst();
       syncAllViews();
     });
   };
@@ -1115,6 +1094,7 @@ function bindHomeAndShell() {
   motionCtrl = initLiquidGlassMotion();
   typoCtrl = initTypographyEngine();
   soundMgr = createUiSoundManager();
+  silkCtrl = createSilkControls({scrollerEl: $('#popupMain')});
   transitionEng = createTransitionEngine({
     shellEl: $('#popupShell'),
     scrollerEl: $('#popupMain')
@@ -1132,9 +1112,8 @@ function bindHomeAndShell() {
     mutateSettings,
     onShowToast: showToast,
     onSetSwitch: setSwitch,
-    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); }
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); silkCtrl?.refresh(); }
   });
 
   sessionCtrl = createSessionController({
@@ -1145,9 +1124,8 @@ function bindHomeAndShell() {
     onConfirm: openConfirmDialog,
     onNavigateSettingsApi: (tab) => navigateTo('settings', {settingsSubpage: 'api', settingsApiTab: tab, userInitiated: true}),
     onSyncAllViews: syncAllViews,
-    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); }
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); silkCtrl?.refresh(); }
   });
 
   libraryCtrl = createLibraryController({
@@ -1159,9 +1137,8 @@ function bindHomeAndShell() {
     onShowToast: showToast,
     onConfirm: openConfirmDialog,
     onSyncAllViews: syncAllViews,
-    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); }
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); silkCtrl?.refresh(); }
   });
 
   settingsCtrl = createSettingsController({
@@ -1195,15 +1172,13 @@ function bindHomeAndShell() {
       }
       syncAllViews();
       await sessionCtrl?.refreshCacheList();
-      void playUiSound('reset', {userInitiated: true});
       showToast('Lingo restored to defaults');
     },
     onSyncAllViews: syncAllViews,
-    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onToggleExactMode: (next, opts) => applyExactModeToggle(next, opts),
     onSubpageTransition: (pane, opts) => transitionEng?.transitionSubpane(pane, opts),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); },
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); silkCtrl?.refresh(); },
     languageLabelFn: languageName
   });
 

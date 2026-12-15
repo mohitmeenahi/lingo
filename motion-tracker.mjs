@@ -1,12 +1,11 @@
 /**
- * motion-tracker.mjs — Global Cursor Intelligence Engine (Living Glass 4.0).
- * Coordinates all 5 pointer layers in a single rAF budget with zero layout thrash:
- *  - Layer A: Isolated global ambient cursor light (#ambientCursorField)
- *  - Layer B: Per-surface local specular reflection (--pointer-x / --pointer-y)
- *  - Layer C: Semantic foreground hover coordinates & parallax pan (--pan-x / --pan-y)
- *  - Layer D: Bounded 24px neighbor proximity illumination ([data-near="1"])
- *  - Layer E: Immediate pointer press compression feedback ([data-pressing="1"])
- * Automatically pauses when hidden or under prefers-reduced-motion.
+ * motion-tracker.mjs — Centralized Cursor Proximity & Pearl Bloom Engine (Lingo Project Silk).
+ * Drives in one shared rAF pass (cached geometry, zero layout thrash):
+ *   1. Universal Pearl Bloom (`--pearl` 0..1 within 58px radius around every visible SVG icon)
+ *   2. Illuminated Search (`[data-search-hot="1"]` within 42px of `.search-field`)
+ *   3. Tactile press tracking (`[data-pressing="1"]`)
+ *   4. Preserved restrained pointer surface coordinate vars (`--pointer-x` / `--pointer-y`)
+ *      where existing glass highlights use them without inventing new card tilt/aurora rewrites.
  */
 
 const INTERACTIVE_SELECTOR = [
@@ -42,50 +41,13 @@ const INTERACTIVE_SELECTOR = [
   '.pill-btn',
   '.hero-cta',
   '.control-row',
-  '.slider-line',
-  '.exact-setting-row',
-  '.ob-select',
-  '.lib-sort-select',
-  '.lib-text-input'
+  '.exact-setting-row'
 ].join(',');
 
-const SURFACE_SELECTOR = [
-  '.exact-card',
-  '.play-cell',
-  '.look-section',
-  '.status-pill',
-  '.alert-banner',
-  '.brand-lockup',
-  '.ses-video-card',
-  '.ses-progress-card',
-  '.ses-stat',
-  '.ses-sync-card',
-  '.ses-section',
-  '.saved-header-bar',
-  '.saved-item',
-  '.studio-monitor-card',
-  '.studio-card',
-  '.lib-cap-card',
-  '.lib-playing-card',
-  '.lib-dropzone',
-  '.lib-paste-box',
-  '.lib-drive-file',
-  '.lib-toolbar',
-  '.search-field',
-  '.key-input-group',
-  '.ob-modal',
-  '.modal-sheet',
-  '.settings-card',
-  '.card',
-  '.section-nav',
-  '.pipe-step',
-  '.ladder-box',
-  '.info-card',
-  '.channel-card',
-  '.consent-row'
-].join(',');
-
-const PROXIMITY_PX = 24;
+const PEARL_RADIUS_PX = 58;
+const PEARL_RADIUS_SQ = PEARL_RADIUS_PX * PEARL_RADIUS_PX;
+const PEARL_SIGMA_SQ_2 = 2 * 36 * 36;
+const SEARCH_RADIUS_SQ = 42 * 42;
 
 export function initLiquidGlassMotion({doc = globalThis.document, win = globalThis.window} = {}) {
   if (!doc || !win?.matchMedia) return {destroy() {}, refresh() {}};
@@ -99,12 +61,12 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
   let pendingTarget = null;
   let pointerInside = false;
 
-  let hotInteractive = null;
-  let hotSurface = null;
   let pressingEl = null;
-  const nearSet = new Set();
+  let cachedIcons = null;
+  let cachedSearches = null;
   const rectCache = new Map();
-  let cachedProbes = null;
+  const activePearlSet = new Set();
+  const activeSearchSet = new Set();
 
   const isEnabled = () => hoverFineMq.matches && !reducedMq.matches;
 
@@ -121,112 +83,37 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
 
   const invalidateCache = () => {
     rectCache.clear();
-    cachedProbes = null;
+    cachedIcons = null;
+    cachedSearches = null;
   };
 
-  const clearPointerOn = (el) => {
-    if (!el) return;
-    el.style.removeProperty('--pointer-x');
-    el.style.removeProperty('--pointer-y');
-    el.style.removeProperty('--pan-x');
-    el.style.removeProperty('--pan-y');
-    el.style.removeProperty('--mag-x');
-    el.style.removeProperty('--mag-y');
-    el.removeAttribute('data-pointer-hot');
-  };
-
-  const applyPointerVars = (el, clientX, clientY) => {
-    const r = getRect(el);
-    if (!r) return;
-    const relX = Math.max(0, Math.min(r.width, clientX - r.left));
-    const relY = Math.max(0, Math.min(r.height, clientY - r.top));
-    el.style.setProperty('--pointer-x', `${Math.round(relX)}px`);
-    el.style.setProperty('--pointer-y', `${Math.round(relY)}px`);
-    // Normalized [-1, 1] pan coords for clipped image micro-parallax & internal magnetic attraction (1-2.5px)
-    const nx = ((relX / r.width) - 0.5) * 2;
-    const ny = ((relY / r.height) - 0.5) * 2;
-    el.style.setProperty('--pan-x', nx.toFixed(2));
-    el.style.setProperty('--pan-y', ny.toFixed(2));
-    el.style.setProperty('--mag-x', `${(nx * 2.2).toFixed(2)}px`);
-    el.style.setProperty('--mag-y', `${(ny * 1.6).toFixed(2)}px`);
-    el.setAttribute('data-pointer-hot', '1');
-  };
-
-  const clearNearSet = () => {
-    for (const el of nearSet) {
-      el.removeAttribute('data-near');
-    }
-    nearSet.clear();
-  };
-
-  const updateAmbient = (active, clientX = 0, clientY = 0) => {
-    const field = doc.getElementById('ambientCursorField');
-    if (!field) return;
-    if (!active) {
-      field.removeAttribute('data-active');
-      return;
-    }
-    field.style.setProperty('--global-px', `${Math.round(clientX)}px`);
-    field.style.setProperty('--global-py', `${Math.round(clientY)}px`);
-    field.setAttribute('data-active', '1');
-  };
-
-  const getProbeCandidates = () => {
-    if (cachedProbes) return cachedProbes;
-    const scope = [...doc.querySelectorAll('.route-view:not([hidden]), #bottomDock, #modalBackdrop:not([hidden]), .shell')];
+  const getVisibleIcons = () => {
+    if (cachedIcons) return cachedIcons;
+    const scope = [...doc.querySelectorAll('.route-view:not([hidden]), #bottomDock, #modalBackdrop:not([hidden]), .shell, .guide-shell')];
     const list = [];
+    const seen = new Set();
     for (const root of scope) {
-      root.querySelectorAll(`${INTERACTIVE_SELECTOR}, ${SURFACE_SELECTOR}`).forEach((el) => {
-        if (!el.hidden && el.offsetParent !== null) list.push(el);
+      root.querySelectorAll('svg').forEach((svg) => {
+        if (seen.has(svg)) return;
+        seen.add(svg);
+        if (svg.classList.contains('ses-ring') || svg.closest('[hidden]')) return;
+        const host = svg.closest('.ic-slot, .ob-icon-badge, .dock-item, .brand-logo') || svg;
+        if (host.offsetParent !== null) list.push(svg);
       });
     }
-    cachedProbes = list;
+    cachedIcons = list;
     return list;
   };
 
-  const flushFrame = () => {
-    rafId = 0;
-    if (!pointerInside || !isEnabled()) return;
+  const getVisibleSearches = () => {
+    if (cachedSearches) return cachedSearches;
+    cachedSearches = [...doc.querySelectorAll('.search-field, .key-input-group')].filter((el) => !el.closest('[hidden]') && el.offsetParent !== null);
+    return cachedSearches;
+  };
 
-    updateAmbient(true, pendingX, pendingY);
-
-    const node = pendingTarget && typeof pendingTarget.closest === 'function' ? pendingTarget : null;
-    const nextInteractive = node ? node.closest(INTERACTIVE_SELECTOR) : null;
-    const nextSurface = node ? node.closest(SURFACE_SELECTOR) : null;
-
-    if (hotInteractive && hotInteractive !== nextInteractive && hotInteractive !== nextSurface) {
-      clearPointerOn(hotInteractive);
-    }
-    if (hotSurface && hotSurface !== nextSurface && hotSurface !== nextInteractive) {
-      clearPointerOn(hotSurface);
-    }
-
-    hotInteractive = nextInteractive && !nextInteractive.disabled ? nextInteractive : null;
-    hotSurface = nextSurface;
-
-    if (hotSurface) applyPointerVars(hotSurface, pendingX, pendingY);
-    if (hotInteractive && hotInteractive !== hotSurface) applyPointerVars(hotInteractive, pendingX, pendingY);
-
-    // Layer D: bounded 24px proximity illumination
-    const nextNear = new Set();
-    const probes = getProbeCandidates();
-    for (let i = 0; i < probes.length; i += 1) {
-      const el = probes[i];
-      if (el === hotInteractive || el === hotSurface) continue;
-      const r = getRect(el);
-      if (!r) continue;
-      const dx = Math.max(r.left - pendingX, 0, pendingX - r.right);
-      const dy = Math.max(r.top - pendingY, 0, pendingY - r.bottom);
-      if (dx * dx + dy * dy <= PROXIMITY_PX * PROXIMITY_PX) {
-        nextNear.add(el);
-        if (!nearSet.has(el)) el.setAttribute('data-near', '1');
-      }
-    }
-    for (const prev of nearSet) {
-      if (!nextNear.has(prev)) prev.removeAttribute('data-near');
-    }
-    nearSet.clear();
-    for (const el of nextNear) nearSet.add(el);
+  const clearPearl = (svg) => {
+    svg.style.removeProperty('--pearl');
+    svg.removeAttribute('data-pearl-hot');
   };
 
   const resetAll = () => {
@@ -236,12 +123,69 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       win.cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    if (hotInteractive) { clearPointerOn(hotInteractive); hotInteractive = null; }
-    if (hotSurface) { clearPointerOn(hotSurface); hotSurface = null; }
-    if (pressingEl) { pressingEl.removeAttribute('data-pressing'); pressingEl = null; }
-    clearNearSet();
-    updateAmbient(false);
+    for (const svg of activePearlSet) clearPearl(svg);
+    activePearlSet.clear();
+    for (const s of activeSearchSet) s.removeAttribute('data-search-near');
+    activeSearchSet.clear();
+    if (pressingEl) {
+      pressingEl.removeAttribute('data-pressing');
+      pressingEl = null;
+    }
+    const af = doc.getElementById('ambientCursorField');
+    af?.removeAttribute('data-active');
     invalidateCache();
+  };
+
+  const flushFrame = () => {
+    rafId = 0;
+    if (!pointerInside || !isEnabled()) return;
+
+    // 1. Universal Pearl Bloom (distance-based optical core + 3-layer drop-shadow + 1.2px lift)
+    const icons = getVisibleIcons();
+    const nextPearl = new Set();
+    for (let i = 0; i < icons.length; i += 1) {
+      const svg = icons[i];
+      const r = getRect(svg);
+      if (!r) continue;
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const dx = pendingX - cx;
+      const dy = pendingY - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= PEARL_RADIUS_SQ) {
+        const inf = Math.exp(-d2 / PEARL_SIGMA_SQ_2);
+        if (inf >= 0.08) {
+          nextPearl.add(svg);
+          svg.style.setProperty('--pearl', inf.toFixed(3));
+          svg.setAttribute('data-pearl-hot', '1');
+        }
+      }
+    }
+    for (const prev of activePearlSet) {
+      if (!nextPearl.has(prev)) clearPearl(prev);
+    }
+    activePearlSet.clear();
+    for (const svg of nextPearl) activePearlSet.add(svg);
+
+    // 2. Illuminated Search & Input proximity border highlight
+    const searches = getVisibleSearches();
+    const nextSearch = new Set();
+    for (let i = 0; i < searches.length; i += 1) {
+      const box = searches[i];
+      const r = getRect(box);
+      if (!r) continue;
+      const dx = Math.max(r.left - pendingX, 0, pendingX - r.right);
+      const dy = Math.max(r.top - pendingY, 0, pendingY - r.bottom);
+      if (dx * dx + dy * dy <= SEARCH_RADIUS_SQ) {
+        nextSearch.add(box);
+        if (!activeSearchSet.has(box)) box.setAttribute('data-search-near', '1');
+      }
+    }
+    for (const prev of activeSearchSet) {
+      if (!nextSearch.has(prev)) prev.removeAttribute('data-search-near');
+    }
+    activeSearchSet.clear();
+    for (const s of nextSearch) activeSearchSet.add(s);
   };
 
   const onPointerMove = (e) => {

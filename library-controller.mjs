@@ -75,7 +75,6 @@ export function createLibraryController({
   onShowToast,
   onConfirm,
   onSyncAllViews,
-  onPlaySound,
   onTabTransition,
   onRefreshMotion
 }) {
@@ -170,11 +169,8 @@ export function createLibraryController({
     });
     if (animate && prevTab !== nextTab) {
       onTabTransition?.(panes[nextTab], {
-        direction: nextIdx >= prevIdx ? 1 : -1,
-        intensity: 'tab',
-        accent: nextTab === 'import'
-          ? 'rgba(101, 230, 196, 0.30)'
-          : nextTab === 'backup' ? 'rgba(181, 164, 255, 0.30)' : 'rgba(140, 191, 255, 0.30)'
+        tablistEl: $('libMainTabs'),
+        outgoingPaneEl: panes[prevTab] || null
       });
     }
     void renderCurrentTab().then(() => onRefreshMotion?.());
@@ -836,10 +832,8 @@ export function createLibraryController({
             frameUrl: chosen?.frameUrl || '',
             videoIndex: chosen?.index ?? null
           });
-          onPlaySound?.('confirm');
           onShowToast(`Saved & playing "${importState.title || 'track'}"`);
         } else {
-          onPlaySound?.('confirm');
           onShowToast('Saved subtitle track to library');
         }
         importState = {
@@ -1083,12 +1077,10 @@ export function createLibraryController({
           }
         });
         downloadBlobFile(new Blob([out.zipBytes], {type: 'application/zip'}), out.filename);
-        onPlaySound?.('downloadComplete');
         onShowToast(`Exported ${out.trackCount} tracks to ${out.filename}`);
       } catch (err) {
         if (err?.message === 'backup_aborted') onShowToast('Backup export cancelled');
         else {
-          onPlaySound?.('error');
           onShowToast(`Backup failed: ${err?.message || 'error'}`);
         }
       } finally {

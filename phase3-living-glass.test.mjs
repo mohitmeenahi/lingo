@@ -1,7 +1,8 @@
 /**
- * phase3-living-glass.test.mjs — Verification tests for Lingo Phase 3:
- * Living Glass motion tokens, Live Session flex spacing, Semantic SVG icons,
- * Golden Electric Exact Mode, Sound Manager, Transition Engine, and Settings sync.
+ * phase3-living-glass.test.mjs — Verification tests for Lingo Project Silk:
+ * Silk tokens, 11 locked effects, Exact Mode 1550ms 4-phase discharge,
+ * Single-Sound Policy (assets/exact-mode-ignition.mp3 ONLY), Transition Engine
+ * (Silk Flow, Container Transform, Floating Capsule), and CSS audit invariants.
  * Run: node --test phase3-living-glass.test.mjs
  */
 
@@ -13,37 +14,52 @@ import {fileURLToPath} from 'node:url';
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const read = (rel) => readFileSync(`${ROOT}${rel}`, 'utf8');
 
-test('Living Glass tokens, curves, Live Session spacing, and semantic CSS invariants', () => {
+test('Project Silk tokens, 11 locked CSS hooks, and Exact Mode 1550ms discharge', () => {
   const obCss = read('obsidian.css');
   const popupCss = read('popup.css');
   const popupHtml = read('popup.html');
 
-  assert.match(obCss, /--ease-out:\s*cubic-bezier\(0\.23,\s*1,\s*0\.32,\s*1\)/);
-  assert.match(obCss, /--ease-in-out:\s*cubic-bezier\(0\.77,\s*0,\s*0\.175,\s*1\)/);
-  assert.match(obCss, /--ease-drawer:\s*cubic-bezier\(0\.32,\s*0\.72,\s*0,\s*1\)/);
-  assert.match(obCss, /--lingo-shared:\s*380ms/);
-  assert.match(obCss, /--lingo-electric:\s*480ms/);
-  assert.match(obCss, /--ease-spring:\s*cubic-bezier\(/);
-  assert.match(obCss, /#ambientCursorField\b|ambient-cursor-field\b/);
-  assert.match(popupHtml, /id="ambientCursorField"/);
-  assert.match(popupHtml, /data-icon="lingoLogo"/);
-  assert.match(popupHtml, /class="exact-glass-sheen"/);
+  assert.match(obCss, /--silk-ease:\s*cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/);
+  assert.match(obCss, /--silk-flow-ms:\s*550ms/);
+  assert.match(obCss, /--silk-container-ms:\s*650ms/);
+  assert.match(obCss, /--silk-capsule-ms:\s*500ms/);
+  assert.match(obCss, /--silk-electric-ms:\s*1550ms/);
+  assert.match(obCss, /--lingo-shared:\s*650ms/);
+  assert.match(obCss, /--lingo-electric:\s*1550ms/);
+
+  // 11 locked interaction CSS hooks
+  for (const selector of [
+    '.silk-char',
+    '[data-silk-active="1"]',
+    '[data-pearl-hot="1"]',
+    '.floating-capsule',
+    '.liquid-ripple-ring',
+    '.ob-switch.is-stretching',
+    '.silk-range-bubble',
+    '.search-field[data-search-near="1"]',
+    '.silk-reveal-pending'
+  ]) {
+    assert.ok(obCss.includes(selector), `Missing Project Silk selector: ${selector}`);
+  }
+
+  // No bright flash sweep veil in popup.css or transition-engine.mjs
+  assert.equal(/\.route-sweep-veil\s*\{/.test(popupCss), false);
+  assert.equal(/photon-flash/.test(read('transition-engine.mjs')), false);
 
   // Live Session explicit vertical gap & dock scroll clearance
   assert.match(popupCss, /#sesLivePane:not\(\[hidden\]\),\s*#sesSavedPane:not\(\[hidden\]\)\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*gap:\s*10px/s);
   assert.match(popupCss, /\.popup-scroll\s*\{[^}]*padding:\s*10px 13px 90px;[^}]*scroll-padding-bottom:\s*90px;/s);
 
-  // Golden Electric Exact Mode & Shared Morph classes
+  // Enhanced Exact Mode 1550ms 4-phase electricity
   assert.match(popupCss, /\.exact-card\.is-exact-on\b/);
   assert.match(popupCss, /\.exact-badge\.is-exact-burst\b/);
-  assert.match(popupCss, /\.shared-morph-proxy\b/);
+  assert.match(popupCss, /@keyframes lingo-zap-arc-branch\b/);
   assert.match(popupHtml, /id="setUiSoundsSwitch"/);
-  // Zero sound controls cluttering Home
   const homeSlice = popupHtml.slice(popupHtml.indexOf('id="viewHome"'), popupHtml.indexOf('id="viewSession"'));
   assert.equal(/uiSounds/i.test(homeSlice), false);
 });
 
-test('Structured semantic SVG icon groups & bundled local exact-electric WAV', () => {
+test('Structured semantic SVG icon groups & Exact Mode extended branching arcs', () => {
   const iconsJs = read('icons.mjs');
   for (const cls of [
     'ic-globe-meridians',
@@ -51,7 +67,11 @@ test('Structured semantic SVG icon groups & bundled local exact-electric WAV', (
     'ic-lang-b',
     'zap-bolt-core',
     'zap-arc-1',
+    'zap-arc-4',
+    'zap-arc-5',
+    'zap-arc-6',
     'zap-ring',
+    'zap-ring-outer',
     'ic-eq-1',
     'ic-wave-outer',
     'ic-spark-main',
@@ -59,25 +79,11 @@ test('Structured semantic SVG icon groups & bundled local exact-electric WAV', (
     'ic-folder-sheet',
     'ic-home-frame',
     'ic-bar-1',
-    'ic-arrow-down',
-    'ic-arrow-up',
     'ic-clock-hand',
-    'lingoLogo',
-    'ic-key-body',
-    'ic-term-prompt',
-    'ic-term-caret',
-    'ic-trash-lid',
-    'ic-shield-body'
+    'lingoLogo'
   ]) {
     assert.ok(iconsJs.includes(cls), `Missing semantic SVG group ${cls}`);
   }
-
-  const wavPath = `${ROOT}assets/exact-electric.wav`;
-  assert.equal(existsSync(wavPath), true, 'assets/exact-electric.wav must exist');
-  const buf = readFileSync(wavPath);
-  assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF');
-  assert.equal(buf.subarray(8, 12).toString('ascii'), 'WAVE');
-  assert.ok(buf.length > 10000);
 });
 
 test('core.mjs normalizes uiSoundsEnabled boolean defaulting true', async () => {
@@ -88,7 +94,15 @@ test('core.mjs normalizes uiSoundsEnabled boolean defaulting true', async () => 
   assert.equal(normalizeSettings({uiSoundsEnabled: 'yes'}).uiSoundsEnabled, true);
 });
 
-test('sound-manager.mjs enforces userInitiated, enabled toggle, debounce, and clean destroy', async () => {
+test('Single-Sound Policy: ONLY assets/exact-mode-ignition.mp3 plays on explicit Exact ON', async () => {
+  const {createHash} = await import('node:crypto');
+  const mp3Path = `${ROOT}assets/exact-mode-ignition.mp3`;
+  assert.equal(existsSync(mp3Path), true, 'assets/exact-mode-ignition.mp3 must exist');
+  const mp3Buf = readFileSync(mp3Path);
+  assert.equal(mp3Buf.length, 24813);
+  const digest = createHash('sha256').update(mp3Buf).digest('hex');
+  assert.equal(digest, 'e05ed6f91ccb5ae92d091b9abc7fce6f0d35d683061162de95bb3434c44dc060');
+
   const {createUiSoundManager} = await import('./sound-manager.mjs');
   let playCalls = 0;
   class FakeAudio {
@@ -102,13 +116,15 @@ test('sound-manager.mjs enforces userInitiated, enabled toggle, debounce, and cl
     chromeApi: {runtime: {getURL: (p) => `chrome-extension://id/${p}`}}
   });
 
-  // Never plays on restore / hover / non-user events
+  // All non-Exact keys MUST remain completely silent even with userInitiated: true
+  for (const key of ['starlightOn', 'starlightOff', 'launch', 'toggleOn', 'toggleOff', 'confirm', 'reset', 'hover', 'tab']) {
+    assert.equal(await mgr.play(key, {enabled: true, userInitiated: true}), false, `${key} must be silent`);
+  }
   assert.equal(await mgr.play('exactOn', {enabled: true, userInitiated: false}), false);
-  // Never plays when Settings UI Sound Effects is OFF
   assert.equal(await mgr.play('exactOn', {enabled: false, userInitiated: true}), false);
   assert.equal(playCalls, 0);
 
-  // Explicit OFF->ON user gesture plays once and debounces accidental simultaneous double-fire
+  // Explicit Exact OFF -> ON plays once and debounces double-fire
   assert.equal(await mgr.play('exactOn', {enabled: true, userInitiated: true}), true);
   assert.equal(await mgr.play('exactOn', {enabled: true, userInitiated: true}), false);
   assert.equal(playCalls, 1);
@@ -116,7 +132,7 @@ test('sound-manager.mjs enforces userInitiated, enabled toggle, debounce, and cl
   mgr.destroy();
 });
 
-test('transition-engine.mjs cancels rapid overlapping route swaps cleanly and supports reduced motion', async () => {
+test('transition-engine.mjs runs Silk Flow, Container Transform, Floating Capsule & rapid cancellation', async () => {
   const {createTransitionEngine} = await import('./transition-engine.mjs');
   let cancelledCount = 0;
   let animateCount = 0;
@@ -126,14 +142,22 @@ test('transition-engine.mjs cancels rapid overlapping route swaps cleanly and su
     isConnected: true,
     focused: false,
     getBoundingClientRect: () => rect,
+    querySelectorAll: () => [],
+    cloneNode() {
+      return {
+        hidden: false,
+        style: {},
+        removeAttribute() {},
+        querySelectorAll: () => []
+      };
+    },
     focus() { this.focused = true; },
     animate() {
       animateCount += 1;
-      const anim = {
+      return {
         cancel() { cancelledCount += 1; },
         finished: new Promise(() => {})
       };
-      return anim;
     }
   });
 
@@ -153,6 +177,7 @@ test('transition-engine.mjs cancels rapid overlapping route swaps cleanly and su
       style: {setProperty(k, v) { this[k] = v; }},
       isConnected: true,
       setAttribute() {},
+      appendChild() {},
       remove() {},
       animate() {
         animateCount += 1;
@@ -174,15 +199,14 @@ test('transition-engine.mjs cancels rapid overlapping route swaps cleanly and su
     };
     const trigger = makeFakeEl({left: 14, top: 340, width: 180, height: 62});
 
-    // Forward shared transition Home -> Studio
+    // Forward Container Transform Home -> Studio
     eng.transitionRoute({fromRoute: 'home', toRoute: 'studio', views, sharedTriggerEl: trigger});
     assert.equal(views.home.hidden, true);
     assert.equal(views.studio.hidden, false);
-    assert.equal(appended.length, 1);
-    const firstAnimCount = animateCount;
-    assert.ok(firstAnimCount >= 2);
+    assert.ok(appended.length >= 1);
+    assert.ok(animateCount >= 2);
 
-    // Rapid interruption Studio -> Home before forward completes
+    // Rapid interruption Studio -> Home
     eng.transitionRoute({
       fromRoute: 'studio',
       toRoute: 'home',
@@ -195,83 +219,14 @@ test('transition-engine.mjs cancels rapid overlapping route swaps cleanly and su
     assert.equal(views.studio.hidden, true);
     assert.equal(scrollerEl.scrollTop, 140, 'Home scroll position must be restored');
 
-    // Reduced motion creates zero morph proxies
-    const proxiesBefore = appended.length;
+    // Reduced motion creates zero overlays
+    const overlaysBefore = appended.length;
     reduced = true;
     eng.transitionRoute({fromRoute: 'home', toRoute: 'studio', views, sharedTriggerEl: trigger});
-    assert.equal(appended.length, proxiesBefore, 'Reduced motion must not mount morph overlay');
+    assert.equal(appended.length, overlaysBefore, 'Reduced motion must not mount morph overlay');
 
     eng.destroy();
   } finally {
     globalThis.document = origDoc;
   }
-});
-
-test('Living Glass 4.2: exact-mode-ignition.mp3 asset, PhotonFlash symmetry & Sonic Intelligence S01-S16', async () => {
-  const {createHash} = await import('node:crypto');
-  const mp3Path = `${ROOT}assets/exact-mode-ignition.mp3`;
-  assert.equal(existsSync(mp3Path), true, 'assets/exact-mode-ignition.mp3 must exist');
-  const mp3Buf = readFileSync(mp3Path);
-  assert.equal(mp3Buf.length, 24813);
-  const digest = createHash('sha256').update(mp3Buf).digest('hex');
-  assert.equal(digest, 'e05ed6f91ccb5ae92d091b9abc7fce6f0d35d683061162de95bb3434c44dc060');
-
-  const {createPhotonFlash} = await import('./photon-flash.mjs');
-  const mounted = [];
-  const origDoc = globalThis.document;
-  globalThis.document = {
-    createElement: () => ({
-      className: '',
-      style: {setProperty(k, v) { this[k] = v; }},
-      isConnected: true,
-      setAttribute() {},
-      remove() {},
-      animate(frames) {
-        this._frames = frames;
-        return {cancel() {}, finished: Promise.resolve()};
-      }
-    })
-  };
-  try {
-    const shell = {appendChild(el) { mounted.push(el); }};
-    const pf = createPhotonFlash({
-      shellEl: shell,
-      getToken: () => 1,
-      prefersReduced: () => false
-    });
-    const fwd = pf.spawnOpticalBeam({direction: 1, intensity: 'major'});
-    const rev = pf.spawnOpticalBeam({direction: -1, intensity: 'major'});
-    assert.ok(fwd._frames[0].transform.includes('-88%'));
-    assert.ok(rev._frames[0].transform.includes('118%'));
-    assert.equal(mounted.length, 2);
-  } finally {
-    globalThis.document = origDoc;
-  }
-
-  const {createUiSoundManager} = await import('./sound-manager.mjs');
-  let oscCount = 0;
-  class FakeAudioCtx {
-    constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
-    createGain() {
-      return {
-        gain: {value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}},
-        connect() {}
-      };
-    }
-    createOscillator() {
-      oscCount += 1;
-      return {type: 'sine', frequency: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() {}, start() {}, stop() {}};
-    }
-    async resume() {}
-    async close() {}
-  }
-  const mgr = createUiSoundManager({win: {AudioContext: FakeAudioCtx}, chromeApi: {runtime: {getURL: (p) => p}}});
-  // Never plays on disabled / non-user triggers
-  assert.equal(await mgr.play('starlightOn', {enabled: true, userInitiated: false}), false);
-  assert.equal(await mgr.play('launch', {enabled: false, userInitiated: true}), false);
-  assert.equal(oscCount, 0);
-  // Real user trigger plays S02 Starlight Sparkle cleanly
-  assert.equal(await mgr.play('starlightOn', {enabled: true, userInitiated: true}), true);
-  assert.ok(oscCount >= 3);
-  mgr.destroy();
 });

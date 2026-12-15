@@ -120,7 +120,6 @@ export function createStudioController({
   onShowToast,
   onSyncHomeLooks,
   onSetSwitch,
-  onPlaySound,
   onTabTransition,
   onRefreshMotion
 }) {
@@ -617,7 +616,6 @@ export function createStudioController({
           s.captionStyle[key] = next;
           if (key === 'uppercase') s.captionPreset = 'custom';
         }, {immediate: true});
-        onPlaySound?.(next ? 'toggleOn' : 'toggleOff');
         refreshAll();
       });
     };
@@ -654,13 +652,11 @@ export function createStudioController({
         s.captionPreset = 'normal';
         s.subtitleHoldSeconds = 6;
       }, {immediate: true});
-      onPlaySound?.('reset');
       refreshAll();
       onShowToast?.('Caption style reset', {undoLabel: 'Undo', onUndo: () => restoreSnapshot(prev)});
     });
 
     document.getElementById('studioResetPosBtn')?.addEventListener('click', () => {
-      onPlaySound?.('reset');
       resetSpot();
     });
 
@@ -703,9 +699,8 @@ export function createStudioController({
     });
     if (animate && prevTab !== tabName) {
       onTabTransition?.(panes[tabName], {
-        direction: nextIdx >= prevIdx ? 1 : -1,
-        intensity: 'subtle',
-        accent: 'rgba(138, 199, 255, 0.28)'
+        tablistEl: document.querySelector('#viewStudio .studio-tabs'),
+        outgoingPaneEl: panes[prevTab] || null
       });
     }
     onRefreshMotion?.();

@@ -72,31 +72,7 @@ body {
   will-change: transform, opacity;
 }
 
-.route-sweep-veil {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 19;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--sweep-color, rgba(103, 217, 255, 0.30)) 36%,
-    var(--sweep-core, rgba(218, 244, 255, 0.52)) 50%,
-    var(--sweep-color, rgba(103, 217, 255, 0.30)) 64%,
-    transparent 100%
-  );
-  will-change: transform, opacity;
-}
-
-.photon-ghost-layer {
-  position: absolute;
-  inset: 0;
-  padding: 10px 13px 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 2;
-  will-change: transform, opacity;
-}
+/* Silk transitions handled via WAAPI in transition-engine.mjs */
 
 .route-view[hidden],
 [hidden] {
@@ -540,43 +516,103 @@ body {
   box-shadow: inset 0 1px 1px rgba(255, 248, 220, 0.48), 0 0 12px rgba(255, 194, 71, 0.36);
 }
 
-/* OFF -> ON Electric Discharge Burst (one-shot 450ms, never loops) */
+/* OFF -> ON 4-Phase Electric Discharge (1550ms synced with exact-mode-ignition.mp3) */
+.exact-badge {
+  overflow: visible;
+}
+
+.exact-badge svg {
+  overflow: visible;
+}
+
+.exact-badge .zap-ring-outer,
+.exact-badge .zap-arc-4,
+.exact-badge .zap-arc-5,
+.exact-badge .zap-arc-6 {
+  opacity: 0;
+  stroke: #ffe599;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .exact-badge.is-exact-burst .zap-bolt-core {
-  animation: lingo-zap-pop var(--lingo-electric) var(--ease-out) 1 both;
+  animation: lingo-zap-pop var(--silk-electric-ms, 1550ms) var(--silk-ease) 1 both;
 }
 
 .exact-badge.is-exact-burst .zap-ring {
-  animation: lingo-zap-ring var(--lingo-electric) var(--ease-out) 1 both;
+  animation: lingo-zap-ring 1100ms var(--silk-ease) 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-ring-outer {
+  animation: lingo-zap-ring-outer 1450ms var(--silk-ease) 90ms 1 both;
 }
 
 .exact-badge.is-exact-burst .zap-arc-1 {
-  animation: lingo-zap-arc 400ms var(--ease-out) 20ms 1 both;
+  stroke-dasharray: 24;
+  animation: lingo-zap-arc-primary 1280ms var(--silk-ease) 30ms 1 both;
 }
 
 .exact-badge.is-exact-burst .zap-arc-2 {
-  animation: lingo-zap-arc 420ms var(--ease-out) 55ms 1 both;
+  stroke-dasharray: 24;
+  animation: lingo-zap-arc-primary 1340ms var(--silk-ease) 90ms 1 both;
 }
 
 .exact-badge.is-exact-burst .zap-arc-3 {
-  animation: lingo-zap-arc 380ms var(--ease-out) 80ms 1 both;
+  stroke-dasharray: 24;
+  animation: lingo-zap-arc-primary 1220ms var(--silk-ease) 130ms 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-arc-4 {
+  stroke-dasharray: 32;
+  animation: lingo-zap-arc-branch 1380ms var(--silk-ease) 150ms 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-arc-5 {
+  stroke-dasharray: 32;
+  animation: lingo-zap-arc-branch 1320ms var(--silk-ease) 220ms 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-arc-6 {
+  stroke-dasharray: 32;
+  animation: lingo-zap-arc-branch 1240ms var(--silk-ease) 310ms 1 both;
 }
 
 @keyframes lingo-zap-pop {
   0% { transform: scale(1) rotate(0deg); }
-  28% { transform: scale(1.15) rotate(-5deg); filter: drop-shadow(0 0 10px rgba(255, 224, 130, 0.92)); }
-  66% { transform: scale(1.04) rotate(2deg); }
-  100% { transform: scale(1) rotate(0deg); }
+  10% { transform: scale(1.24) rotate(-6deg); filter: drop-shadow(0 0 14px rgba(255, 240, 170, 0.96)); }
+  29% { transform: scale(1.12) rotate(3deg); filter: drop-shadow(0 0 12px rgba(255, 214, 102, 0.92)); }
+  58% { transform: scale(1.08) rotate(-2deg); filter: drop-shadow(0 0 9px rgba(255, 214, 102, 0.78)); }
+  100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 5px rgba(255, 194, 71, 0.52)); }
 }
 
 @keyframes lingo-zap-ring {
-  0% { opacity: 0.92; transform: scale(0.55); }
-  100% { opacity: 0; transform: scale(1.22); }
+  0% { opacity: 0.94; transform: scale(0.55); }
+  35% { opacity: 0.52; transform: scale(1.28); }
+  100% { opacity: 0; transform: scale(1.52); }
 }
 
-@keyframes lingo-zap-arc {
-  0% { opacity: 0; stroke-dashoffset: 18; }
-  28% { opacity: 1; }
-  100% { opacity: 0; stroke-dashoffset: -14; }
+@keyframes lingo-zap-ring-outer {
+  0% { opacity: 0; transform: scale(0.75); }
+  24% { opacity: 0.72; transform: scale(1.18); filter: drop-shadow(0 0 8px rgba(255, 226, 130, 0.75)); }
+  72% { opacity: 0.28; transform: scale(1.48); }
+  100% { opacity: 0; transform: scale(1.62); }
+}
+
+@keyframes lingo-zap-arc-primary {
+  0% { opacity: 0; stroke-dashoffset: 24; }
+  14% { opacity: 1; stroke-dashoffset: 4; filter: drop-shadow(0 0 7px rgba(255, 244, 188, 0.95)); }
+  48% { opacity: 0.92; stroke-dashoffset: 0; filter: drop-shadow(0 0 6px rgba(255, 214, 102, 0.8)); }
+  72% { opacity: 0.58; stroke-dashoffset: -8; }
+  100% { opacity: 0; stroke-dashoffset: -24; }
+}
+
+@keyframes lingo-zap-arc-branch {
+  0% { opacity: 0; stroke-dashoffset: 32; transform: scale(0.92); }
+  18% { opacity: 0.95; stroke-dashoffset: 8; transform: scale(1.06); filter: drop-shadow(0 0 8px rgba(255, 240, 175, 0.92)); }
+  52% { opacity: 0.78; stroke-dashoffset: -2; transform: scale(1.04); }
+  78% { opacity: 0.42; stroke-dashoffset: -14; transform: scale(1); }
+  100% { opacity: 0; stroke-dashoffset: -32; transform: scale(0.98); }
 }
 
 .exact-copy {
@@ -4178,10 +4214,10 @@ input[type="checkbox"] {
   color: var(--acc-dub);
 }
 
-/* Search Optical Ring & Placeholder Highlight */
+/* Search Optical Ring & Placeholder Highlight (Silk Illuminated Search) */
 .search-field:hover,
 .search-field:focus-within {
-  border-color: rgba(85, 230, 255, 0.72);
+  border-color: rgba(206, 232, 255, 0.48);
   background-color: rgba(18, 36, 64, 0.76);
 }
 
@@ -4190,16 +4226,7 @@ input[type="checkbox"] {
 }
 
 .search-field input {
-  transition: color 150ms var(--ease-enter);
-}
-
-.play-cell .ob-switch:not(:disabled):hover .ob-switch-thumb {
-  transform: translate3d(0, 0, 0) scale(1.1);
-}
-
-.play-cell .ob-switch.on:not(:disabled):hover .ob-switch-thumb,
-.play-cell .ob-switch[aria-checked="true"]:not(:disabled):hover .ob-switch-thumb {
-  transform: translate3d(14px, 0, 0) scale(1.1);
+  transition: color 150ms var(--silk-ease);
 }
 
 @media (hover: hover) and (pointer: fine) {

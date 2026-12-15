@@ -15,6 +15,7 @@ import {
   voiceSampleCacheKey
 } from './core.mjs';
 import {initLiquidGlassMotion} from './motion-tracker.mjs';
+import {createSilkControls} from './silk-controls.mjs';
 import {initTypographyEngine} from './typography-engine.mjs';
 
 const $ = (selector) => document.querySelector(selector);
@@ -31,6 +32,7 @@ let saveTimer = null;
 let rangePersistTimer = null;
 let motionCtrl = null;
 let typoCtrl = null;
+let silkCtrl = null;
 const MIX_TOGGLES = ['originalAudioEnabled', 'dubAudioEnabled', 'sourceSubtitlesEnabled', 'translatedSubtitlesEnabled', 'autoDuck'];
 const MIX_VOLUMES = ['originalVolume', 'dubVolume'];
 const mixControlId = (prefix, field) => `${prefix}${field[0].toUpperCase()}${field.slice(1)}`;
@@ -447,6 +449,7 @@ function setupSectionNavObserver() {
 (async () => {
   motionCtrl = initLiquidGlassMotion();
   typoCtrl = initTypographyEngine();
+  silkCtrl = createSilkControls();
   populateVoiceSelect();
   setupSectionNavObserver();
   const [stored, response, hasAllSites, hasGroq, stateRes] = await Promise.all([
@@ -469,6 +472,7 @@ function setupSectionNavObserver() {
 window.addEventListener('pagehide', () => {
   motionCtrl?.destroy();
   typoCtrl?.destroy();
+  silkCtrl?.destroy();
   if (rangePersistTimer) {
     clearTimeout(rangePersistTimer);
     rangePersistTimer = null;
