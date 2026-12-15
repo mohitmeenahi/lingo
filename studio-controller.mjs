@@ -119,7 +119,9 @@ export function createStudioController({
   mutateSettings,
   onShowToast,
   onSyncHomeLooks,
-  onSetSwitch
+  onSetSwitch,
+  onTabTransition,
+  onRefreshMotion
 }) {
   const presets = getNormalizedPresets();
   const stage = document.getElementById('studioStage');
@@ -673,7 +675,11 @@ export function createStudioController({
     });
   }
 
-  function switchTab(tabName = 'look') {
+  function switchTab(tabName = 'look', {animate = true} = {}) {
+    const order = ['look', 'position', 'text', 'advanced'];
+    const prevIdx = order.indexOf(activeTab);
+    const nextIdx = order.indexOf(tabName);
+    const prevTab = activeTab;
     activeTab = tabName;
     document.querySelectorAll('[data-studio-tab]').forEach((t) => {
       const on = t.dataset.studioTab === tabName;
@@ -689,6 +695,13 @@ export function createStudioController({
     Object.entries(panes).forEach(([k, el]) => {
       if (el) el.hidden = k !== tabName;
     });
+    if (animate && prevTab !== tabName) {
+      onTabTransition?.(panes[tabName], {
+        direction: nextIdx >= prevIdx ? 1 : -1,
+        accent: 'var(--accent-studio)'
+      });
+    }
+    onRefreshMotion?.();
     requestAnimationFrame(() => syncCaptionBoxPosition(false));
   }
 
@@ -698,6 +711,7 @@ export function createStudioController({
     renderHomeLooks();
     renderStudioGallery();
     onSyncHomeLooks?.(detectActivePresetId());
+    onRefreshMotion?.();
   }
 
   wireControls();

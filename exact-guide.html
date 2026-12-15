@@ -183,9 +183,50 @@
       color: var(--ob-muted);
       line-height: 1.5;
     }
+    .pipe-step,
+    .ladder-box,
+    .info-card,
+    .guide-hero,
+    .hero-cta,
+    .hero-chip,
+    .guide-hero h1,
+    .section-card h2,
+    .hero-emblem img {
+      transition:
+        transform 220ms var(--ease-spring, ease-out),
+        border-color 160ms var(--ease-out, ease-out),
+        background-color 160ms var(--ease-out, ease-out),
+        color 160ms var(--ease-out, ease-out);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .pipe-step:hover,
+      .ladder-box:hover,
+      .info-card:hover {
+        border-color: rgba(126, 200, 255, 0.56);
+        background-color: rgba(132, 168, 224, 0.1);
+      }
+      .pipe-step:hover b,
+      .ladder-box:hover b,
+      .info-card:hover h3,
+      .hero-chip:hover {
+        color: #ffffff;
+      }
+      .guide-hero h1:hover,
+      .section-card h2:hover {
+        color: var(--accent-text, #d7eeff);
+        transform: translate3d(1.5px, 0, 0);
+      }
+      .hero-cta:hover {
+        transform: translate3d(0, -1.5px, 0);
+      }
+      .hero-emblem:hover img {
+        transform: rotate(-8deg) scale(1.1);
+      }
+    }
   </style>
 </head>
 <body class="ob-backdrop">
+  <div class="ambient-cursor-field" id="ambientCursorField" aria-hidden="true"></div>
   <main class="guide-shell">
     <header class="guide-hero ob-glass">
       <div class="hero-left">
@@ -276,5 +317,6 @@
       </article>
     </section>
   </main>
+  <script type="module" src="session-motion.mjs"></script>
 </body>
 </html>

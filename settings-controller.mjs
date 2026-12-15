@@ -58,6 +58,8 @@ export function createSettingsController({
   onSyncAllViews,
   onToggleExactMode,
   onSubpageTransition,
+  onTabTransition,
+  onRefreshMotion,
   languageLabelFn
 }) {
   let activeSubpage = 'root';
@@ -99,17 +101,20 @@ export function createSettingsController({
     const meta = SUBPAGE_META[name] || SUBPAGE_META.root;
     if (els.headerTitle) els.headerTitle.textContent = meta.title;
     if (els.headerSub) els.headerSub.textContent = meta.sub;
-    if (apiTab) switchApiTab(apiTab);
+    if (apiTab) switchApiTab(apiTab, {animate: false});
     showInlineStatus('');
     render();
     if (animate && prevSubpage !== name) {
       const targetPane = isRoot ? els.rootList : els.subpages[name];
-      onSubpageTransition?.(targetPane, {direction: isRoot ? -1 : 1});
+      const subpageKey = isRoot ? 'root' : (name === 'api' && activeApiTab === 'groq' ? 'groq' : name);
+      onSubpageTransition?.(targetPane, {direction: isRoot ? -1 : 1, subpageKey});
     }
+    onRefreshMotion?.();
     if (!isRoot) requestAnimationFrame(() => els.subBackBtn?.focus());
   }
 
-  function switchApiTab(tab = 'gemini') {
+  function switchApiTab(tab = 'gemini', {animate = true} = {}) {
+    const prevTab = activeApiTab;
     activeApiTab = tab;
     const isGem = tab === 'gemini';
     document.getElementById('apiTabGemini')?.classList.toggle('active', isGem);
@@ -120,6 +125,13 @@ export function createSettingsController({
     const groqPane = document.getElementById('apiPaneGroq');
     if (gemPane) gemPane.hidden = !isGem;
     if (groqPane) groqPane.hidden = isGem;
+    if (animate && prevTab !== tab) {
+      onTabTransition?.(isGem ? gemPane : groqPane, {
+        direction: isGem ? -1 : 1,
+        accent: isGem ? 'var(--accent-gemini)' : 'var(--accent-groq)'
+      });
+    }
+    onRefreshMotion?.();
   }
 
   function render() {

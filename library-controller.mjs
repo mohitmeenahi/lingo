@@ -74,7 +74,9 @@ export function createLibraryController({
   onSetSwitch,
   onShowToast,
   onConfirm,
-  onSyncAllViews
+  onSyncAllViews,
+  onTabTransition,
+  onRefreshMotion
 }) {
   const getStore = () => {
     const {Exact, cache} = getExactEngineRefs();
@@ -145,8 +147,12 @@ export function createLibraryController({
   }
 
   /* ================= TAB NAVIGATION ================= */
-  function switchTab(nextTab) {
+  function switchTab(nextTab, {animate = true} = {}) {
     if (!['saved', 'import', 'backup'].includes(nextTab)) return;
+    const order = ['saved', 'import', 'backup'];
+    const prevIdx = order.indexOf(activeTab);
+    const nextIdx = order.indexOf(nextTab);
+    const prevTab = activeTab;
     activeTab = nextTab;
     document.querySelectorAll('#libMainTabs [data-lib-tab]').forEach((btn) => {
       const on = btn.dataset.libTab === nextTab;
@@ -161,7 +167,13 @@ export function createLibraryController({
     Object.entries(panes).forEach(([k, el]) => {
       if (el) el.hidden = k !== nextTab;
     });
-    void renderCurrentTab();
+    if (animate && prevTab !== nextTab) {
+      onTabTransition?.(panes[nextTab], {
+        direction: nextIdx >= prevIdx ? 1 : -1,
+        accent: 'var(--accent-library)'
+      });
+    }
+    void renderCurrentTab().then(() => onRefreshMotion?.());
   }
 
   /* ================= TAB 1: SAVED ================= */

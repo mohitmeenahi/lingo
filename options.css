@@ -644,3 +644,59 @@ select {
   .channel-grid, .range-grid, .field-grid, .consent-tip { grid-template-columns: 1fr; }
   .settings-card { padding: 16px; }
 }
+
+/* Living Glass 4.0 surface reflections & semantic micro-hover on Options Studio */
+.brand b,
+.policy-links a,
+.consent-tip a {
+  display: inline-block;
+}
+
+.settings-card,
+.channel-card,
+.consent-row,
+.section-nav a,
+.reset-button,
+.brand,
+.brand-mark,
+.intro h1,
+.consent-tip a,
+.settings-card h2,
+.policy-links a,
+select,
+input[type="text"],
+input[type="password"] {
+  transition:
+    transform 220ms var(--ease-spring, ease-out),
+    border-color var(--lingo-hover, 160ms) var(--ease-out, ease-out),
+    background-color var(--lingo-hover, 160ms) var(--ease-out, ease-out),
+    color var(--lingo-hover, 160ms) var(--ease-out, ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .channel-card:hover,
+  .consent-row:hover,
+  .section-nav a:hover {
+    border-color: rgba(126, 200, 255, 0.56);
+    background-color: rgba(132, 168, 224, 0.1);
+    color: #ffffff;
+  }
+
+  .brand:hover .brand-mark {
+    border-color: rgba(126, 200, 255, 0.72);
+    transform: rotate(-8deg) scale(1.08);
+  }
+
+  .brand:hover b,
+  .intro h1:hover,
+  .settings-card h2:hover {
+    color: #d7eeff;
+    transform: translate3d(1.5px, 0, 0);
+  }
+
+  .policy-links a:hover,
+  .consent-tip a:hover {
+    transform: translate3d(1.5px, 0, 0);
+    color: #ffffff;
+  }
+}

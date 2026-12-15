@@ -325,7 +325,8 @@ function renderHomeContextualAlert() {
 function renderHome() {
   const mix = outputMix(settings);
 
-  // Status badge
+  // Status badge + genuine live playback-driven UI animations (disabled when idle or connecting)
+  document.body.classList.toggle('is-playback-running', Boolean(isActive && !isConnecting));
   const dot = $('#homeStatusDot');
   const txt = $('#homeStatusText');
   const st = isConnecting ? 'connecting' : isActive ? (lastEngineError ? 'error' : 'active') : 'ready';
@@ -333,7 +334,12 @@ function renderHome() {
     dot.className = `ob-status-dot ${st}${isActive ? ' active-pulse' : ''}`;
   }
   if (txt) {
-    txt.textContent = isConnecting ? COPY.connecting : isActive ? (lastEngineError ? COPY.error : COPY.connected) : COPY.ready;
+    const nextStatusText = isConnecting ? COPY.connecting : isActive ? (lastEngineError ? COPY.error : COPY.connected) : COPY.ready;
+    if (txt.textContent !== nextStatusText) {
+      txt.textContent = nextStatusText;
+      if (txt.dataset.prevInit) triggerMetricBump($('#homeStatusBadge'));
+      txt.dataset.prevInit = '1';
+    }
   }
 
   // Languages
@@ -399,12 +405,26 @@ function renderHome() {
     mix.translatedSubtitlesEnabled
   ].filter(Boolean).length;
   const countEl = $('#outputsActiveText');
-  if (countEl) countEl.textContent = `${countOn} of 4 outputs active`;
+  if (countEl) {
+    const nextCountText = `${countOn} of 4 outputs active`;
+    if (countEl.textContent !== nextCountText) {
+      countEl.textContent = nextCountText;
+      if (countEl.dataset.prevInit) triggerMetricBump(countEl);
+      countEl.dataset.prevInit = '1';
+    }
+  }
 
   const voiceLbl = $('#homeVoiceLabel');
   if (voiceLbl) voiceLbl.textContent = settings.syncVoiceName || 'Kore';
 
   renderHomeContextualAlert();
+}
+
+function triggerMetricBump(el) {
+  if (!el) return;
+  el.classList.remove('lingo-metric-bump');
+  void el.offsetWidth;
+  el.classList.add('lingo-metric-bump');
 }
 
 function syncAllViews() {
@@ -413,6 +433,7 @@ function syncAllViews() {
   sessionCtrl?.syncQuickOutputs();
   sessionCtrl?.syncTimingControls();
   settingsCtrl?.render();
+  motionCtrl?.refresh();
 }
 
 function triggerLangDirShift() {
@@ -507,10 +528,19 @@ function navigateTo(route, {
   };
 
   let sharedTriggerEl = null;
+  let originMode = '';
   if (route === 'studio' && fromRoute === 'home') {
-    sharedTriggerEl = document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn');
+    const isGallery = lastStudioTriggerId === 'seeAllLooksBtn';
+    originMode = isGallery ? 'gallery' : '';
+    sharedTriggerEl = isGallery
+      ? ($('#homeLookGrid') || $('#seeAllLooksBtn'))
+      : (document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn'));
   } else if (fromRoute === 'studio' && route === 'home') {
-    sharedTriggerEl = document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn');
+    const isGallery = lastStudioTriggerId === 'seeAllLooksBtn';
+    originMode = isGallery ? 'gallery' : '';
+    sharedTriggerEl = isGallery
+      ? ($('#homeLookGrid') || $('#seeAllLooksBtn'))
+      : (document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn'));
   } else if (route === 'library' && fromRoute === 'home') {
     sharedTriggerEl = $('#shortcutLibraryBtn');
   } else if (fromRoute === 'library' && route === 'home') {
@@ -540,7 +570,7 @@ function navigateTo(route, {
 
     if (route === 'studio') {
       studioCtrl?.setVisible(true);
-      if (studioTab) studioCtrl?.switchTab(studioTab);
+      if (studioTab) studioCtrl?.switchTab(studioTab, {animate: false});
     } else {
       studioCtrl?.setVisible(false);
     }
@@ -550,7 +580,7 @@ function navigateTo(route, {
     }
 
     if (route === 'session') {
-      if (sessionSubtab) sessionCtrl?.switchSubtab(sessionSubtab);
+      if (sessionSubtab) sessionCtrl?.switchSubtab(sessionSubtab, {animate: false});
       sessionCtrl?.startPolling();
     } else {
       sessionCtrl?.stopPolling();
@@ -559,6 +589,11 @@ function navigateTo(route, {
     if (route === 'settings') {
       settingsCtrl?.openSubpage(settingsSubpage || 'root', {apiTab: settingsApiTab, animate: false});
     }
+
+    if (route !== fromRoute) {
+      transitionEng?.pulseHeaderReveal(views[route]?.querySelector('.top-header, .route-header'));
+    }
+    motionCtrl?.refresh();
   };
 
   if (transitionEng) {
@@ -567,6 +602,7 @@ function navigateTo(route, {
       toRoute: route,
       views,
       sharedTriggerEl,
+      originMode,
       restoreFocusEl,
       onAfterSwap: updateShellAndLifecycle
     });
@@ -585,10 +621,17 @@ function navigateTo(route, {
 function openBackdropModal(modalId) {
   lastFocusedBeforeModal = document.activeElement;
   $('#modalBackdrop').hidden = false;
+  let activeModal = null;
   ['#langModal', '#voiceModal', '#confirmModal'].forEach((id) => {
     const el = $(id);
-    if (el) el.hidden = id !== modalId;
+    if (el) {
+      const show = id === modalId;
+      el.hidden = !show;
+      if (show) activeModal = el;
+    }
   });
+  transitionEng?.transitionTabPane(activeModal, {direction: 1, accent: 'var(--accent-glass)'});
+  motionCtrl?.refresh();
 }
 
 function closeModals() {
@@ -606,6 +649,7 @@ function closeModals() {
     lastFocusedBeforeModal.focus();
   }
   lastFocusedBeforeModal = null;
+  motionCtrl?.refresh();
 }
 
 function escapeHtmlText(value) {
@@ -1034,7 +1078,9 @@ function bindHomeAndShell() {
     getSettings: () => settings,
     mutateSettings,
     onShowToast: showToast,
-    onSetSwitch: setSwitch
+    onSetSwitch: setSwitch,
+    onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
+    onRefreshMotion: () => motionCtrl?.refresh()
   });
 
   sessionCtrl = createSessionController({
@@ -1044,7 +1090,9 @@ function bindHomeAndShell() {
     onShowToast: showToast,
     onConfirm: openConfirmDialog,
     onNavigateSettingsApi: (tab) => navigateTo('settings', {settingsSubpage: 'api', settingsApiTab: tab}),
-    onSyncAllViews: syncAllViews
+    onSyncAllViews: syncAllViews,
+    onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
+    onRefreshMotion: () => motionCtrl?.refresh()
   });
 
   libraryCtrl = createLibraryController({
@@ -1055,7 +1103,9 @@ function bindHomeAndShell() {
     onSetSwitch: setSwitch,
     onShowToast: showToast,
     onConfirm: openConfirmDialog,
-    onSyncAllViews: syncAllViews
+    onSyncAllViews: syncAllViews,
+    onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
+    onRefreshMotion: () => motionCtrl?.refresh()
   });
 
   settingsCtrl = createSettingsController({
@@ -1094,6 +1144,8 @@ function bindHomeAndShell() {
     onSyncAllViews: syncAllViews,
     onToggleExactMode: (next, opts) => applyExactModeToggle(next, opts),
     onSubpageTransition: (pane, opts) => transitionEng?.transitionSubpane(pane, opts),
+    onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
+    onRefreshMotion: () => motionCtrl?.refresh(),
     languageLabelFn: languageName
   });
 

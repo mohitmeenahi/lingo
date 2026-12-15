@@ -21,8 +21,13 @@ test('Living Glass tokens, curves, Live Session spacing, and semantic CSS invari
   assert.match(obCss, /--ease-out:\s*cubic-bezier\(0\.23,\s*1,\s*0\.32,\s*1\)/);
   assert.match(obCss, /--ease-in-out:\s*cubic-bezier\(0\.77,\s*0,\s*0\.175,\s*1\)/);
   assert.match(obCss, /--ease-drawer:\s*cubic-bezier\(0\.32,\s*0\.72,\s*0,\s*1\)/);
-  assert.match(obCss, /--lingo-shared:\s*280ms/);
-  assert.match(obCss, /--lingo-electric:\s*450ms/);
+  assert.match(obCss, /--lingo-shared:\s*380ms/);
+  assert.match(obCss, /--lingo-electric:\s*480ms/);
+  assert.match(obCss, /--ease-spring:\s*cubic-bezier\(/);
+  assert.match(obCss, /#ambientCursorField\b|ambient-cursor-field\b/);
+  assert.match(popupHtml, /id="ambientCursorField"/);
+  assert.match(popupHtml, /data-icon="lingoLogo"/);
+  assert.match(popupHtml, /class="exact-glass-sheen"/);
 
   // Live Session explicit vertical gap & dock scroll clearance
   assert.match(popupCss, /#sesLivePane:not\(\[hidden\]\),\s*#sesSavedPane:not\(\[hidden\]\)\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*gap:\s*10px/s);
@@ -56,7 +61,13 @@ test('Structured semantic SVG icon groups & bundled local exact-electric WAV', (
     'ic-bar-1',
     'ic-arrow-down',
     'ic-arrow-up',
-    'ic-clock-hand'
+    'ic-clock-hand',
+    'lingoLogo',
+    'ic-key-body',
+    'ic-term-prompt',
+    'ic-term-caret',
+    'ic-trash-lid',
+    'ic-shield-body'
   ]) {
     assert.ok(iconsJs.includes(cls), `Missing semantic SVG group ${cls}`);
   }
@@ -139,7 +150,7 @@ test('transition-engine.mjs cancels rapid overlapping route swaps cleanly and su
   globalThis.document = {
     createElement: () => ({
       className: '',
-      style: {},
+      style: {setProperty(k, v) { this[k] = v; }},
       isConnected: true,
       setAttribute() {},
       remove() {},

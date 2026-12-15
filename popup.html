@@ -9,6 +9,7 @@
 </head>
 <body class="ob-backdrop no-hydration-anim">
   <div class="popup-shell" id="popupShell">
+    <div class="ambient-cursor-field" id="ambientCursorField" aria-hidden="true"></div>
     <!-- Main Single Vertical Scroll Viewport (Home / Session / Studio / Settings) -->
     <main class="popup-scroll" id="popupMain">
 
@@ -17,7 +18,7 @@
         <!-- Brand Header & Live Status -->
         <header class="home-header">
           <div class="brand-lockup">
-            <img class="brand-logo" src="assets/logo.svg" alt="Lingo logo" width="32" height="32">
+            <span class="ic-slot brand-logo" data-icon="lingoLogo" aria-hidden="true"></span>
             <div class="brand-text">
               <h1 class="brand-title">Lingo</h1>
               <p class="brand-subtitle">AI-powered translation</p>
@@ -71,6 +72,7 @@
 
         <!-- Exact Mode Card -->
         <section class="exact-card ob-glass" aria-label="Exact Mode">
+          <span class="exact-glass-sheen" aria-hidden="true"></span>
           <div class="ob-icon-badge exact-badge"><span class="ic-slot" data-icon="zap"></span></div>
           <div class="exact-copy">
             <div class="exact-title-line">
@@ -216,7 +218,7 @@
       <section class="route-view" id="viewSession" aria-label="Live Session" hidden>
         <header class="subpage-header">
           <div class="subpage-title-group">
-            <img class="brand-logo sm" src="assets/logo.svg" alt="" width="24" height="24">
+            <span class="ic-slot brand-logo sm" data-icon="lingoLogo" aria-hidden="true"></span>
             <div>
               <h2>Live Session</h2>
               <p class="subpage-sub" id="sesHeaderPhase">Idle</p>
@@ -622,7 +624,7 @@
             <span class="ic-slot" data-icon="arrowLeft"></span>
           </button>
           <div class="subpage-title-group" id="settingsHeaderBrand">
-            <img class="brand-logo sm" src="assets/logo.svg" alt="" width="24" height="24">
+            <span class="ic-slot brand-logo sm" data-icon="lingoLogo" aria-hidden="true"></span>
             <div>
               <h2 id="settingsHeaderTitle">Settings</h2>
               <p class="subpage-sub" id="settingsHeaderSub">Customize translation, dubbing, captions &amp; keys</p>

@@ -81,7 +81,9 @@ export function createSessionController({
   onShowToast,
   onConfirm,
   onNavigateSettingsApi,
-  onSyncAllViews
+  onSyncAllViews,
+  onTabTransition,
+  onRefreshMotion
 }) {
   const {engine, cache, failover} = getExactEngineRefs();
   let pollTimer = null;
@@ -138,7 +140,8 @@ export function createSessionController({
     savedList: document.getElementById('sesSavedList')
   };
 
-  function switchSubtab(tab = 'live') {
+  function switchSubtab(tab = 'live', {animate = true} = {}) {
+    const prevTab = activeSubtab;
     activeSubtab = tab;
     const isLive = tab === 'live';
     els.tabLive?.classList.toggle('active', isLive);
@@ -147,6 +150,13 @@ export function createSessionController({
     els.tabSaved?.setAttribute('aria-selected', String(!isLive));
     if (els.livePane) els.livePane.hidden = !isLive;
     if (els.savedPane) els.savedPane.hidden = isLive;
+    if (animate && prevTab !== tab) {
+      onTabTransition?.(isLive ? els.livePane : els.savedPane, {
+        direction: isLive ? -1 : 1,
+        accent: isLive ? 'var(--accent-playback)' : 'var(--accent-library)'
+      });
+    }
+    onRefreshMotion?.();
     if (!isLive) void refreshCacheList();
   }
 
@@ -288,7 +298,18 @@ export function createSessionController({
     if (els.winnerVal) {
       els.winnerVal.textContent = exact?.source ? (SOURCE_LABELS[exact.source] || exact.source) : (live.active ? 'Live Gemini' : '—');
     }
-    if (els.cuesVal) els.cuesVal.textContent = String(exact?.cuesReady || 0);
+    if (els.cuesVal) {
+      const nextCues = String(exact?.cuesReady || 0);
+      if (els.cuesVal.textContent !== nextCues) {
+        els.cuesVal.textContent = nextCues;
+        if (els.cuesVal.dataset.prevInit) {
+          els.cuesVal.classList.remove('lingo-metric-bump');
+          void els.cuesVal.offsetWidth;
+          els.cuesVal.classList.add('lingo-metric-bump');
+        }
+        els.cuesVal.dataset.prevInit = '1';
+      }
+    }
 
     if (els.retryBtn) els.retryBtn.disabled = !live.active || !exactEnabled;
     if (els.downloadSrtBtn) els.downloadSrtBtn.hidden = !(exact?.cuesReady > 0);
@@ -347,6 +368,7 @@ export function createSessionController({
       els.skippedCount.textContent = `${skipped.length} unavailable sources`;
       els.skippedList.replaceChildren(...skipped.map(buildAttemptLi));
     }
+    onRefreshMotion?.();
   }
 
   async function refreshSessionNow() {

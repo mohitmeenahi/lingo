@@ -786,3 +786,45 @@ button {
     align-items: center;
   }
 }
+
+/* Living Glass 4.0 surface reflections & semantic micro-hover on Session Dashboard */
+.card.ob-glass,
+.stat-cell,
+.chunk-chip,
+.attempt-row,
+.cache-row {
+  position: relative;
+  transition:
+    border-color var(--lingo-hover, 160ms) var(--ease-out, ease-out),
+    background-color var(--lingo-hover, 160ms) var(--ease-out, ease-out);
+}
+
+.exact-toggle-pill,
+.pill-btn,
+.skipped-group summary,
+.ladder-details summary {
+  transition:
+    border-color var(--lingo-hover, 160ms) var(--ease-out, ease-out),
+    color var(--lingo-hover, 160ms) var(--ease-out, ease-out),
+    transform var(--lingo-release, 220ms) var(--ease-spring, ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stat-cell:hover,
+  .chunk-chip:hover,
+  .attempt-row:hover,
+  .cache-row:hover,
+  .exact-toggle-pill:hover,
+  .pill-btn:hover {
+    border-color: rgba(126, 200, 255, 0.56);
+    background-color: rgba(132, 168, 224, 0.1);
+  }
+
+  .stat-cell:hover b,
+  .attempt-row:hover b,
+  .cache-row:hover b,
+  .ladder-details summary:hover,
+  .skipped-group summary:hover {
+    color: #ffffff;
+  }
+}

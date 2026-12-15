@@ -56,23 +56,47 @@
     0 0 18px rgba(8, 96, 255, 0.45),
     0 6px 16px rgba(4, 24, 72, 0.45);
 
-  /* Radii & Motion Curves */
+  /* Semantic Interaction Accent Palette (temporary interactive emphasis; preserves idle palette) */
+  --accent-glass: #80c8ff;
+  --accent-text: #d7eeff;
+  --accent-prism-a: #6595ff;
+  --accent-prism-b: #a78bfa;
+  --accent-exact: #ffd35a;
+  --accent-exact-core: #fff4c2;
+  --accent-playback: #63d9ff;
+  --accent-dubbing: #d8b4fe;
+  --accent-captions-orig: #d4eaff;
+  --accent-captions-trans: #67e8f9;
+  --accent-gemini: #b3a4ff;
+  --accent-groq: #ff936b;
+  --accent-studio: #8ac7ff;
+  --accent-library: #8dbbff;
+  --accent-sync: #67d8ff;
+  --accent-companion: #85e0c4;
+  --accent-privacy: #6ee7b7;
+  --accent-danger: #fb7185;
+
+  /* Radii, Springs & Amplitude Tokens */
   --ob-radius: 14px;
   --ob-radius-sm: 11px;
   --ob-pill: 24px;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1.28, 0.36, 1);
   --ob-ease: var(--ease-out);
   --ob-ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --lingo-motion-ease: var(--ease-out);
-  --lingo-hover: 140ms;
+  --lingo-hover: 170ms;
   --lingo-press: 85ms;
-  --lingo-release: 150ms;
-  --lingo-icon: 180ms;
-  --lingo-route: 200ms;
-  --lingo-shared: 280ms;
-  --lingo-electric: 450ms;
+  --lingo-release: 180ms;
+  --lingo-icon: 250ms;
+  --lingo-route: 270ms;
+  --lingo-shared: 380ms;
+  --lingo-electric: 480ms;
+  --lingo-icon-scale: 1.16;
+  --lingo-icon-scale-major: 1.22;
+  --lingo-starburst-scale: 1.40;
   --lingo-focus: #57caff;
   --ob-font: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   --ob-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
@@ -163,13 +187,37 @@ p {
   outline-offset: 2px;
 }
 
-/* Liquid Glass Containers */
+/* Global Ambient Pointer Illumination Field (Layer A — zero DOM style cascade) */
+.ambient-cursor-field {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    92px 92px at var(--global-px, 50%) var(--global-py, 50%),
+    rgba(116, 200, 255, 0.12) 0%,
+    rgba(99, 178, 255, 0.05) 45%,
+    transparent 76%
+  );
+  transition: opacity 220ms var(--ease-out);
+}
+
+.ambient-cursor-field[data-active="1"] {
+  opacity: 1;
+}
+
+/* Liquid Glass Containers & Cursor-Following Reflection Surface (Layers B + D) */
 .ob-glass {
   background: var(--ob-glass);
   border: 1px solid var(--ob-edge);
   border-radius: var(--ob-radius);
   box-shadow: var(--ob-glass-shadow);
   backdrop-filter: blur(14px);
+  transition:
+    border-color var(--lingo-hover) var(--ease-out),
+    background-color var(--lingo-hover) var(--ease-out),
+    transform var(--lingo-release) var(--ease-out);
 }
 
 .ob-glass-soft {
@@ -177,6 +225,49 @@ p {
   border: 1px solid rgba(190, 211, 244, 0.20);
   border-radius: var(--ob-radius);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14), 0 4px 12px rgba(2, 6, 15, 0.25);
+  transition:
+    border-color var(--lingo-hover) var(--ease-out),
+    background-color var(--lingo-hover) var(--ease-out);
+}
+
+.ob-surface-lit {
+  position: relative;
+  overflow: hidden;
+}
+
+.ob-surface-lit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    115px 86px at var(--pointer-x, 50%) var(--pointer-y, 50%),
+    rgba(128, 200, 255, 0.22),
+    rgba(87, 202, 255, 0.06) 52%,
+    transparent 76%
+  );
+  transition: opacity var(--lingo-hover) var(--ease-out);
+  z-index: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ob-surface-lit[data-pointer-hot="1"] {
+    border-color: rgba(128, 200, 255, 0.56);
+  }
+
+  .ob-surface-lit[data-pointer-hot="1"]::before {
+    opacity: 1;
+  }
+
+  .ob-surface-lit[data-near="1"]:not([data-pointer-hot="1"]) {
+    border-color: rgba(128, 200, 255, 0.36);
+  }
+
+  .ob-surface-lit[data-near="1"]:not([data-pointer-hot="1"])::before {
+    opacity: 0.42;
+  }
 }
 
 .ob-pill-glass {
@@ -543,6 +634,11 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
     animation-iteration-count: 1;
     transition-duration: 0.001ms;
     scroll-behavior: auto;
+  }
+
+  .ambient-cursor-field,
+  .ob-surface-lit::before {
+    display: none;
   }
 
   .ob-switch,
