@@ -38,7 +38,8 @@ body {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px 13px 74px;
+  padding: 10px 13px 90px;
+  scroll-padding-bottom: 90px;
   scrollbar-width: thin;
   scrollbar-color: rgba(164, 192, 232, 0.25) transparent;
 }
@@ -56,7 +57,17 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  animation: ob-route-in 180ms var(--ob-ease) both;
+}
+
+.shared-morph-proxy {
+  position: absolute;
+  pointer-events: none;
+  z-index: 18;
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(84, 152, 248, 0.22), rgba(14, 26, 48, 0.86));
+  border: 1px solid rgba(110, 200, 255, 0.54);
+  box-shadow: inset 0 1px 1px rgba(226, 242, 255, 0.34), 0 16px 38px rgba(2, 8, 22, 0.62);
+  will-change: transform, opacity;
 }
 
 .route-view[hidden],
@@ -272,6 +283,12 @@ body {
 .lang-dir-icon svg {
   width: 15px;
   height: 15px;
+  transition: transform var(--lingo-icon) var(--ease-out), color var(--lingo-icon) var(--ease-out);
+}
+
+.lang-dir-icon.is-shifting svg {
+  transform: translate3d(3px, 0, 0);
+  color: var(--ob-cyan);
 }
 
 /* ---------- PRIMARY TRANSLATE CTA ---------- */
@@ -293,7 +310,7 @@ body {
   height: 17px;
 }
 
-/* ---------- EXACT MODE CARD & TOOLTIP ---------- */
+/* ---------- EXACT MODE CARD, GOLDEN ELECTRIC BOLT & TOOLTIP ---------- */
 .exact-card {
   display: flex;
   align-items: center;
@@ -301,12 +318,130 @@ body {
   padding: 8px 11px;
   position: relative;
   z-index: 6;
+  transition: border-color var(--lingo-icon) var(--ease-out), background-color var(--lingo-icon) var(--ease-out);
+}
+
+.exact-card.is-exact-on {
+  border-color: rgba(255, 200, 82, 0.36);
+}
+
+.exact-badge {
+  position: relative;
+  transition:
+    border-color var(--lingo-icon) var(--ease-out),
+    background-color var(--lingo-icon) var(--ease-out),
+    box-shadow var(--lingo-icon) var(--ease-out);
 }
 
 .exact-badge svg {
-  width: 15px;
-  height: 15px;
-  color: #eaf2ff;
+  width: 17px;
+  height: 17px;
+  overflow: visible;
+  color: #dbe8ff;
+}
+
+.exact-badge .zap-ring {
+  stroke: #ffd56b;
+  stroke-width: 1.65;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.exact-badge .zap-arc {
+  stroke: #fff7d1;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 18;
+  stroke-dashoffset: 18;
+  opacity: 0;
+  filter: drop-shadow(0 0 4px rgba(255, 224, 130, 0.9));
+}
+
+.exact-badge .zap-bolt-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    color var(--lingo-icon) var(--ease-out),
+    stroke var(--lingo-icon) var(--ease-out),
+    filter var(--lingo-icon) var(--ease-out),
+    transform var(--lingo-icon) var(--ease-out);
+}
+
+/* Hover hint while Exact Mode is OFF (no sound, restrained amber anticipation) */
+.exact-card:not(.is-exact-on) .exact-switch:hover ~ .exact-badge,
+.exact-card:not(.is-exact-on):has(.exact-switch:hover) .exact-badge,
+.exact-setting-row:not(.is-exact-on):has(.exact-switch:hover) .exact-badge {
+  border-color: rgba(255, 200, 82, 0.45);
+}
+
+.exact-card:not(.is-exact-on):has(.exact-switch:hover) .exact-badge .zap-bolt-core,
+.exact-setting-row:not(.is-exact-on):has(.exact-switch:hover) .exact-badge .zap-bolt-core {
+  color: #ffe29a;
+  stroke: #ffc247;
+  transform: rotate(-7deg);
+}
+
+/* Stable Active State (.is-exact-on): warm obsidian gold with restrained steady presence */
+.exact-card.is-exact-on .exact-badge,
+.exact-setting-row.is-exact-on .exact-badge {
+  border-color: rgba(255, 200, 82, 0.56);
+  background: linear-gradient(160deg, rgba(255, 194, 71, 0.20), rgba(32, 26, 16, 0.68));
+  box-shadow: inset 0 1px 1px rgba(255, 240, 190, 0.24), 0 0 12px rgba(255, 194, 71, 0.24);
+}
+
+.exact-card.is-exact-on .exact-badge .zap-bolt-core,
+.exact-setting-row.is-exact-on .exact-badge .zap-bolt-core {
+  color: #ffe082;
+  stroke: #ffc247;
+  filter: drop-shadow(0 0 5px rgba(255, 194, 71, 0.52));
+}
+
+.exact-card.is-exact-on .exact-switch.on,
+.exact-setting-row.is-exact-on .exact-switch.on {
+  background: linear-gradient(180deg, #ffcb52 0%, #e69500 100%);
+  border-color: rgba(255, 224, 130, 0.88);
+  box-shadow: inset 0 1px 1px rgba(255, 248, 220, 0.48), 0 0 12px rgba(255, 194, 71, 0.36);
+}
+
+/* OFF -> ON Electric Discharge Burst (one-shot 450ms, never loops) */
+.exact-badge.is-exact-burst .zap-bolt-core {
+  animation: lingo-zap-pop var(--lingo-electric) var(--ease-out) 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-ring {
+  animation: lingo-zap-ring var(--lingo-electric) var(--ease-out) 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-arc-1 {
+  animation: lingo-zap-arc 400ms var(--ease-out) 20ms 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-arc-2 {
+  animation: lingo-zap-arc 420ms var(--ease-out) 55ms 1 both;
+}
+
+.exact-badge.is-exact-burst .zap-arc-3 {
+  animation: lingo-zap-arc 380ms var(--ease-out) 80ms 1 both;
+}
+
+@keyframes lingo-zap-pop {
+  0% { transform: scale(1) rotate(0deg); }
+  28% { transform: scale(1.15) rotate(-5deg); filter: drop-shadow(0 0 10px rgba(255, 224, 130, 0.92)); }
+  66% { transform: scale(1.04) rotate(2deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+@keyframes lingo-zap-ring {
+  0% { opacity: 0.92; transform: scale(0.55); }
+  100% { opacity: 0; transform: scale(1.22); }
+}
+
+@keyframes lingo-zap-arc {
+  0% { opacity: 0; stroke-dashoffset: 18; }
+  28% { opacity: 1; }
+  100% { opacity: 0; stroke-dashoffset: -14; }
 }
 
 .exact-copy {
@@ -346,7 +481,12 @@ body {
   display: inline-grid;
   place-items: center;
   color: var(--ob-muted);
-  transition: color 120ms var(--ob-ease), background-color 120ms var(--ob-ease);
+  border: 1px solid transparent;
+  transition:
+    color var(--lingo-hover) var(--ease-out),
+    background-color var(--lingo-hover) var(--ease-out),
+    border-color var(--lingo-hover) var(--ease-out),
+    transform var(--lingo-hover) var(--ease-out);
 }
 
 .info-btn svg {
@@ -356,8 +496,10 @@ body {
 
 .info-btn:hover,
 .info-btn:focus-visible {
-  color: var(--ob-text);
+  color: var(--ob-cyan);
+  border-color: rgba(87, 202, 255, 0.45);
   background-color: rgba(164, 194, 232, 0.14);
+  transform: scale(1.06);
 }
 
 .ob-tooltip {
@@ -370,11 +512,12 @@ body {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translate3d(0, 4px, 0);
+  transform-origin: 22px top;
+  transform: translate3d(0, 4px, 0) scale(0.94);
   background: rgba(10, 18, 34, 0.97);
   border-color: rgba(145, 196, 255, 0.36);
   box-shadow: 0 14px 32px rgba(2, 6, 15, 0.85), inset 0 1px 1px rgba(255, 255, 255, 0.22);
-  transition: opacity 140ms var(--ob-ease), transform 140ms var(--ob-ease), visibility 0s linear 100ms;
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), visibility 0s linear 100ms;
 }
 
 .tooltip-wrap:hover .ob-tooltip,
@@ -383,8 +526,8 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: translate3d(0, 0, 0);
-  transition: opacity 140ms var(--ob-ease) 350ms, transform 140ms var(--ob-ease) 350ms, visibility 0s linear 350ms;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: opacity 150ms var(--ease-out) 300ms, transform 150ms var(--ease-out) 300ms, visibility 0s linear 300ms;
 }
 
 .tooltip-wrap.is-open .ob-tooltip {
@@ -952,7 +1095,6 @@ body {
 
 .subtab-btn::after,
 .studio-tab::after,
-.set-row::after,
 .modal-option::after {
   content: "";
   position: absolute;
@@ -962,7 +1104,23 @@ body {
   opacity: 0;
   background: radial-gradient(
     118px 80px at var(--pointer-x, 50%) var(--pointer-y, 50%),
-    rgba(116, 200, 255, 0.22),
+    rgba(116, 200, 255, 0.20),
+    transparent 74%
+  );
+  transition: opacity var(--lingo-hover) var(--lingo-motion-ease);
+  z-index: 1;
+}
+
+.set-row::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    110px 72px at var(--pointer-x, 50%) var(--pointer-y, 50%),
+    rgba(116, 200, 255, 0.12),
     transparent 74%
   );
   transition: opacity var(--lingo-hover) var(--lingo-motion-ease);
@@ -997,6 +1155,14 @@ body {
 }
 
 /* ---------- SESSION VIEW ---------- */
+#sesLivePane:not([hidden]),
+#sesSavedPane:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .ses-video-card {
   display: flex;
   align-items: center;
@@ -1196,18 +1362,43 @@ body {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+  min-width: 0;
 }
 
 .ses-chip {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
   padding: 7px 4px;
   border-radius: 11px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
+  font-size: 9.8px;
   font-weight: 500;
   color: var(--ob-muted);
+  white-space: nowrap;
+  transition: transform var(--lingo-release) var(--ease-out), border-color var(--lingo-hover) var(--ease-out), color var(--lingo-hover) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ses-chip:hover {
+    color: var(--ob-text);
+    border-color: rgba(120, 195, 255, 0.56);
+    transform: translate3d(0, -1px, 0);
+  }
+}
+
+.ses-chip:active {
+  transform: scale(0.96);
+  transition-duration: var(--lingo-press);
+}
+
+@media (max-width: 392px) {
+  .ses-quick-outputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .ses-chip span {
@@ -1252,7 +1443,8 @@ body {
 
 .ses-sync-card,
 .ses-section {
-  padding: 10px 12px;
+  min-width: 0;
+  padding: 11px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1979,7 +2171,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  animation: ob-modal-in 180ms var(--ob-ease) both;
+  animation: ob-modal-in 200ms var(--ease-drawer) both;
 }
 
 .modal-head {
@@ -2142,11 +2334,58 @@ body {
   line-height: 1.45;
 }
 
-/* ---------- PHASE 2: ICON CHOREOGRAPHY & HOVER ISOLATION ---------- */
+/* ---------- PHASE 2 & 3: SEMANTIC ICON CHOREOGRAPHY & LIVING GLASS ---------- */
+.ic-slot svg * {
+  transition:
+    transform var(--lingo-icon) var(--ease-out),
+    opacity var(--lingo-icon) var(--ease-out),
+    color var(--lingo-hover) var(--ease-out),
+    stroke var(--lingo-hover) var(--ease-out);
+}
+
+.ic-globe-meridians,
+.ic-clock-hand,
+.ic-spark-main,
+.ic-spark-sub {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.ic-bar {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+
+.ic-eq-bar {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
 .lang-pill.is-open [data-icon="chevronDown"] svg,
 .voice-chip.is-open [data-icon="chevronDown"] svg {
   transform: rotate(180deg);
   color: var(--ob-cyan);
+}
+
+/* Playback Audio Mute / Active State Semantic Reflection */
+.play-cell.is-muted [data-icon="volume2"] .ic-wave-inner,
+.play-cell.is-muted [data-icon="volume2"] .ic-wave-outer {
+  opacity: 0.28;
+  transform: scale(0.84);
+}
+
+.play-cell.is-on [data-icon="sparkles"] .ic-spark-main {
+  color: var(--ob-cyan);
+}
+
+/* Running Retry button spins cleanly only while active */
+.ses-act-btn.is-syncing [data-icon="refresh"] svg {
+  animation: ob-spin 900ms linear infinite;
+}
+
+.ses-act-btn.is-copied {
+  border-color: rgba(67, 229, 160, 0.58);
+  color: var(--ob-green);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2159,13 +2398,120 @@ body {
     border-color: rgba(120, 195, 255, 0.78);
   }
 
-  /* Language / Voice dropdown chevrons nudge 2px down when closed; rotate 180deg when open */
+  /* Globe meridians gentle 24deg rotation + cyan glow */
+  #sourceLangBtn:not(:disabled):hover [data-icon="globe"] .ic-globe-meridians,
+  .set-row:hover [data-icon="globe"] .ic-globe-meridians {
+    transform: rotate(24deg);
+    color: var(--ob-cyan);
+  }
+
+  #sourceLangBtn:not(:disabled):hover [data-icon="globe"] svg,
+  #targetLangBtn:not(:disabled):hover [data-icon="languages"] svg {
+    color: var(--ob-cyan);
+  }
+
+  /* Languages dual glyph subtle opposite coordination */
+  #targetLangBtn:not(:disabled):hover [data-icon="languages"] .ic-lang-a,
+  .play-cell:hover [data-icon="languages"] .ic-lang-a {
+    transform: translate3d(-1px, -0.5px, 0);
+    color: var(--ob-cyan);
+  }
+
+  #targetLangBtn:not(:disabled):hover [data-icon="languages"] .ic-lang-b,
+  .play-cell:hover [data-icon="languages"] .ic-lang-b {
+    transform: translate3d(1px, 0.5px, 0);
+    color: #eef6ff;
+  }
+
+  /* Language / Voice dropdown chevrons nudge 2px down when closed */
   .lang-pill:not(.is-open):not(:disabled):hover [data-icon="chevronDown"] svg,
   .voice-chip:not(.is-open):not(:disabled):hover [data-icon="chevronDown"] svg {
     transform: translate3d(0, 2px, 0);
   }
 
-  /* Settings gear icon: crisp 15deg rotation */
+  /* Text coordination without altering font metrics */
+  .lang-pill:not(:disabled):hover .lang-label,
+  .voice-chip:not(:disabled):hover .voice-chip-text,
+  .shortcut-card:hover .shortcut-copy b,
+  .set-row:hover .set-copy b {
+    color: #f4f7ff;
+  }
+
+  /* Playback Equalizer bars: staggered wave reaction (never loops) */
+  .playback-section:hover .section-ic .ic-eq-1 { transform: scaleY(1.22); }
+  .playback-section:hover .section-ic .ic-eq-2 { transform: scaleY(0.84); transition-delay: 25ms; }
+  .playback-section:hover .section-ic .ic-eq-3 { transform: scaleY(1.08); transition-delay: 50ms; }
+  .playback-section:hover .section-ic .ic-eq-4 { transform: scaleY(1.26); transition-delay: 75ms; }
+  .playback-section:hover .section-ic .ic-eq-5 { transform: scaleY(0.88); transition-delay: 100ms; }
+
+  .playback-section:hover .section-ic [data-icon="waveform"] svg {
+    color: var(--ob-cyan);
+  }
+
+  /* Speaker sound-wave expansion on hover */
+  .play-cell:hover [data-icon="volume2"] .ic-wave-inner,
+  .set-row:hover [data-icon="volume2"] .ic-wave-inner {
+    transform: translate3d(1.2px, 0, 0);
+    color: var(--ob-cyan);
+  }
+
+  .play-cell:hover [data-icon="volume2"] .ic-wave-outer,
+  .set-row:hover [data-icon="volume2"] .ic-wave-outer {
+    transform: translate3d(2px, 0, 0);
+    color: var(--ob-cyan);
+  }
+
+  /* Sparkles: crisp star rotation + glint */
+  .play-cell:hover [data-icon="sparkles"] .ic-spark-main,
+  .set-row:hover [data-icon="sparkles"] .ic-spark-main {
+    transform: rotate(18deg) scale(1.06);
+    color: var(--ob-cyan);
+  }
+
+  .play-cell:hover [data-icon="sparkles"] .ic-spark-sub,
+  .set-row:hover [data-icon="sparkles"] .ic-spark-sub {
+    transform: scale(1.18);
+    color: #ffe082;
+  }
+
+  /* Captions outline & subtitle lines subtle shift */
+  .play-cell:hover [data-icon="captions"] svg,
+  .set-row:hover [data-icon="captions"] svg {
+    color: var(--ob-cyan);
+  }
+
+  .play-cell:hover [data-icon="captions"] .ic-cc-lines,
+  .set-row:hover [data-icon="captions"] .ic-cc-lines {
+    transform: translate3d(1px, 0, 0);
+  }
+
+  /* Dock icons: Home lift, Session staggered equalizer rise, Settings preserved 15deg gear */
+  .dock-item:hover [data-icon="home"] .ic-home-frame {
+    transform: translate3d(0, -1.5px, 0);
+    color: #eef5ff;
+  }
+
+  .dock-item:hover [data-icon="barChart"] .ic-bar-1,
+  .set-row:hover [data-icon="barChart"] .ic-bar-1 {
+    transform: scaleY(1.22);
+    color: var(--ob-cyan);
+  }
+
+  .dock-item:hover [data-icon="barChart"] .ic-bar-2,
+  .set-row:hover [data-icon="barChart"] .ic-bar-2 {
+    transform: scaleY(1.08);
+    transition-delay: 25ms;
+    color: var(--ob-cyan);
+  }
+
+  .dock-item:hover [data-icon="barChart"] .ic-bar-3,
+  .set-row:hover [data-icon="barChart"] .ic-bar-3 {
+    transform: scaleY(1.26);
+    transition-delay: 50ms;
+    color: var(--ob-cyan);
+  }
+
+  /* Settings gear icon: crisp 15deg rotation (baseline preserved) */
   .dock-item:hover [data-icon="settings"] svg,
   .ob-circle-btn:not(:disabled):hover [data-icon="settings"] svg,
   .set-row:hover [data-icon="settings"] svg {
@@ -2173,22 +2519,45 @@ body {
     color: var(--ob-cyan);
   }
 
-  /* Caption Studio icon: 6deg tilt + cyan glow */
-  #shortcutStudioBtn:hover [data-icon="layers"] svg {
-    transform: rotate(6deg);
+  /* Caption Studio layers icon: stacked planes separate vertically + 6deg tilt */
+  #shortcutStudioBtn:hover [data-icon="layers"] svg,
+  .set-row:hover [data-icon="layers"] svg {
+    transform: rotate(5deg);
     color: var(--ob-cyan);
     filter: drop-shadow(0 0 6px rgba(87, 202, 255, 0.58));
   }
 
-  /* Caption Library icon: 1px crisp lift + cyan stroke */
-  #shortcutLibraryBtn:hover [data-icon="folder"] svg {
-    transform: translate3d(0, -1px, 0);
+  #shortcutStudioBtn:hover [data-icon="layers"] .ic-layer-top,
+  .set-row:hover [data-icon="layers"] .ic-layer-top {
+    transform: translate3d(0, -1.6px, 0);
+  }
+
+  #shortcutStudioBtn:hover [data-icon="layers"] .ic-layer-bot,
+  .set-row:hover [data-icon="layers"] .ic-layer-bot {
+    transform: translate3d(0, 1px, 0);
+  }
+
+  /* Caption Library folder icon: crisp lid/sheet lift + cyan stroke */
+  #shortcutLibraryBtn:hover [data-icon="folder"] .ic-folder-sheet {
+    transform: translate3d(0, -2px, 0);
+    color: #ffe082;
+  }
+
+  #shortcutLibraryBtn:hover [data-icon="folder"] .ic-folder-body {
+    transform: translate3d(0, -0.8px, 0);
     color: var(--ob-cyan);
+  }
+
+  /* Palette dots subtle sparkle on Look section hover */
+  .look-section:hover .ic-palette-dot {
+    color: var(--ob-cyan);
+    transform: scale(1.25);
   }
 
   /* Navigation arrows & chevrons */
   .shortcut-card:hover .chev-ic svg,
   .set-row:hover .chev-ic svg,
+  .set-chev-btn:hover svg,
   .see-all-btn:hover [data-icon="arrowRight"] svg {
     transform: translate3d(2px, 0, 0);
     color: var(--ob-text);
@@ -2198,25 +2567,77 @@ body {
     transform: translate3d(-2px, 0, 0);
   }
 
-  /* Download action icon: 2px downward cue */
-  button:not(:disabled):hover [data-icon="download"] svg,
-  .row-button:not(:disabled):hover [data-icon="download"] svg {
+  .ob-circle-btn:not(:disabled):hover [data-icon="externalLink"] .ic-ext-arrow {
+    transform: translate3d(1.5px, -1.5px, 0);
+    color: var(--ob-cyan);
+  }
+
+  /* Download action icon: 2px downward arrow inside static tray */
+  button:not(:disabled):hover [data-icon="download"] .ic-arrow-down,
+  .row-button:not(:disabled):hover [data-icon="download"] .ic-arrow-down {
     transform: translate3d(0, 2px, 0);
     color: var(--ob-cyan);
   }
 
-  /* Reset action icon: 20deg counter-clockwise spin */
-  button:not(:disabled):hover [data-icon="rotateCcw"] svg,
-  .set-row:hover [data-icon="rotateCcw"] svg {
-    transform: rotate(-20deg);
+  /* Upload arrow rises gently */
+  .lib-dropzone:hover [data-icon="upload"] .ic-arrow-up,
+  button:not(:disabled):hover [data-icon="upload"] .ic-arrow-up {
+    transform: translate3d(0, -2px, 0);
+    color: var(--ob-cyan);
   }
 
-  /* Play action icon: 2px rightward shift */
+  /* Clock hand subtle tick */
+  .ses-sync-card:hover [data-icon="clock"] .ic-clock-hand {
+    transform: rotate(18deg);
+  }
+
+  /* Copy sheet subtle separation */
+  button:not(:disabled):hover [data-icon="copy"] .ic-copy-front {
+    transform: translate3d(1.2px, -1.2px, 0);
+    color: var(--ob-cyan);
+  }
+
+  /* Archive & Cloud micro-motion in Backup */
+  button:not(:disabled):hover [data-icon="archive"] .ic-archive-lid {
+    transform: translate3d(0, -1.2px, 0);
+    color: var(--ob-cyan);
+  }
+
+  button:not(:disabled):hover [data-icon="cloud"] .ic-cloud-shape {
+    transform: translate3d(0, -1.5px, 0);
+    color: var(--ob-cyan);
+  }
+
+  /* Security shield subtle glow */
+  .set-row:hover [data-icon="shieldCheck"] svg {
+    color: var(--ob-green);
+  }
+
+  /* Crosshair focus tighten */
+  #studioResetPosBtn:not(:disabled):hover [data-icon="crosshair"] svg {
+    transform: scale(0.92);
+    color: var(--ob-cyan);
+  }
+
+  /* Reset action icon: 22deg counter-clockwise spin */
+  button:not(:disabled):hover [data-icon="rotateCcw"] svg,
+  .set-row:hover [data-icon="rotateCcw"] svg {
+    transform: rotate(-22deg);
+  }
+
+  /* Retry hover gentle rotation anticipation */
+  button:not(:disabled):not(.is-syncing):hover [data-icon="refresh"] svg {
+    transform: rotate(28deg);
+    color: var(--ob-cyan);
+  }
+
+  /* Play action icon: 2.5px rightward shift */
   .cta-primary:not(.is-stop):not(:disabled):hover [data-icon="play"] svg,
   #homeVoiceSampleBtn:not(.is-playing):not(:disabled):hover [data-icon="play"] svg,
   #studioTestLinesBtn:not(:disabled):hover [data-icon="play"] svg,
-  .mini-glass-btn:not(:disabled):hover [data-icon="play"] svg {
-    transform: translate3d(2px, 0, 0);
+  .mini-glass-btn:not(:disabled):hover [data-icon="play"] svg,
+  .mini-icon-btn:not(:disabled):hover [data-icon="play"] svg {
+    transform: translate3d(2.5px, 0, 0);
   }
 
   /* Delete action icon: red stroke tint ONLY, zero movement */
@@ -2228,21 +2649,41 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .ic-slot svg,
+  .ic-slot svg *,
   .dock-item::after,
   .subtab-btn::after,
   .studio-tab::after,
   .set-row::after,
-  .modal-option::after {
-    transition: none;
+  .modal-option::after,
+  .exact-badge,
+  .exact-badge .zap-bolt-core {
+    transition: opacity 85ms ease-out, color 85ms ease-out, border-color 85ms ease-out;
+  }
+
+  .exact-badge.is-exact-burst .zap-bolt-core,
+  .exact-badge.is-exact-burst .zap-ring,
+  .exact-badge.is-exact-burst .zap-arc {
+    animation: none;
+    opacity: 0;
+  }
+
+  .exact-badge.is-exact-burst .zap-bolt-core {
+    opacity: 1;
   }
 
   .lang-pill:hover [data-icon="chevronDown"] svg,
   .voice-chip:hover [data-icon="chevronDown"] svg,
   .dock-item:hover [data-icon="settings"] svg,
+  .dock-item:hover [data-icon="home"] .ic-home-frame,
+  .dock-item:hover [data-icon="barChart"] .ic-bar,
+  #sourceLangBtn:hover [data-icon="globe"] .ic-globe-meridians,
   #shortcutStudioBtn:hover [data-icon="layers"] svg,
-  #shortcutLibraryBtn:hover [data-icon="folder"] svg,
-  button:hover [data-icon="download"] svg,
+  #shortcutStudioBtn:hover [data-icon="layers"] path,
+  #shortcutLibraryBtn:hover [data-icon="folder"] path,
+  button:hover [data-icon="download"] .ic-arrow-down,
+  button:hover [data-icon="upload"] .ic-arrow-up,
   button:hover [data-icon="rotateCcw"] svg,
+  button:hover [data-icon="refresh"] svg,
   button:hover [data-icon="play"] svg,
   .shortcut-card:hover .chev-ic svg,
   .set-row:hover .chev-ic svg {

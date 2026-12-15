@@ -112,7 +112,13 @@ button {
 
 .exact-toggle-pill.on .exact-toggle-switch,
 .exact-toggle-pill[aria-checked="true"] .exact-toggle-switch {
-  background: var(--ob-blue);
+  background: linear-gradient(180deg, #ffcb52 0%, #e69500 100%);
+  box-shadow: 0 0 10px rgba(255, 194, 71, 0.36);
+}
+
+.exact-toggle-pill.on,
+.exact-toggle-pill[aria-checked="true"] {
+  border-color: rgba(255, 200, 82, 0.45);
 }
 
 .exact-toggle-pill.on .exact-toggle-switch i,

@@ -42,7 +42,9 @@ import {createLibraryController} from './library-controller.mjs';
 import {initLiquidGlassMotion} from './motion-tracker.mjs';
 import {createSessionController} from './session-controller.mjs';
 import {createSettingsController} from './settings-controller.mjs';
+import {createUiSoundManager} from './sound-manager.mjs';
 import {createStudioController} from './studio-controller.mjs';
+import {createTransitionEngine} from './transition-engine.mjs';
 
 const COPY = {
   ready: 'Ready to translate',
@@ -88,6 +90,12 @@ let toastTimer = null;
 let lastFocusedBeforeModal = null;
 let activeConfirmCallback = null;
 let motionCtrl = null;
+let soundMgr = null;
+let transitionEng = null;
+let exactBurstTimer = null;
+let langDirShiftTimer = null;
+let exactToggleBusy = false;
+let lastStudioTriggerId = 'shortcutStudioBtn';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -367,14 +375,22 @@ function renderHome() {
     }
   }
 
-  // Exact Mode toggle
-  setSwitch($('#homeExactSwitch'), settings.exactPrepEnabled !== false);
+  // Exact Mode toggle & shared steady visual state (never triggers burst/sound on restore)
+  const exactOn = settings.exactPrepEnabled !== false;
+  setSwitch($('#homeExactSwitch'), exactOn);
+  $('.exact-card')?.classList.toggle('is-exact-on', exactOn);
 
-  // Playback 2x2 independent switches + output count + always-accessible voice chip
+  // Playback 2x2 independent switches + output count + semantic cell states
   setSwitch($('#mixOriginalAudio'), mix.originalAudioEnabled);
   setSwitch($('#mixDubAudio'), mix.dubAudioEnabled);
   setSwitch($('#mixOriginalCaptions'), mix.sourceSubtitlesEnabled);
   setSwitch($('#mixTranslatedCaptions'), mix.translatedSubtitlesEnabled);
+
+  $('#mixOriginalAudio')?.closest('.play-cell')?.classList.toggle('is-muted', !mix.originalAudioEnabled);
+  $('#mixOriginalAudio')?.closest('.play-cell')?.classList.toggle('is-on', mix.originalAudioEnabled);
+  $('#mixDubAudio')?.closest('.play-cell')?.classList.toggle('is-on', mix.dubAudioEnabled);
+  $('#mixOriginalCaptions')?.closest('.play-cell')?.classList.toggle('is-on', mix.sourceSubtitlesEnabled);
+  $('#mixTranslatedCaptions')?.closest('.play-cell')?.classList.toggle('is-on', mix.translatedSubtitlesEnabled);
 
   const countOn = [
     mix.originalAudioEnabled,
@@ -399,10 +415,85 @@ function syncAllViews() {
   settingsCtrl?.render();
 }
 
+function triggerLangDirShift() {
+  const dirIcon = $('.lang-dir-icon');
+  if (!dirIcon) return;
+  clearTimeout(langDirShiftTimer);
+  dirIcon.classList.remove('is-shifting');
+  void dirIcon.offsetWidth;
+  dirIcon.classList.add('is-shifting');
+  langDirShiftTimer = setTimeout(() => {
+    dirIcon.classList.remove('is-shifting');
+  }, 240);
+}
+
+function triggerExactBurst() {
+  clearTimeout(exactBurstTimer);
+  const badges = [...document.querySelectorAll('.exact-badge')];
+  for (const badge of badges) {
+    badge.classList.remove('is-exact-burst');
+  }
+  if (badges[0]) void badges[0].offsetWidth;
+  for (const badge of badges) {
+    badge.classList.add('is-exact-burst');
+  }
+  exactBurstTimer = setTimeout(() => {
+    for (const badge of document.querySelectorAll('.exact-badge')) {
+      badge.classList.remove('is-exact-burst');
+    }
+  }, 480);
+}
+
+async function applyExactModeToggle(next, {userInitiated = false} = {}) {
+  if (exactToggleBusy) return false;
+  const prev = settings.exactPrepEnabled !== false;
+  if (prev === next) return true;
+  exactToggleBusy = true;
+
+  mutateSettings((s) => { s.exactPrepEnabled = next; }, {immediate: true});
+  syncAllViews();
+
+  if (userInitiated && !prev && next) {
+    triggerExactBurst();
+    void soundMgr?.play('exactOn', {
+      enabled: settings.uiSoundsEnabled !== false,
+      userInitiated: true
+    });
+  }
+
+  try {
+    const res = await toggleExactPrep(next);
+    if (res && res.ok === false) {
+      throw new Error(res.error || 'exact_toggle_failed');
+    }
+    return true;
+  } catch (err) {
+    // Honest rollback if background state toggle failed
+    clearTimeout(exactBurstTimer);
+    document.querySelectorAll('.exact-badge').forEach((b) => b.classList.remove('is-exact-burst'));
+    soundMgr?.stop();
+    mutateSettings((s) => { s.exactPrepEnabled = prev; }, {immediate: true});
+    syncAllViews();
+    showToast(err?.message ? `Could not update Exact Mode (${err.message})` : 'Could not update Exact Mode');
+    return false;
+  } finally {
+    exactToggleBusy = false;
+  }
+}
+
 /* ---------- Navigation & Bottom Dock ---------- */
-function navigateTo(route, {studioTab, sessionSubtab, settingsSubpage, settingsApiTab, restoreFocus = false} = {}) {
-  if (route === 'studio' && currentRoute !== 'studio') {
-    previousNonStudioRoute = currentRoute;
+function navigateTo(route, {
+  studioTab,
+  sessionSubtab,
+  settingsSubpage,
+  settingsApiTab,
+  restoreFocus = false,
+  triggerId = ''
+} = {}) {
+  const fromRoute = currentRoute;
+  if (route === 'studio' && fromRoute !== 'studio') {
+    previousNonStudioRoute = fromRoute;
+    if (triggerId) lastStudioTriggerId = triggerId;
   }
   stopVoiceSample();
   currentRoute = route;
@@ -414,49 +505,79 @@ function navigateTo(route, {studioTab, sessionSubtab, settingsSubpage, settingsA
     library: $('#viewLibrary'),
     settings: $('#viewSettings')
   };
-  Object.entries(views).forEach(([name, el]) => {
-    if (el) el.hidden = name !== route;
-  });
 
-  // Update bottom dock indicator (Home=0, Session=1, Settings=2; Studio/Library leave Home neutral)
-  const dockIdx = route === 'session' ? 1 : route === 'settings' ? 2 : 0;
-  const dock = $('#bottomDock');
-  if (dock) dock.dataset.activeIdx = String(dockIdx);
-  document.querySelectorAll('.dock-item').forEach((btn, i) => {
-    const on = i === dockIdx && route !== 'studio' && route !== 'library';
-    btn.classList.toggle('active', on);
-    if (on) btn.setAttribute('aria-current', 'page');
-    else btn.removeAttribute('aria-current');
-  });
+  let sharedTriggerEl = null;
+  if (route === 'studio' && fromRoute === 'home') {
+    sharedTriggerEl = document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn');
+  } else if (fromRoute === 'studio' && route === 'home') {
+    sharedTriggerEl = document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn');
+  } else if (route === 'library' && fromRoute === 'home') {
+    sharedTriggerEl = $('#shortcutLibraryBtn');
+  } else if (fromRoute === 'library' && route === 'home') {
+    sharedTriggerEl = $('#shortcutLibraryBtn');
+  }
 
-  // Lifecycle hooks
-  if (route === 'studio') {
-    studioCtrl?.setVisible(true);
-    if (studioTab) studioCtrl?.switchTab(studioTab);
+  let restoreFocusEl = null;
+  if (restoreFocus && fromRoute === 'studio' && route === 'home') {
+    restoreFocusEl = document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn');
+  } else if (restoreFocus && fromRoute === 'library' && route === 'home') {
+    restoreFocusEl = $('#shortcutLibraryBtn');
+  } else if (restoreFocus && route === 'settings') {
+    restoreFocusEl = $('#setRowStudio');
+  }
+
+  const updateShellAndLifecycle = () => {
+    // Update bottom dock indicator (Home=0, Session=1, Settings=2; Studio/Library leave Home neutral)
+    const dockIdx = route === 'session' ? 1 : route === 'settings' ? 2 : 0;
+    const dock = $('#bottomDock');
+    if (dock) dock.dataset.activeIdx = String(dockIdx);
+    document.querySelectorAll('.dock-item').forEach((btn, i) => {
+      const on = i === dockIdx && route !== 'studio' && route !== 'library';
+      btn.classList.toggle('active', on);
+      if (on) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+
+    if (route === 'studio') {
+      studioCtrl?.setVisible(true);
+      if (studioTab) studioCtrl?.switchTab(studioTab);
+    } else {
+      studioCtrl?.setVisible(false);
+    }
+
+    if (route === 'library') {
+      void libraryCtrl?.open();
+    }
+
+    if (route === 'session') {
+      if (sessionSubtab) sessionCtrl?.switchSubtab(sessionSubtab);
+      sessionCtrl?.startPolling();
+    } else {
+      sessionCtrl?.stopPolling();
+    }
+
+    if (route === 'settings') {
+      settingsCtrl?.openSubpage(settingsSubpage || 'root', {apiTab: settingsApiTab, animate: false});
+    }
+  };
+
+  if (transitionEng) {
+    transitionEng.transitionRoute({
+      fromRoute,
+      toRoute: route,
+      views,
+      sharedTriggerEl,
+      restoreFocusEl,
+      onAfterSwap: updateShellAndLifecycle
+    });
   } else {
-    studioCtrl?.setVisible(false);
-  }
-
-  if (route === 'library') {
-    void libraryCtrl?.open();
-  }
-
-  if (route === 'session') {
-    if (sessionSubtab) sessionCtrl?.switchSubtab(sessionSubtab);
-    sessionCtrl?.startPolling();
-  } else {
-    sessionCtrl?.stopPolling();
-  }
-
-  if (route === 'settings') {
-    settingsCtrl?.openSubpage(settingsSubpage || 'root', {apiTab: settingsApiTab});
-  }
-
-  const scroller = $('#popupMain');
-  if (scroller) scroller.scrollTop = 0;
-
-  if (restoreFocus) {
-    requestAnimationFrame(() => $('#shortcutStudioBtn')?.focus());
+    Object.entries(views).forEach(([name, el]) => {
+      if (el) el.hidden = name !== route;
+    });
+    updateShellAndLifecycle();
+    const scroller = $('#popupMain');
+    if (scroller) scroller.scrollTop = 0;
+    if (restoreFocusEl) requestAnimationFrame(() => restoreFocusEl.focus());
   }
 }
 
@@ -643,6 +764,7 @@ function openLangPicker({mode = 'target', triggerEl = null} = {}) {
           mutateSettings((s) => { s.sourceLanguage = item.code; }, {immediate: true});
           syncAllViews();
           closeModals();
+          if (prev !== item.code) triggerLangDirShift();
           if (prev !== item.code && isActive) {
             showToast(`Source: ${item.englishName} · Updating live & exact pipeline…`);
           } else if (item.unsupportedReason) {
@@ -651,9 +773,11 @@ function openLangPicker({mode = 'target', triggerEl = null} = {}) {
             showToast(`Source language: ${item.englishName}`);
           }
         } else {
+          const prevTarget = settings.targetLanguage || 'en';
           mutateSettings((s) => { s.targetLanguage = item.code; }, {immediate: true});
           syncAllViews();
           closeModals();
+          if (prevTarget !== item.code) triggerLangDirShift();
           showToast(isActive ? `Output: ${item.englishName} · Updating active session…` : `Output language: ${item.englishName}`);
         }
       });
@@ -761,22 +885,17 @@ function bindHomeAndShell() {
   $('#dockSettingsBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'root'}));
 
   // Shortcut Nav
-  $('#shortcutStudioBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look'}));
+  $('#shortcutStudioBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look', triggerId: 'shortcutStudioBtn'}));
   $('#shortcutLibraryBtn')?.addEventListener('click', () => navigateTo('library'));
-  $('#libraryBackBtn')?.addEventListener('click', () => {
-    navigateTo('home');
-    requestAnimationFrame(() => $('#shortcutLibraryBtn')?.focus());
-  });
-  $('#seeAllLooksBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look'}));
+  $('#libraryBackBtn')?.addEventListener('click', () => navigateTo('home', {restoreFocus: true}));
+  $('#seeAllLooksBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look', triggerId: 'seeAllLooksBtn'}));
   $('#footerPrivacyBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'privacy'}));
   $('#studioBackBtn')?.addEventListener('click', () => navigateTo(previousNonStudioRoute === 'settings' ? 'settings' : 'home', {restoreFocus: true}));
 
   // Exact Mode Switch & Accessible Info Popover/Guide
   $('#homeExactSwitch')?.addEventListener('click', async () => {
     const next = !(settings.exactPrepEnabled !== false);
-    mutateSettings((s) => { s.exactPrepEnabled = next; }, {immediate: true});
-    await toggleExactPrep(next);
-    syncAllViews();
+    await applyExactModeToggle(next, {userInitiated: true});
   });
 
   const tipWrap = $('#exactTooltipWrap');
@@ -886,8 +1005,7 @@ function bindHomeAndShell() {
       if (currentRoute === 'studio') {
         navigateTo(previousNonStudioRoute === 'settings' ? 'settings' : 'home', {restoreFocus: true});
       } else if (currentRoute === 'library') {
-        navigateTo('home');
-        requestAnimationFrame(() => $('#shortcutLibraryBtn')?.focus());
+        navigateTo('home', {restoreFocus: true});
       } else if (currentRoute === 'settings' && !settingsCtrl?.isAtRoot()) {
         settingsCtrl.openSubpage('root');
       }
@@ -899,6 +1017,11 @@ function bindHomeAndShell() {
 (async () => {
   stampIcons();
   motionCtrl = initLiquidGlassMotion();
+  soundMgr = createUiSoundManager();
+  transitionEng = createTransitionEngine({
+    shellEl: $('#popupShell'),
+    scrollerEl: $('#popupMain')
+  });
   bindHomeAndShell();
 
   const data = await loadBootstrapState();
@@ -969,6 +1092,8 @@ function bindHomeAndShell() {
       showToast('Lingo restored to defaults');
     },
     onSyncAllViews: syncAllViews,
+    onToggleExactMode: (next, opts) => applyExactModeToggle(next, opts),
+    onSubpageTransition: (pane, opts) => transitionEng?.transitionSubpane(pane, opts),
     languageLabelFn: languageName
   });
 
@@ -998,7 +1123,11 @@ function bindHomeAndShell() {
 window.addEventListener('pagehide', () => {
   clearInterval(statePollTimer);
   clearTimeout(toastTimer);
+  clearTimeout(exactBurstTimer);
+  clearTimeout(langDirShiftTimer);
   motionCtrl?.destroy();
+  transitionEng?.destroy();
+  soundMgr?.destroy();
   sessionCtrl?.stopPolling();
   studioCtrl?.destroy();
   stopVoiceSample();

@@ -351,7 +351,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   subtitleHoldSeconds: 6,
   syncVoiceName: 'Kore',
   syncVoiceModel: DEFAULT_VOICE_MODEL,
-  exactPrepEnabled: true
+  exactPrepEnabled: true,
+  uiSoundsEnabled: true
 });
 
 // Caption look presets. `look` only carries appearance fields; position,
@@ -528,7 +529,10 @@ export function normalizeSettings(input = {}) {
     syncVoiceModel: VOICE_MODELS.includes(input.syncVoiceModel) ? input.syncVoiceModel : DEFAULT_SETTINGS.syncVoiceModel,
     exactPrepEnabled: input.exactPrepEnabled === undefined || input.exactPrepEnabled === null
       ? DEFAULT_SETTINGS.exactPrepEnabled
-      : Boolean(input.exactPrepEnabled)
+      : Boolean(input.exactPrepEnabled),
+    uiSoundsEnabled: input.uiSoundsEnabled === undefined || input.uiSoundsEnabled === null
+      ? DEFAULT_SETTINGS.uiSoundsEnabled
+      : Boolean(input.uiSoundsEnabled)
   };
 }
 

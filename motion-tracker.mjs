@@ -19,6 +19,8 @@ const INTERACTIVE_SELECTOR = [
   '.modal-option',
   '.saved-row',
   '.lib-saved-card',
+  '.ses-chip',
+  '.exact-toggle-pill',
   '.ghost-button',
   '.row-button',
   '.pill-cta'

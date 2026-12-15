@@ -88,7 +88,7 @@
             </div>
             <p class="exact-sub">Builds precise subtitles in the background</p>
           </div>
-          <button type="button" class="ob-switch" id="homeExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode">
+          <button type="button" class="ob-switch exact-switch" id="homeExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode">
             <span class="ob-switch-thumb" aria-hidden="true"></span>
           </button>
         </section>
@@ -637,10 +637,10 @@
 
         <!-- SETTINGS ROOT LIST (Matches 03-settings.png) -->
         <div id="settingsRootList" class="settings-list">
-          <div class="set-row ob-glass">
-            <span class="ob-icon-badge"><span class="ic-slot" data-icon="zap"></span></span>
+          <div class="set-row ob-glass exact-setting-row">
+            <span class="ob-icon-badge exact-badge"><span class="ic-slot" data-icon="zap"></span></span>
             <div class="set-copy"><b>Exact Mode</b><small>Background audio extraction</small></div>
-            <button type="button" class="ob-switch" id="setExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode"><span class="ob-switch-thumb"></span></button>
+            <button type="button" class="ob-switch exact-switch" id="setExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode"><span class="ob-switch-thumb"></span></button>
             <button type="button" class="set-chev-btn" id="setOpenExactGuideBtn" aria-label="Open Exact Mode guide"><span class="ic-slot" data-icon="chevronRight"></span></button>
           </div>
 
@@ -827,6 +827,10 @@
               <label for="setRecordingSwitch">Save WAV + SRT on stop</label>
               <button type="button" class="ob-switch" id="setRecordingSwitch" role="switch" aria-checked="false"><span class="ob-switch-thumb"></span></button>
             </div>
+            <div class="control-row">
+              <label for="setUiSoundsSwitch">UI Sound Effects</label>
+              <button type="button" class="ob-switch" id="setUiSoundsSwitch" role="switch" aria-checked="true" aria-label="UI Sound Effects"><span class="ob-switch-thumb"></span></button>
+            </div>
           </div>
         </div>
 
@@ -847,7 +851,7 @@
             </div>
             <div class="control-row">
               <label for="setSubExactSwitch">Background Exact extraction</label>
-              <button type="button" class="ob-switch" id="setSubExactSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+              <button type="button" class="ob-switch exact-switch" id="setSubExactSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
             </div>
           </div>
         </div>

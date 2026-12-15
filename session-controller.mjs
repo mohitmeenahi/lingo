@@ -445,10 +445,17 @@ export function createSessionController({
     });
   });
 
+  let copyTimer = null;
+
   els.retryBtn?.addEventListener('click', async () => {
-    await retryExactPrep();
-    onShowToast?.('Retrying Exact audio extraction');
-    await refreshSessionNow();
+    els.retryBtn?.classList.add('is-syncing');
+    try {
+      await retryExactPrep();
+      onShowToast?.('Retrying Exact audio extraction');
+      await refreshSessionNow();
+    } finally {
+      els.retryBtn?.classList.remove('is-syncing');
+    }
   });
 
   els.downloadSrtBtn?.addEventListener('click', () => {
@@ -464,8 +471,20 @@ export function createSessionController({
 
   els.copyLogBtn?.addEventListener('click', async () => {
     const safeJson = redactSecrets(JSON.stringify(latestData || {note: 'idle'}, null, 2));
-    await navigator.clipboard.writeText(safeJson).catch(() => {});
-    onShowToast?.('Redacted session log copied');
+    try {
+      await navigator.clipboard.writeText(safeJson);
+      clearTimeout(copyTimer);
+      const slot = els.copyLogBtn.querySelector('.ic-slot');
+      if (slot) slot.innerHTML = iconMarkup('check');
+      els.copyLogBtn.classList.add('is-copied');
+      copyTimer = setTimeout(() => {
+        if (slot) slot.innerHTML = iconMarkup('copy');
+        els.copyLogBtn?.classList.remove('is-copied');
+      }, 1200);
+      onShowToast?.('Redacted session log copied');
+    } catch {
+      onShowToast?.('Clipboard unavailable');
+    }
   });
 
   els.alertBtn?.addEventListener('click', () => {

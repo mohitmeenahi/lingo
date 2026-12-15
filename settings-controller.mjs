@@ -56,6 +56,8 @@ export function createSettingsController({
   onAuditionVoice,
   onResetAllConfirmed,
   onSyncAllViews,
+  onToggleExactMode,
+  onSubpageTransition,
   languageLabelFn
 }) {
   let activeSubpage = 'root';
@@ -85,7 +87,8 @@ export function createSettingsController({
     els.statusMsg.classList.toggle('is-error', Boolean(msg && isError));
   }
 
-  function openSubpage(name = 'root', {apiTab} = {}) {
+  function openSubpage(name = 'root', {apiTab, animate = true} = {}) {
+    const prevSubpage = activeSubpage;
     activeSubpage = name;
     const isRoot = name === 'root';
     if (els.subBackBtn) els.subBackBtn.hidden = isRoot;
@@ -99,6 +102,10 @@ export function createSettingsController({
     if (apiTab) switchApiTab(apiTab);
     showInlineStatus('');
     render();
+    if (animate && prevSubpage !== name) {
+      const targetPane = isRoot ? els.rootList : els.subpages[name];
+      onSubpageTransition?.(targetPane, {direction: isRoot ? -1 : 1});
+    }
     if (!isRoot) requestAnimationFrame(() => els.subBackBtn?.focus());
   }
 
@@ -121,8 +128,10 @@ export function createSettingsController({
     const mix = outputMix(s);
     const cs = s.captionStyle || {};
 
-    onSetSwitch(document.getElementById('setExactSwitch'), s.exactPrepEnabled !== false);
-    onSetSwitch(document.getElementById('setSubExactSwitch'), s.exactPrepEnabled !== false);
+    const exactOn = s.exactPrepEnabled !== false;
+    onSetSwitch(document.getElementById('setExactSwitch'), exactOn);
+    onSetSwitch(document.getElementById('setSubExactSwitch'), exactOn);
+    document.querySelector('.exact-setting-row')?.classList.toggle('is-exact-on', exactOn);
 
     // Root summary pills
     const langPill = document.getElementById('setLangSummaryPill');
@@ -203,6 +212,7 @@ export function createSettingsController({
     const voiceVal = document.getElementById('setVoicePersonaVal');
     if (voiceVal) voiceVal.textContent = s.syncVoiceName || 'Kore';
     onSetSwitch(document.getElementById('setRecordingSwitch'), Boolean(s.recording));
+    onSetSwitch(document.getElementById('setUiSoundsSwitch'), s.uiSoundsEnabled !== false);
 
     // Captions & Engine subpage
     const subModeSel = document.getElementById('setSubMode');
@@ -260,15 +270,23 @@ export function createSettingsController({
 
     document.getElementById('setExactSwitch')?.addEventListener('click', async () => {
       const next = !(getSettings().exactPrepEnabled !== false);
-      mutateSettings((s) => { s.exactPrepEnabled = next; }, {immediate: true});
-      await toggleExactPrep(next);
-      onSyncAllViews?.();
+      if (onToggleExactMode) {
+        await onToggleExactMode(next, {userInitiated: true});
+      } else {
+        mutateSettings((s) => { s.exactPrepEnabled = next; }, {immediate: true});
+        await toggleExactPrep(next);
+        onSyncAllViews?.();
+      }
     });
     document.getElementById('setSubExactSwitch')?.addEventListener('click', async () => {
       const next = !(getSettings().exactPrepEnabled !== false);
-      mutateSettings((s) => { s.exactPrepEnabled = next; }, {immediate: true});
-      await toggleExactPrep(next);
-      onSyncAllViews?.();
+      if (onToggleExactMode) {
+        await onToggleExactMode(next, {userInitiated: true});
+      } else {
+        mutateSettings((s) => { s.exactPrepEnabled = next; }, {immediate: true});
+        await toggleExactPrep(next);
+        onSyncAllViews?.();
+      }
     });
 
     document.getElementById('setRowLanguages')?.addEventListener('click', () => onOpenLangModal?.());
@@ -410,6 +428,10 @@ export function createSettingsController({
     document.getElementById('setVoiceSampleBtn')?.addEventListener('click', () => onAuditionVoice?.(document.getElementById('setVoiceSampleBtn')));
     document.getElementById('setRecordingSwitch')?.addEventListener('click', () => {
       mutateSettings((s) => { s.recording = !s.recording; }, {immediate: true});
+      render();
+    });
+    document.getElementById('setUiSoundsSwitch')?.addEventListener('click', () => {
+      mutateSettings((s) => { s.uiSoundsEnabled = !(s.uiSoundsEnabled !== false); }, {immediate: true});
       render();
     });
 
