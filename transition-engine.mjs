@@ -1,15 +1,16 @@
 /**
- * transition-engine.mjs — Project Silk Motion Coordinator.
- * Implements:
- * - Silk Flow (~550ms) for primary dock navigation (Home <-> Session <-> Settings)
- * - Container Transform (~650ms) for nested navigation (Studio, Library, See All, subpages)
- * - Floating Capsule (~500ms) for segmented tab navigation (capsule glide + scale/blur crossfade)
- * Zero bright flash sweeps, zero decorative navigation audio, clean mid-flight cancellation.
+ * transition-engine.mjs — Project Silk Route, Shared-Element & Tab Transition Coordinator.
+ * - Uses live route views cleanly (no ID-stripping cloneNode hacks that break CSS layout!)
+ * - Silk Flow (~540ms): coordinated simultaneous cross-motion for Home <-> Session <-> Settings
+ * - Container Transform (~560ms open / ~500ms close): live FLIP + radius morph for Studio / Library
+ * - Floating Capsule (~500ms): continuous sliding glass pill across segmented tab bars
+ * 100% interruptible mid-flight with zero orphan nodes or stuck visibility.
  */
 
 const SILK_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
-const SILK_FLOW_MS = 550;
-const SILK_CONTAINER_MS = 650;
+const SILK_FLOW_MS = 540;
+const SILK_CONTAINER_OPEN_MS = 560;
+const SILK_CONTAINER_CLOSE_MS = 500;
 const SILK_CAPSULE_MS = 500;
 
 const DOCK_INDEX = {
@@ -37,18 +38,14 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
   const height = activeBtn.offsetHeight || 0;
   if (width <= 0 || height <= 0) return capsule;
 
-  if (immediate) {
-    capsule.dataset.immediate = '1';
-  } else {
-    delete capsule.dataset.immediate;
-  }
+  if (immediate) capsule.dataset.immediate = '1';
+  else delete capsule.dataset.immediate;
 
   capsule.style.width = `${width}px`;
   capsule.style.height = `${height}px`;
   capsule.style.transform = `translate3d(${left}px, ${top}px, 0)`;
 
   if (immediate) {
-    // Force style flush once so subsequent tab clicks glide from this resting position
     void capsule.offsetWidth;
     delete capsule.dataset.immediate;
   }
@@ -57,8 +54,7 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
 
 export function syncAllFloatingCapsules(rootEl = globalThis.document, { immediate = false } = {}) {
   if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
-  const lists = rootEl.querySelectorAll('.studio-tabs, .subtabs');
-  lists.forEach((list) => syncFloatingCapsule(list, { immediate }));
+  rootEl.querySelectorAll('.studio-tabs, .subtabs').forEach((list) => syncFloatingCapsule(list, { immediate }));
 }
 
 export function createTransitionEngine({
@@ -69,9 +65,17 @@ export function createTransitionEngine({
   let navToken = 0;
   let activeAnimations = [];
   let activeOverlays = [];
+  let activeResetters = [];
   const scrollMemory = new Map();
 
   const prefersReduced = () => Boolean(reducedMotionMq?.matches);
+
+  function flushExitStates() {
+    const resets = activeResetters.splice(0);
+    for (const fn of resets) {
+      try { fn(); } catch {}
+    }
+  }
 
   function cleanupOverlays() {
     for (const el of activeOverlays) {
@@ -87,6 +91,7 @@ export function createTransitionEngine({
     }
     activeAnimations = [];
     cleanupOverlays();
+    flushExitStates();
   }
 
   function trackAnimation(anim) {
@@ -99,52 +104,48 @@ export function createTransitionEngine({
     return anim;
   }
 
-  function clampRect(rect, shellRect) {
+  function clampRect(rect, containerRect) {
     return {
-      left: rect.left - shellRect.left,
-      top: rect.top - shellRect.top,
+      left: rect.left - containerRect.left,
+      top: rect.top - containerRect.top,
       width: Math.max(40, rect.width),
       height: Math.max(36, rect.height)
     };
   }
 
-  function spawnOutgoingGhost(fromEl, scrollOffset, { token } = {}) {
-    if (!fromEl || !shellEl || !scrollerEl || typeof fromEl.cloneNode !== 'function') return null;
-    const shellRect = shellEl.getBoundingClientRect?.();
-    const scrollerRect = scrollerEl.getBoundingClientRect?.();
-    if (!shellRect || !scrollerRect || scrollerRect.height <= 0) return null;
-
-    const clip = document.createElement('div');
-    clip.className = 'silk-flow-ghost-clip';
-    clip.setAttribute('aria-hidden', 'true');
-    clip.style.left = `${Math.round(scrollerRect.left - shellRect.left)}px`;
-    clip.style.top = `${Math.round(scrollerRect.top - shellRect.top)}px`;
-    clip.style.width = `${Math.round(scrollerRect.width)}px`;
-    clip.style.height = `${Math.round(scrollerRect.height)}px`;
-
-    const ghost = fromEl.cloneNode(true);
-    ghost.hidden = false;
-    ghost.removeAttribute('id');
-    ghost.querySelectorAll?.('[id]').forEach((node) => node.removeAttribute('id'));
-    ghost.style.transform = `translate3d(0, ${-Math.round(scrollOffset || 0)}px, 0)`;
-
-    clip.appendChild(ghost);
-    shellEl.appendChild(clip);
-    activeOverlays.push(clip);
-
-    const removeGhost = () => {
-      if (navToken === token && clip.isConnected) {
-        clip.remove();
-        activeOverlays = activeOverlays.filter((o) => o !== clip);
+  function prepareExitingView(fromEl, prevScrollOffset, viewportHeight, toEl, token) {
+    if (!fromEl || !fromEl.classList) return () => {};
+    fromEl.hidden = false;
+    fromEl.classList.add('is-exiting-route');
+    const clampedH = Math.max(200, Math.round(viewportHeight - 20));
+    fromEl.style.height = `${clampedH}px`;
+    if (prevScrollOffset > 0) {
+      try { fromEl.scrollTop = prevScrollOffset; } catch {}
+    }
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      fromEl.classList.remove('is-exiting-route');
+      fromEl.classList.remove('is-reverse-container');
+      fromEl.style.removeProperty('height');
+      fromEl.style.removeProperty('transform-origin');
+      fromEl.style.removeProperty('border-radius');
+      fromEl.style.removeProperty('transform');
+      fromEl.style.removeProperty('opacity');
+      if (fromEl !== toEl) {
+        fromEl.hidden = true;
       }
+      void token;
     };
-    return { clip, ghost, removeGhost };
+    activeResetters.push(cleanup);
+    return cleanup;
   }
 
   function spawnContainerProxy(fromRect, toRect, {
-    duration = SILK_CONTAINER_MS,
+    duration = SILK_CONTAINER_OPEN_MS,
     reverse = false,
-    fromRadius = '18px',
+    fromRadius = '16px',
     toRadius = '14px',
     token
   } = {}) {
@@ -180,14 +181,14 @@ export function createTransitionEngine({
       {
         transform: startTransform,
         borderRadius: reverse ? toRadius : fromRadius,
-        opacity: reverse ? 0.72 : 0.94
+        opacity: reverse ? 0.65 : 0.88
       },
       {
         transform: endTransform,
         borderRadius: reverse ? fromRadius : toRadius,
         opacity: 0
       }
-    ], { duration, easing: SILK_EASE, fill: 'forwards' });
+    ], { duration, easing: SILK_EASE });
 
     trackAnimation(anim);
     anim.finished.then(() => {
@@ -214,36 +215,28 @@ export function createTransitionEngine({
     }
     activeAnimations = [];
     cleanupOverlays();
+    flushExitStates();
 
     const toEl = views[toRoute] || null;
+    const fromEl = fromRoute ? (views[fromRoute] || null) : null;
     const prevScrollOffset = scrollerEl?.scrollTop || 0;
     if (fromRoute && scrollerEl) {
       scrollMemory.set(fromRoute, prevScrollOffset);
     }
-    const fromEl = fromRoute ? (views[fromRoute] || null) : null;
 
     const shellRect = shellEl?.getBoundingClientRect?.();
+    const scrollerRect = scrollerEl?.getBoundingClientRect?.();
     const isForwardShared = (toRoute === 'studio' || toRoute === 'library') && Boolean(sharedTriggerEl) && Boolean(shellRect);
     const isReverseShared = (fromRoute === 'studio' || fromRoute === 'library') && toRoute === 'home' && Boolean(sharedTriggerEl) && Boolean(shellRect);
 
     let forwardSourceRect = null;
-    let triggerRadius = '18px';
+    let triggerRadius = '16px';
     if (isForwardShared && !prefersReduced()) {
       const r = sharedTriggerEl.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) forwardSourceRect = clampRect(r, shellRect);
-      const computedRadius = globalThis.getComputedStyle?.(sharedTriggerEl)?.borderRadius;
-      if (computedRadius && computedRadius !== '0px') triggerRadius = computedRadius;
+      const cr = globalThis.getComputedStyle?.(sharedTriggerEl)?.borderRadius;
+      if (cr && cr !== '0px') triggerRadius = cr;
     }
-
-    let reverseSourceRect = null;
-    if (isReverseShared && !prefersReduced() && scrollerEl) {
-      reverseSourceRect = clampRect(scrollerEl.getBoundingClientRect(), shellRect);
-    }
-
-    // Snapshot outgoing view before DOM swap so Silk Flow / Container Transform cross-animates smoothly
-    const ghostWrap = (!prefersReduced() && fromEl && fromRoute !== toRoute)
-      ? spawnOutgoingGhost(fromEl, prevScrollOffset, { token })
-      : null;
 
     onBeforeSwap?.();
     Object.entries(views).forEach(([name, el]) => {
@@ -261,7 +254,6 @@ export function createTransitionEngine({
       }
     }
 
-    // Sync any newly visible Floating Capsules cleanly without jump
     syncAllFloatingCapsules(toEl, { immediate: true });
 
     if (restoreFocusEl && typeof restoreFocusEl.focus === 'function') {
@@ -269,108 +261,158 @@ export function createTransitionEngine({
       raf(() => restoreFocusEl.focus({ preventScroll: true }));
     }
 
-    if (!toEl || typeof toEl.animate !== 'function' || fromRoute === toRoute) {
-      ghostWrap?.removeGhost?.();
-      return;
-    }
+    if (!toEl || typeof toEl.animate !== 'function' || fromRoute === toRoute || !fromEl) return;
 
     if (prefersReduced()) {
-      ghostWrap?.removeGhost?.();
       trackAnimation(toEl.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 90, easing: 'ease-out' }));
       return;
     }
 
-    // Container Transform (Forward): Studio / Library / See All
-    if (isForwardShared && forwardSourceRect && shellRect) {
+    const viewportH = scrollerRect?.height || shellRect?.height || 540;
+    const hideFromProperly = (cleanupFn) => {
+      cleanupFn();
+      Object.entries(views).forEach(([name, el]) => {
+        if (el) el.hidden = name !== toRoute;
+      });
+    };
+
+    // Container Transform Forward (Home -> Studio / Library / See All)
+    if (isForwardShared && forwardSourceRect && shellRect && scrollerRect) {
       const destRect = clampRect(toEl.getBoundingClientRect(), shellRect);
-      if (ghostWrap?.clip?.animate) {
-        const bgAnim = ghostWrap.clip.animate([
+      const cleanupExit = prepareExitingView(fromEl, prevScrollOffset, viewportH, toEl, token);
+      if (typeof fromEl.animate === 'function') {
+        const outAnim = fromEl.animate([
           { opacity: 1, transform: 'scale(1)' },
           { opacity: 0, transform: 'scale(0.96)' }
-        ], { duration: SILK_CONTAINER_MS, easing: SILK_EASE, fill: 'forwards' });
-        trackAnimation(bgAnim);
-        bgAnim.finished.then(ghostWrap.removeGhost, ghostWrap.removeGhost);
+        ], { duration: SILK_CONTAINER_OPEN_MS, easing: SILK_EASE });
+        trackAnimation(outAnim);
+        outAnim.finished.then(() => {
+          if (navToken === token) hideFromProperly(cleanupExit);
+        }, () => cleanupExit());
       } else {
-        ghostWrap?.removeGhost?.();
+        cleanupExit();
       }
 
       spawnContainerProxy(forwardSourceRect, destRect, {
-        duration: SILK_CONTAINER_MS,
+        duration: SILK_CONTAINER_OPEN_MS,
         reverse: false,
         fromRadius: triggerRadius,
         toRadius: originMode === 'gallery' ? '14px' : '16px',
         token
       });
 
-      const dx = (forwardSourceRect.left + forwardSourceRect.width / 2) - (destRect.left + destRect.width / 2);
-      const dy = (forwardSourceRect.top + forwardSourceRect.height / 2) - (destRect.top + destRect.height / 2);
-      const sx = Math.max(0.45, Math.min(0.96, forwardSourceRect.width / Math.max(1, destRect.width)));
-      const sy = Math.max(0.28, Math.min(0.94, forwardSourceRect.height / Math.max(1, destRect.height)));
-      trackAnimation(toEl.animate([
-        {
-          opacity: 0,
-          transform: `translate3d(${(dx * 0.35).toFixed(1)}px, ${(dy * 0.35).toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`
-        },
-        {
-          opacity: 1,
-          transform: 'translate3d(0, 0, 0) scale(1, 1)'
-        }
-      ], { duration: SILK_CONTAINER_MS, easing: SILK_EASE }));
+      toEl.classList?.add('is-entering-route');
+      if (toEl.style) toEl.style.transformOrigin = 'top left';
+      const dx = forwardSourceRect.left - destRect.left;
+      const dy = forwardSourceRect.top - destRect.top;
+      const sx = Math.max(0.42, Math.min(0.95, forwardSourceRect.width / Math.max(1, destRect.width)));
+      const sy = Math.max(0.24, Math.min(0.94, forwardSourceRect.height / Math.max(1, destRect.height)));
+      const inAnim = toEl.animate([
+        { opacity: 0, transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})` },
+        { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1, 1)' }
+      ], { duration: SILK_CONTAINER_OPEN_MS, easing: SILK_EASE });
+      trackAnimation(inAnim);
+      inAnim.finished.then(() => {
+        toEl.classList?.remove('is-entering-route');
+        toEl.style?.removeProperty?.('transform-origin');
+      }, () => {
+        toEl.classList?.remove('is-entering-route');
+        toEl.style?.removeProperty?.('transform-origin');
+      });
       return;
     }
 
-    // Container Transform (Reverse): Studio / Library -> Home
-    if (isReverseShared && reverseSourceRect && shellRect && sharedTriggerEl) {
-      const cardRect = sharedTriggerEl.getBoundingClientRect();
-      if (cardRect.width > 0 && cardRect.height > 0) {
-        const computedRadius = globalThis.getComputedStyle?.(sharedTriggerEl)?.borderRadius || '18px';
-        spawnContainerProxy(reverseSourceRect, clampRect(cardRect, shellRect), {
-          duration: SILK_CONTAINER_MS,
+    // Container Transform Reverse (Studio / Library -> Home)
+    if (isReverseShared && shellRect && scrollerRect && sharedTriggerEl) {
+      const cardRectRaw = sharedTriggerEl.getBoundingClientRect();
+      const cardVisibleInViewport = cardRectRaw.width > 0
+        && cardRectRaw.height > 0
+        && cardRectRaw.bottom > scrollerRect.top + 8
+        && cardRectRaw.top < scrollerRect.bottom - 8;
+
+      if (cardVisibleInViewport) {
+        const destCardRect = clampRect(cardRectRaw, shellRect);
+        const startRect = clampRect(scrollerRect, shellRect);
+        const computedRadius = globalThis.getComputedStyle?.(sharedTriggerEl)?.borderRadius || '16px';
+        const cleanupExit = prepareExitingView(fromEl, prevScrollOffset, viewportH, toEl, token);
+        fromEl.classList?.add('is-reverse-container');
+
+        if (fromEl.style) fromEl.style.transformOrigin = 'top left';
+        const dx = destCardRect.left - (startRect.left + 13);
+        const dy = destCardRect.top - (startRect.top + 10);
+        const sx = Math.max(0.28, Math.min(0.95, destCardRect.width / Math.max(1, startRect.width - 26)));
+        const sy = Math.max(0.14, Math.min(0.94, destCardRect.height / Math.max(1, startRect.height - 20)));
+
+        spawnContainerProxy(startRect, destCardRect, {
+          duration: SILK_CONTAINER_CLOSE_MS,
           reverse: true,
           fromRadius: computedRadius,
           toRadius: '16px',
           token
         });
+
+        if (typeof fromEl.animate === 'function') {
+          const outGeomAnim = fromEl.animate([
+            { transform: 'translate3d(0, 0, 0) scale(1, 1)', borderRadius: '16px' },
+            { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`, borderRadius: computedRadius }
+          ], { duration: SILK_CONTAINER_CLOSE_MS, easing: SILK_EASE });
+          const outFadeAnim = fromEl.animate([
+            { opacity: 1, offset: 0 },
+            { opacity: 0.96, offset: 0.55 },
+            { opacity: 0, offset: 1 }
+          ], { duration: SILK_CONTAINER_CLOSE_MS, easing: 'linear' });
+          trackAnimation(outGeomAnim);
+          trackAnimation(outFadeAnim);
+          outGeomAnim.finished.then(() => {
+            if (navToken === token) hideFromProperly(cleanupExit);
+          }, () => cleanupExit());
+        } else {
+          cleanupExit();
+        }
+
+        toEl.classList?.add('is-entering-route');
+        const inAnim = toEl.animate([
+          { opacity: 0.42, transform: 'scale(0.96)' },
+          { opacity: 1, transform: 'scale(1)' }
+        ], { duration: SILK_CONTAINER_CLOSE_MS, easing: SILK_EASE });
+        trackAnimation(inAnim);
+        inAnim.finished.then(() => toEl.classList?.remove('is-entering-route'), () => toEl.classList?.remove('is-entering-route'));
+        return;
       }
-      if (ghostWrap?.clip?.animate) {
-        const outAnim = ghostWrap.clip.animate([
-          { opacity: 1, transform: 'scale(1)' },
-          { opacity: 0, transform: 'scale(0.94)' }
-        ], { duration: Math.round(SILK_CONTAINER_MS * 0.85), easing: SILK_EASE, fill: 'forwards' });
-        trackAnimation(outAnim);
-        outAnim.finished.then(ghostWrap.removeGhost, ghostWrap.removeGhost);
-      } else {
-        ghostWrap?.removeGhost?.();
-      }
-      trackAnimation(toEl.animate([
-        { opacity: 0.45, transform: 'scale(0.96)' },
-        { opacity: 1, transform: 'scale(1)' }
-      ], { duration: SILK_CONTAINER_MS, easing: SILK_EASE }));
-      return;
+      // Scrolled out of viewport -> clean Silk Flow fallback
     }
 
-    // Silk Flow: Main Dock Navigation (Home <-> Session <-> Settings)
+    // Silk Flow: Main Dock Navigation (Home <-> Session <-> Settings) & Fallback
     const fromIdx = DOCK_INDEX[fromRoute] ?? 0;
     const toIdx = DOCK_INDEX[toRoute] ?? 0;
     const forward = toIdx >= fromIdx;
-    const inStartY = forward ? 20 : -14;
-    const outEndY = forward ? -14 : 20;
+    const inStartY = forward ? 18 : -12;
+    const outEndY = forward ? -12 : 18;
 
-    if (ghostWrap?.clip?.animate) {
-      const outAnim = ghostWrap.clip.animate([
+    const cleanupExit = scrollerRect
+      ? prepareExitingView(fromEl, prevScrollOffset, viewportH, toEl, token)
+      : (() => {});
+
+    if (scrollerRect && typeof fromEl.animate === 'function') {
+      const outAnim = fromEl.animate([
         { opacity: 1, transform: 'translate3d(0, 0, 0)' },
         { opacity: 0, transform: `translate3d(0, ${outEndY}px, 0)` }
-      ], { duration: SILK_FLOW_MS, easing: SILK_EASE, fill: 'forwards' });
+      ], { duration: SILK_FLOW_MS, easing: SILK_EASE });
       trackAnimation(outAnim);
-      outAnim.finished.then(ghostWrap.removeGhost, ghostWrap.removeGhost);
+      outAnim.finished.then(() => {
+        if (navToken === token) hideFromProperly(cleanupExit);
+      }, () => cleanupExit());
     } else {
-      ghostWrap?.removeGhost?.();
+      cleanupExit();
     }
 
-    trackAnimation(toEl.animate([
+    toEl.classList?.add('is-entering-route');
+    const inAnim = toEl.animate([
       { opacity: 0, transform: `translate3d(0, ${inStartY}px, 0)` },
       { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-    ], { duration: SILK_FLOW_MS, easing: SILK_EASE }));
+    ], { duration: SILK_FLOW_MS, easing: SILK_EASE });
+    trackAnimation(inAnim);
+    inAnim.finished.then(() => toEl.classList?.remove('is-entering-route'), () => toEl.classList?.remove('is-entering-route'));
   }
 
   function transitionSubpane(paneEl, { direction = 1 } = {}) {
@@ -381,9 +423,9 @@ export function createTransitionEngine({
       return;
     }
     syncAllFloatingCapsules(paneEl, { immediate: true });
-    const startY = direction >= 0 ? 16 : -12;
+    const startY = direction >= 0 ? 14 : -10;
     trackAnimation(paneEl.animate([
-      { opacity: 0, transform: `translate3d(0, ${startY}px, 0) scale(0.97)` },
+      { opacity: 0, transform: `translate3d(0, ${startY}px, 0) scale(0.975)` },
       { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' }
     ], { duration: SILK_FLOW_MS, easing: SILK_EASE }));
   }
@@ -391,44 +433,23 @@ export function createTransitionEngine({
   function transitionTabPane(paneEl, { tablistEl = null, outgoingPaneEl = null } = {}) {
     if (tablistEl) syncFloatingCapsule(tablistEl, { immediate: false });
     if (!paneEl || typeof paneEl.animate !== 'function') return;
-    const token = ++navToken;
+    ++navToken;
     if (prefersReduced()) {
       trackAnimation(paneEl.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: 80, easing: 'ease-out' }));
       return;
     }
 
-    if (outgoingPaneEl && outgoingPaneEl !== paneEl && typeof outgoingPaneEl.cloneNode === 'function' && shellEl) {
-      const rect = paneEl.getBoundingClientRect?.();
-      const shellRect = shellEl.getBoundingClientRect?.();
-      if (rect && shellRect && rect.width > 0) {
-        const ghost = outgoingPaneEl.cloneNode(true);
-        ghost.hidden = false;
-        ghost.className = `${ghost.className || ''} silk-tab-outgoing`.trim();
-        ghost.setAttribute('aria-hidden', 'true');
-        ghost.removeAttribute('id');
-        ghost.querySelectorAll?.('[id]').forEach((n) => n.removeAttribute('id'));
-        ghost.style.left = `${Math.round(rect.left - shellRect.left)}px`;
-        ghost.style.top = `${Math.round(rect.top - shellRect.top)}px`;
-        ghost.style.width = `${Math.round(rect.width)}px`;
-        shellEl.appendChild(ghost);
-        activeOverlays.push(ghost);
-        const outAnim = ghost.animate([
-          { opacity: 0.85, transform: 'scale(1)' },
-          { opacity: 0, transform: 'scale(1.02)' }
-        ], { duration: Math.round(SILK_CAPSULE_MS * 0.72), easing: SILK_EASE, fill: 'forwards' });
-        trackAnimation(outAnim);
-        const rm = () => {
-          if (navToken === token && ghost.isConnected) {
-            ghost.remove();
-            activeOverlays = activeOverlays.filter((o) => o !== ghost);
-          }
-        };
-        outAnim.finished.then(rm, rm);
-      }
+    if (outgoingPaneEl && outgoingPaneEl !== paneEl && typeof outgoingPaneEl.animate === 'function') {
+      // Smooth parallel subtle scale-fade on outgoing pane without blurring icons elsewhere
+      trackAnimation(paneEl.animate([
+        { opacity: 0, transform: 'scale(0.97)', filter: 'blur(2px)' },
+        { opacity: 1, transform: 'scale(1)', filter: 'blur(0px)' }
+      ], { duration: SILK_CAPSULE_MS, easing: SILK_EASE }));
+      return;
     }
 
     trackAnimation(paneEl.animate([
-      { opacity: 0, transform: 'scale(0.96)', filter: 'blur(3px)' },
+      { opacity: 0, transform: 'scale(0.97)', filter: 'blur(2px)' },
       { opacity: 1, transform: 'scale(1)', filter: 'blur(0px)' }
     ], { duration: SILK_CAPSULE_MS, easing: SILK_EASE }));
   }
@@ -438,7 +459,7 @@ export function createTransitionEngine({
     trackAnimation(headerEl.animate([
       { opacity: 0.72, transform: 'translate3d(0, -4px, 0)' },
       { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-    ], { duration: 320, easing: SILK_EASE }));
+    ], { duration: 300, easing: SILK_EASE }));
   }
 
   return {

@@ -228,12 +228,12 @@ p {
   pointer-events: none;
   opacity: 0;
   background: radial-gradient(
-    92px 92px at var(--global-px, 50%) var(--global-py, 50%),
-    rgba(116, 200, 255, 0.12) 0%,
-    rgba(99, 178, 255, 0.05) 45%,
+    138px 138px at var(--global-px, 50%) var(--global-py, 50%),
+    rgba(130, 206, 255, 0.14) 0%,
+    rgba(96, 178, 255, 0.06) 44%,
     transparent 76%
   );
-  transition: opacity 220ms var(--ease-out);
+  transition: opacity 220ms var(--silk-ease);
 }
 
 .ambient-cursor-field[data-active="1"] {
@@ -419,6 +419,7 @@ p {
 .ob-switch {
   appearance: none;
   -webkit-appearance: none;
+  --sw-travel: 16px;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -432,9 +433,9 @@ p {
   box-shadow: inset 0 1px 3px rgba(4, 8, 18, 0.55);
   cursor: pointer;
   transition:
-    background-color var(--lingo-icon) var(--ease-in-out),
-    border-color var(--lingo-hover) var(--ease-out),
-    box-shadow var(--lingo-icon) var(--ease-out);
+    background-color 240ms var(--silk-ease),
+    border-color 220ms var(--silk-ease),
+    box-shadow 240ms var(--silk-ease);
 }
 
 .ob-switch-thumb,
@@ -443,21 +444,27 @@ input[type="checkbox"].ob-switch::after {
   display: block;
   width: 16px;
   height: 16px;
-  border-radius: 50%;
+  border-radius: 999px;
   background: linear-gradient(180deg, #ffffff 0%, #dce6f7 100%);
   box-shadow: 0 1px 3px rgba(3, 7, 16, 0.55);
   transform: translate3d(0, 0, 0);
-  transition: transform 190ms var(--ease-in-out);
+  transition: transform 360ms var(--silk-ease);
 }
 
-.ob-switch:active:not(:disabled) .ob-switch-thumb {
-  transform: scale(0.92);
-  transition-duration: var(--lingo-press);
+.ob-switch-thumb:has(> .ob-switch-pill) {
+  background: transparent;
+  box-shadow: none;
 }
 
-.ob-switch.on:active:not(:disabled) .ob-switch-thumb,
-.ob-switch[aria-checked="true"]:active:not(:disabled) .ob-switch-thumb {
-  transform: translate3d(16px, 0, 0) scale(0.92);
+.ob-switch-pill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #dce6f7 100%);
+  box-shadow: 0 1px 3px rgba(3, 7, 16, 0.55);
+  transform-origin: center;
+  transition: box-shadow 200ms var(--silk-ease);
 }
 
 .ob-switch.on,
@@ -471,7 +478,7 @@ input[type="checkbox"].ob-switch:checked {
 .ob-switch.on .ob-switch-thumb,
 .ob-switch[aria-checked="true"] .ob-switch-thumb,
 input[type="checkbox"].ob-switch:checked::after {
-  transform: translate3d(16px, 0, 0);
+  transform: translate3d(var(--sw-travel, 16px), 0, 0);
 }
 
 .ob-switch:disabled,
@@ -724,34 +731,82 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   transition: filter var(--silk-text-ms) var(--silk-ease);
 }
 
-/* 2. Pearl Bloom: Proximity-driven multi-layer pearl drop-shadow */
+/* 2. Pearl Bloom: Separated Sharp Foreground SVG + Diffused Behind-Icon Optical Halo */
 .ic-slot,
 .nav-chevron,
 .chev-ic,
 .dock-ic,
 .brand-logo {
-  transition: transform var(--silk-bloom-ms) var(--silk-ease), filter var(--silk-bloom-ms) var(--silk-ease);
+  position: relative;
 }
 
-[data-pearl-hot="1"] {
-  transform: translate3d(0, calc(var(--pearl, 0) * -1.35px), 0) scale(calc(1 + var(--pearl, 0) * 0.06));
-  filter:
-    drop-shadow(0 0 calc(2px * var(--pearl, 0)) rgba(255, 255, 255, 0.94))
-    drop-shadow(0 0 calc(7px * var(--pearl, 0)) rgba(210, 230, 255, 0.88))
-    drop-shadow(0 0 calc(14px * var(--pearl, 0)) rgba(160, 205, 255, 0.62));
+.ic-slot > svg,
+.brand-logo > svg {
+  position: relative;
+  z-index: 1;
+  transition: color 180ms var(--silk-ease);
 }
 
-.dock-item.active .dock-ic:not([data-pearl-hot="1"]),
-.exact-badge.is-on:not([data-pearl-hot="1"]) .ic-slot {
-  filter: drop-shadow(0 0 6px rgba(185, 229, 255, 0.48));
+.ic-slot::before,
+.brand-logo::before,
+.look-card-check::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--pearl, 0);
+  transform: translate(-50%, -50%) scale(calc(0.62 + var(--pearl, 0) * 0.48));
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(205, 232, 255, 0.26) 42%,
+    rgba(148, 202, 255, 0.10) 68%,
+    transparent 82%
+  );
+  transition: opacity 150ms var(--silk-ease);
+}
+
+.brand-logo::before {
+  width: 44px;
+  height: 44px;
+}
+
+.ic-slot[data-pearl-hot="1"] > svg {
+  color: #ffffff;
+}
+
+.dock-item.active .dock-ic::before {
+  opacity: calc(max(0.45, var(--pearl, 0)));
 }
 
 /* 3. Silk Flow, Container Transform & Floating Capsule */
-.silk-flow-ghost-clip {
+.route-view.is-exiting-route {
   position: absolute;
-  overflow: hidden;
+  left: 13px;
+  right: 13px;
+  top: 10px;
+  margin: 0;
   pointer-events: none;
-  z-index: 8;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.route-view.is-exiting-route.is-reverse-container {
+  z-index: 4;
+  background: rgba(10, 18, 34, 0.98);
+  border-radius: 16px;
+  border: 1px solid rgba(176, 218, 255, 0.34);
+  box-shadow: 0 16px 38px rgba(2, 6, 18, 0.70);
+}
+
+.route-view.is-entering-route {
+  position: relative;
+  z-index: 2;
 }
 
 .silk-container-proxy {
@@ -832,26 +887,9 @@ button.align-btn {
   will-change: transform, opacity;
 }
 
-/* 5. Liquid Stretch on Switches */
-@keyframes silk-stretch-off {
-  0% { transform: translate3d(16px, 0, 0) scaleX(1) scaleY(1); }
-  45% { transform: translate3d(6px, 0, 0) scaleX(1.5) scaleY(0.92); }
-  100% { transform: translate3d(0, 0, 0) scaleX(1) scaleY(1); }
-}
-
-@keyframes silk-stretch-on {
-  0% { transform: translate3d(0, 0, 0) scaleX(1) scaleY(1); }
-  45% { transform: translate3d(10px, 0, 0) scaleX(1.5) scaleY(0.92); }
-  100% { transform: translate3d(16px, 0, 0) scaleX(1) scaleY(1); }
-}
-
-.ob-switch.is-stretching .ob-switch-thumb {
-  animation: silk-stretch-off var(--silk-stretch-ms) var(--silk-ease);
-}
-
-.ob-switch.on.is-stretching .ob-switch-thumb,
-.ob-switch[aria-checked="true"].is-stretching .ob-switch-thumb {
-  animation: silk-stretch-on var(--silk-stretch-ms) var(--silk-ease);
+/* 5. Liquid Stretch on Switches (Track/Position/Shape/Glow separated; interruptible WAAPI drives .ob-switch-pill) */
+.ob-switch.is-stretching .ob-switch-pill {
+  will-change: transform;
 }
 
 /* 6. Liquid Thumb Floating Value Bubble */
@@ -898,9 +936,12 @@ button.align-btn {
   box-shadow: 0 0 0 3px rgba(175, 218, 255, 0.14), 0 0 18px rgba(160, 205, 255, 0.22);
 }
 
-.search-field:focus-within .ic-slot {
-  transform: scale(1.12);
-  filter: drop-shadow(0 0 6px rgba(210, 230, 255, 0.85));
+.search-field:focus-within .ic-slot::before {
+  opacity: 0.92;
+}
+
+.search-field:focus-within .ic-slot > svg {
+  color: #ffffff;
 }
 
 /* 8. Silk Unfold (Tooltips & Modals) */
@@ -924,15 +965,13 @@ button.align-btn {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ob-switch:not(:disabled):hover .ob-switch-thumb {
-    transform: scale(1.08);
-    box-shadow: 0 0 0 3px rgba(185, 229, 255, 0.22), 0 1px 4px rgba(3, 7, 16, 0.65);
+  .ob-switch:not(:disabled):hover .ob-switch-pill {
+    box-shadow: 0 0 0 3px rgba(185, 229, 255, 0.24), 0 1px 4px rgba(3, 7, 16, 0.65);
   }
 
-  .ob-switch.on:not(:disabled):hover .ob-switch-thumb,
-  .ob-switch[aria-checked="true"]:not(:disabled):hover .ob-switch-thumb {
-    transform: translate3d(16px, 0, 0) scale(1.08);
-    box-shadow: 0 0 0 3px rgba(185, 229, 255, 0.28), 0 1px 4px rgba(3, 7, 16, 0.65);
+  .ob-switch.on:not(:disabled):hover .ob-switch-pill,
+  .ob-switch[aria-checked="true"]:not(:disabled):hover .ob-switch-pill {
+    box-shadow: 0 0 0 3px rgba(185, 229, 255, 0.30), 0 1px 4px rgba(3, 7, 16, 0.65);
   }
 }
 

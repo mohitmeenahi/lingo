@@ -75,11 +75,13 @@ export function initTypographyEngine({
   let pointerY = -9999;
   let pointerInside = false;
   let rafId = 0;
+  let lastTs = 0;
 
   // Map<HTMLElement, {maxLift, chars: Array<{el, cx, cy, curY}>}>
   const waveRoots = new Map();
   let wholeNodes = [];
   let rectsDirty = true;
+  let mutationObs = null;
 
   const isEnabled = () => hoverFineMq.matches && !reducedMq.matches;
 
@@ -125,13 +127,13 @@ export function initTypographyEngine({
     wholeNodes = [...doc.querySelectorAll(WHOLE_TEXT_SELECTOR)].filter((el) => {
       if (el.matches(EXCLUDE_SELECTOR) || el.closest('[data-silk-raw]')) return false;
       return true;
-    });
+    }).map((el) => ({el, rect: null}));
     rectsDirty = true;
   }
 
   function measureVisibleCenters() {
     for (const [root, entry] of waveRoots) {
-      if (!root.isConnected || root.offsetParent === null) {
+      if (!root.isConnected || root.closest('[hidden]') || root.offsetParent === null) {
         entry.visible = false;
         continue;
       }
@@ -145,22 +147,32 @@ export function initTypographyEngine({
         ch.cy = cr.top + cr.height * 0.5;
       }
     }
+    for (let i = 0; i < wholeNodes.length; i += 1) {
+      const item = wholeNodes[i];
+      if (!item.el.isConnected || item.el.closest('[hidden]') || item.el.offsetParent === null) {
+        item.rect = null;
+      } else {
+        const r = item.el.getBoundingClientRect();
+        item.rect = (r.width > 0 && r.height > 0) ? r : null;
+      }
+    }
     rectsDirty = false;
   }
 
   function clearAll() {
     pointerInside = false;
+    lastTs = 0;
     for (const [root, entry] of waveRoots) {
       root.removeAttribute('data-silk-active');
       entry.active = false;
       for (const ch of entry.chars) {
         ch.curY = 0;
         ch.el.style.transform = '';
-        ch.el.style.opacity = '';
+        ch.el.style.removeProperty('--sb');
       }
     }
-    for (const el of wholeNodes) {
-      el.removeAttribute('data-silk-near');
+    for (const item of wholeNodes) {
+      item.el.removeAttribute('data-silk-near');
     }
     if (rafId) {
       win.cancelAnimationFrame(rafId);
@@ -168,8 +180,12 @@ export function initTypographyEngine({
     }
   }
 
-  function tick() {
+  function tick(now = performance.now()) {
     rafId = 0;
+    const dt = lastTs ? Math.max(1, Math.min(48, now - lastTs)) : 16.67;
+    lastTs = now;
+    const alpha = 1 - Math.exp(-dt / 52);
+
     if (!isEnabled() || doc.hidden) {
       clearAll();
       return;
@@ -205,7 +221,7 @@ export function initTypographyEngine({
         }
         const delta = targetY - ch.curY;
         if (Math.abs(delta) > SETTLE_EPS) {
-          ch.curY += delta * 0.24;
+          ch.curY += delta * alpha;
           anyMoved = true;
           needsMore = true;
         } else {
@@ -215,8 +231,10 @@ export function initTypographyEngine({
 
         if (Math.abs(ch.curY) > 0.02) {
           ch.el.style.transform = `translate3d(0, ${ch.curY.toFixed(2)}px, 0)`;
+          ch.el.style.setProperty('--sb', inf.toFixed(2));
         } else if (ch.el.style.transform) {
           ch.el.style.transform = '';
+          ch.el.style.removeProperty('--sb');
         }
       }
 
@@ -226,22 +244,28 @@ export function initTypographyEngine({
       }
     }
 
-    // Whole-node gentle proximity illumination for dense labels/descriptions/numbers
+    // Whole-node gentle proximity illumination using cached geometry
     for (let i = 0; i < wholeNodes.length; i += 1) {
-      const el = wholeNodes[i];
-      if (!el.isConnected || el.offsetParent === null) continue;
+      const {el, rect: r} = wholeNodes[i];
+      if (!r) {
+        el.removeAttribute('data-silk-near');
+        continue;
+      }
       if (!pointerInside) {
         el.removeAttribute('data-silk-near');
         continue;
       }
-      const r = el.getBoundingClientRect();
       const dx = Math.max(r.left - pointerX, 0, pointerX - r.right);
       const dy = Math.max(r.top - pointerY, 0, pointerY - r.bottom);
       if (dx * dx + dy * dy <= 28 * 28) el.setAttribute('data-silk-near', '1');
       else el.removeAttribute('data-silk-near');
     }
 
-    if (needsMore) rafId = win.requestAnimationFrame(tick);
+    if (needsMore) {
+      rafId = win.requestAnimationFrame(tick);
+    } else {
+      lastTs = 0;
+    }
   }
 
   const scheduleTick = () => {
@@ -264,14 +288,22 @@ export function initTypographyEngine({
     }
   };
 
-  const onDirty = () => { rectsDirty = true; };
+  const onDirty = () => {
+    rectsDirty = true;
+    if (pointerInside && isEnabled()) scheduleTick();
+  };
 
   doc.addEventListener('pointermove', onPointerMove, {passive: true});
   doc.addEventListener('mouseout', onMouseOut, {passive: true});
   doc.addEventListener('scroll', onDirty, {passive: true, capture: true});
+  doc.addEventListener('transitionend', onDirty, {passive: true});
   win.addEventListener('resize', onDirty, {passive: true});
   win.addEventListener('blur', clearAll, {passive: true});
   doc.addEventListener('visibilitychange', () => { if (doc.hidden) clearAll(); }, {passive: true});
+  if (typeof win.MutationObserver === 'function' && doc.body) {
+    mutationObs = new win.MutationObserver(onDirty);
+    mutationObs.observe(doc.body, {attributes: true, attributeFilter: ['hidden'], subtree: true});
+  }
 
   hydrateWaveRoots();
 
@@ -293,8 +325,11 @@ export function initTypographyEngine({
       doc.removeEventListener('pointermove', onPointerMove);
       doc.removeEventListener('mouseout', onMouseOut);
       doc.removeEventListener('scroll', onDirty, {capture: true});
+      doc.removeEventListener('transitionend', onDirty);
       win.removeEventListener('resize', onDirty);
       win.removeEventListener('blur', clearAll);
+      mutationObs?.disconnect();
+      mutationObs = null;
       waveRoots.clear();
       wholeNodes = [];
     }

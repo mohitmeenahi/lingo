@@ -2,7 +2,7 @@
  * silk-controls.mjs — Project Silk Interactive Controls & Surface Mechanics.
  * Implements:
  * - Liquid Ripple (~650ms clipped optical wave inside buttons)
- * - Liquid Stretch (~470ms horizontal thumb elongation on .ob-switch toggles)
+ * - Liquid Stretch (4-layer Track / Position / Shape / Glow; WAAPI interruptible .ob-switch-pill stretch)
  * - Liquid Thumb (real-time floating value bubble tracking .ob-range thumb)
  * - Silk Unfold (~430ms open / ~260ms close top-down menu/tooltip unfold)
  * - Silk Reveal (~450ms IntersectionObserver reveal for offscreen scroll blocks)
@@ -20,6 +20,7 @@ const RIPPLE_SELECTOR = [
   'button.dock-item',
   'button.look-card',
   'button.shortcut-tile',
+  'button.shortcut-card',
   'button.set-row',
   'button.modal-option',
   'button.voice-chip',
@@ -46,9 +47,68 @@ export function createSilkControls({
   }
 
   const prefersReduced = () => Boolean(reducedMotionMq?.matches);
-  const switchTimers = new WeakMap();
+  const pillAnims = new WeakMap();
+  const unfoldAnims = new WeakMap();
   const rangeBindings = new WeakSet();
   let revealObserver = null;
+
+  function ensureSwitchPill(sw) {
+    if (!sw || sw.tagName === 'INPUT') return null;
+    const thumb = sw.querySelector('.ob-switch-thumb');
+    if (!thumb) return null;
+    let pill = thumb.querySelector(':scope > .ob-switch-pill');
+    if (!pill) {
+      pill = document.createElement('span');
+      pill.className = 'ob-switch-pill';
+      pill.setAttribute('aria-hidden', 'true');
+      thumb.appendChild(pill);
+    }
+    return pill;
+  }
+
+  function readLiveScale(el) {
+    const cs = globalThis.getComputedStyle?.(el);
+    const t = cs?.transform;
+    if (!t || t === 'none') return {sx: 1, sy: 1};
+    const m = /^matrix\(([^,]+),([^,]+),([^,]+),([^,]+)/.exec(t);
+    if (!m) return {sx: 1, sy: 1};
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const c = Number(m[3]);
+    const d = Number(m[4]);
+    return {
+      sx: Math.max(0.85, Math.min(1.5, Math.hypot(a, b) || 1)),
+      sy: Math.max(0.85, Math.min(1.2, Math.hypot(c, d) || 1))
+    };
+  }
+
+  function triggerSwitchStretch(sw) {
+    if (!sw || prefersReduced()) return;
+    const pill = ensureSwitchPill(sw);
+    if (!pill || typeof pill.animate !== 'function') return;
+
+    const live = readLiveScale(pill);
+    const prevAnim = pillAnims.get(pill);
+    if (prevAnim) {
+      try { prevAnim.cancel(); } catch {}
+    }
+
+    sw.classList.add('is-stretching');
+    const anim = pill.animate([
+      { transform: `scaleX(${live.sx.toFixed(3)}) scaleY(${live.sy.toFixed(3)})` },
+      { transform: 'scaleX(1.38) scaleY(0.90)', offset: 0.42 },
+      { transform: 'scaleX(1) scaleY(1)' }
+    ], { duration: 380, easing: SILK_EASE });
+
+    pillAnims.set(pill, anim);
+    const cleanup = () => {
+      if (pillAnims.get(pill) === anim) {
+        pillAnims.delete(pill);
+        sw.classList.remove('is-stretching');
+      }
+    };
+    anim.finished.then(cleanup, cleanup);
+  }
 
   function spawnRipple(btn, clientX = null, clientY = null) {
     if (!btn || prefersReduced()) return;
@@ -87,20 +147,6 @@ export function createSilkControls({
     } else {
       setTimeout(() => ring.remove(), 660);
     }
-  }
-
-  function triggerSwitchStretch(sw) {
-    if (!sw || prefersReduced()) return;
-    const prev = switchTimers.get(sw);
-    if (prev) clearTimeout(prev);
-    sw.classList.remove('is-stretching');
-    void sw.offsetWidth;
-    sw.classList.add('is-stretching');
-    const tid = setTimeout(() => {
-      sw.classList.remove('is-stretching');
-      switchTimers.delete(sw);
-    }, 480);
-    switchTimers.set(sw, tid);
   }
 
   function formatRangeText(slider) {
@@ -208,6 +254,7 @@ export function createSilkControls({
   }
 
   function refresh() {
+    root.querySelectorAll?.('.ob-switch').forEach(ensureSwitchPill);
     root.querySelectorAll?.('input[type="range"].ob-range').forEach(bindRangeBubble);
     if (prefersReduced() || !revealObserver) return;
     const rootBottom = scrollerEl
@@ -232,15 +279,29 @@ export function createSilkControls({
 
   function unfold(el) {
     if (!el) return;
+    const prev = unfoldAnims.get(el);
+    if (prev) {
+      try { prev.cancel(); } catch {}
+    }
     if (prefersReduced() || typeof el.animate !== 'function') return;
-    el.animate([
+    const anim = el.animate([
       { opacity: 0, transform: 'translate3d(0, -6px, 0) scaleY(0.1)' },
       { opacity: 1, transform: 'translate3d(0, 0, 0) scaleY(1)' }
     ], { duration: 430, easing: SILK_EASE });
+    unfoldAnims.set(el, anim);
+    anim.finished.then(() => {
+      if (unfoldAnims.get(el) === anim) unfoldAnims.delete(el);
+    }, () => {
+      if (unfoldAnims.get(el) === anim) unfoldAnims.delete(el);
+    });
   }
 
   function fold(el, onDone) {
     if (!el) { onDone?.(); return; }
+    const prev = unfoldAnims.get(el);
+    if (prev) {
+      try { prev.cancel(); } catch {}
+    }
     if (prefersReduced() || typeof el.animate !== 'function') {
       el.hidden = true;
       onDone?.();
@@ -250,11 +311,15 @@ export function createSilkControls({
       { opacity: 1, transform: 'translate3d(0, 0, 0) scaleY(1)' },
       { opacity: 0, transform: 'translate3d(0, -4px, 0) scaleY(0.1)' }
     ], { duration: 260, easing: SILK_EASE });
+    unfoldAnims.set(el, anim);
     anim.finished.then(() => {
-      el.hidden = true;
+      if (unfoldAnims.get(el) === anim) {
+        unfoldAnims.delete(el);
+        el.hidden = true;
+      }
       onDone?.();
     }, () => {
-      el.hidden = true;
+      if (unfoldAnims.get(el) === anim) unfoldAnims.delete(el);
       onDone?.();
     });
   }

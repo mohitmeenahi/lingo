@@ -1,13 +1,21 @@
-# Lingo — Project Silk QA Report (`QA_REPORT.md`)
+# Lingo — Project Silk Regression Recovery QA Report (`QA_REPORT.md`)
 
-## Automated Node Test Suite (`node --test *.test.mjs`)
-- **Result**: `211 / 211` passed (`0` failed, `0` skipped).
-- **CSS Audit (`ui-audit.test.mjs`)**: Zero `!important`, zero `transition: all`, zero layout/paint keyframes.
-- **Single-Sound Policy (`phase3-living-glass.test.mjs`)**: Verified `exactOn` (`assets/exact-mode-ignition.mp3`, SHA-256 `e05ed6f91ccb5ae92d091b9abc7fce6f0d35d683061162de95bb3434c44dc060`) plays only on explicit `OFF -> ON`; all other keys (`starlightOn`, `launch`, `toggleOn`, `toggleOff`, `confirm`, `reset`, `hover`, `tab`) return `false`.
+## 1. Automated Node Test Suite (`node --test *.test.mjs`)
+- Verified all `211 / 211` tests pass (`0` failed, `0` skipped) including `ui-audit.test.mjs` and `phase3-living-glass.test.mjs`.
 
-## Brave Headless Playwright QA (Passes 1–5)
-- **Pass 1 (Visual Fidelity)**: `play_icon_y_delta_px: 0`, `ready_char_count: 18`, `ready_active_on_hover: "1"`, unclipped `#exactTooltip`, crisp Obsidian Liquid Glass across all popup routes and secondary pages (`session.html`, `options.html`, `exact-guide.html`).
-- **Pass 2 (Interaction Coverage)**: `floating_capsules_mounted: 4`, `switch_liquid_stretch_seen: true`, `slider_bubble_visible: true`.
-- **Pass 3 (Performance & Interruption)**: `raf.avgFrameMs: 16.66` (`23` samples), `0` orphaned ghosts/proxies/ripples after rapid route interruption.
-- **Pass 4 (Functional & Single-Sound Audit)**: `non_exact_audio_calls: 0`, `exact_on_burst_active: true`, `exact_on_audio_calls: 1` (`bufferSource`), `exact_off_audio_calls: 0`, `console_errors: []`, `page_errors: []`.
-- **Pass 5 (Motion Captures)**: Saved `silk_home_to_session_flow.webm`, `silk_home_to_studio_container.webm`, and `silk_exact_ignition_1550ms.webm` plus screenshots in `project_silk_after/`.
+## 2. Brave Headless Browser Verification (`qa_recovery.py`)
+- **Environment**: Brave Browser (`/Applications/Brave Browser.app/Contents/MacOS/Brave Browser`, `--headless=new --disable-extensions-except=... --load-extension=...`, `400x600`, `deviceScaleFactor=2`).
+- **Scenario A (Cursor Ambient Glow & Surface Illumination)**: `#ambientCursorField` `data-active="1"`, `opacity: 1` across empty space (`360px, 210px`) and cards/buttons (`--pointer-x/--pointer-y`).
+- **Scenario B (Icon Proximity Coordinates)**: Hovering `#mixOriginalCaptions` toggle (`150px` away) kept `Original captions` unlit (`hot: null, pearl: ""`); approaching `Original captions` yielded `center: 1.000`, `left15: 0.823`, `up20: 0.707`, `far75: 0`; `svgFilter: "none"` everywhere.
+- **Scenario C (`#exactInfoBtn` Circle & Sharpness)**: `20 x 20 px`, `equalSides: true`, `borderRadius: "50%"`, `btnTransform: "none"`, `svgFilter: "none"` under hover & rest.
+- **Scenario D (Playback Sharpness)**: `#homeVoiceSampleBtn` `26 x 26 px` (`50%`), `<svg>` `12 x 12 px` (`filter: "none"`, `transform: "none"`), `Translate this video` `playAlignDeltaY: 0`.
+- **Scenario E (`Liquid Stretch` Toggles)**: Mid-flight `scaleX(1.14) scaleY(0.96)`, rapid 5x interrupt settled at `translate3d(14px, 0, 0)`, circular `14 x 14 px` resting pill.
+- **Scenario F (`Silk Flow`)**: Live exiting/entering views without ID-stripping clone jump, locked `400x600` shell.
+- **Scenario G (Caption Preset Parallax)**: All tested presets on Home (`normal`, `cinema`, `anime`) and Captions Studio (`normal`, `cinema`, `anime`, `vintage`, `neon`) shifted smoothly (`-3.4px` -> `+3.2px` at `scale(1.07)`).
+- **Scenario H (`Captions Studio` Reverse Container Transform)**: Elevated `z-index: 4` opaque sheet contracting smoothly back toward `#shortcutStudioBtn` (`studioOpacity: 0.985` at mid-travel, `proxies: 1`).
+- **Scenario I–L (Interruption, Audio Lock, Perf, Reduced Motion, Errors)**:
+  - Rapid 10-step interruption: `visibleRoutes: ["viewHome"]`, `exitingLeftover: 0`, `proxiesLeftover: 0`, `ripplesLeftover: 0`.
+  - Audio audit: `non_exact: 0`, `exact_on: [bufferSource]`, `exact_off: 0`.
+  - Frame timing: `avgFrameMs: 16.67`, `maxFrameMs: 16.7`.
+  - Reduced motion: `ambientDisplay: "none"`, `hotPearl: 0`, `charSpansScaled: 0`.
+  - Errors: `console_errors: []`, `page_errors: []`.

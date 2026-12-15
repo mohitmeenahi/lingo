@@ -27,11 +27,13 @@ test('Project Silk tokens, 11 locked CSS hooks, and Exact Mode 1550ms discharge'
   assert.match(obCss, /--lingo-shared:\s*650ms/);
   assert.match(obCss, /--lingo-electric:\s*1550ms/);
 
-  // 11 locked interaction CSS hooks
+  // 11 locked interaction CSS hooks + recovered ambient illumination & switch shape separation
   for (const selector of [
+    '.ambient-cursor-field',
+    '.ob-switch-pill',
     '.silk-char',
     '[data-silk-active="1"]',
-    '[data-pearl-hot="1"]',
+    '.ic-slot::before',
     '.floating-capsule',
     '.liquid-ripple-ring',
     '.ob-switch.is-stretching',
@@ -41,6 +43,7 @@ test('Project Silk tokens, 11 locked CSS hooks, and Exact Mode 1550ms discharge'
   ]) {
     assert.ok(obCss.includes(selector), `Missing Project Silk selector: ${selector}`);
   }
+  assert.match(popupCss, /\.look-card\[data-pan-active="1"\]\s+\.look-card-bg/);
 
   // No bright flash sweep veil in popup.css or transition-engine.mjs
   assert.equal(/\.route-sweep-veil\s*\{/.test(popupCss), false);
@@ -138,19 +141,15 @@ test('transition-engine.mjs runs Silk Flow, Container Transform, Floating Capsul
   let animateCount = 0;
   const makeFakeEl = (rect) => ({
     hidden: false,
+    id: '',
     children: [],
     isConnected: true,
     focused: false,
+    classList: { add() {}, remove() {}, contains() { return false; } },
+    style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+    dataset: {},
     getBoundingClientRect: () => rect,
     querySelectorAll: () => [],
-    cloneNode() {
-      return {
-        hidden: false,
-        style: {},
-        removeAttribute() {},
-        querySelectorAll: () => []
-      };
-    },
     focus() { this.focused = true; },
     animate() {
       animateCount += 1;
@@ -199,9 +198,8 @@ test('transition-engine.mjs runs Silk Flow, Container Transform, Floating Capsul
     };
     const trigger = makeFakeEl({left: 14, top: 340, width: 180, height: 62});
 
-    // Forward Container Transform Home -> Studio
+    // Forward Container Transform Home -> Studio (real views stay live without cloning ID stripping)
     eng.transitionRoute({fromRoute: 'home', toRoute: 'studio', views, sharedTriggerEl: trigger});
-    assert.equal(views.home.hidden, true);
     assert.equal(views.studio.hidden, false);
     assert.ok(appended.length >= 1);
     assert.ok(animateCount >= 2);
@@ -216,6 +214,7 @@ test('transition-engine.mjs runs Silk Flow, Container Transform, Floating Capsul
     });
     assert.ok(cancelledCount >= 2, 'Active animations must cancel on rapid reverse interruption');
     assert.equal(views.home.hidden, false);
+    eng.cancelActive();
     assert.equal(views.studio.hidden, true);
     assert.equal(scrollerEl.scrollTop, 140, 'Home scroll position must be restored');
 
