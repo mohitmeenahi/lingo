@@ -206,3 +206,72 @@ test('transition-engine.mjs cancels rapid overlapping route swaps cleanly and su
     globalThis.document = origDoc;
   }
 });
+
+test('Living Glass 4.2: exact-mode-ignition.mp3 asset, PhotonFlash symmetry & Sonic Intelligence S01-S16', async () => {
+  const {createHash} = await import('node:crypto');
+  const mp3Path = `${ROOT}assets/exact-mode-ignition.mp3`;
+  assert.equal(existsSync(mp3Path), true, 'assets/exact-mode-ignition.mp3 must exist');
+  const mp3Buf = readFileSync(mp3Path);
+  assert.equal(mp3Buf.length, 24813);
+  const digest = createHash('sha256').update(mp3Buf).digest('hex');
+  assert.equal(digest, 'e05ed6f91ccb5ae92d091b9abc7fce6f0d35d683061162de95bb3434c44dc060');
+
+  const {createPhotonFlash} = await import('./photon-flash.mjs');
+  const mounted = [];
+  const origDoc = globalThis.document;
+  globalThis.document = {
+    createElement: () => ({
+      className: '',
+      style: {setProperty(k, v) { this[k] = v; }},
+      isConnected: true,
+      setAttribute() {},
+      remove() {},
+      animate(frames) {
+        this._frames = frames;
+        return {cancel() {}, finished: Promise.resolve()};
+      }
+    })
+  };
+  try {
+    const shell = {appendChild(el) { mounted.push(el); }};
+    const pf = createPhotonFlash({
+      shellEl: shell,
+      getToken: () => 1,
+      prefersReduced: () => false
+    });
+    const fwd = pf.spawnOpticalBeam({direction: 1, intensity: 'major'});
+    const rev = pf.spawnOpticalBeam({direction: -1, intensity: 'major'});
+    assert.ok(fwd._frames[0].transform.includes('-88%'));
+    assert.ok(rev._frames[0].transform.includes('118%'));
+    assert.equal(mounted.length, 2);
+  } finally {
+    globalThis.document = origDoc;
+  }
+
+  const {createUiSoundManager} = await import('./sound-manager.mjs');
+  let oscCount = 0;
+  class FakeAudioCtx {
+    constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
+    createGain() {
+      return {
+        gain: {value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}},
+        connect() {}
+      };
+    }
+    createOscillator() {
+      oscCount += 1;
+      return {type: 'sine', frequency: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() {}, start() {}, stop() {}};
+    }
+    async resume() {}
+    async close() {}
+  }
+  const mgr = createUiSoundManager({win: {AudioContext: FakeAudioCtx}, chromeApi: {runtime: {getURL: (p) => p}}});
+  // Never plays on disabled / non-user triggers
+  assert.equal(await mgr.play('starlightOn', {enabled: true, userInitiated: false}), false);
+  assert.equal(await mgr.play('launch', {enabled: false, userInitiated: true}), false);
+  assert.equal(oscCount, 0);
+  // Real user trigger plays S02 Starlight Sparkle cleanly
+  assert.equal(await mgr.play('starlightOn', {enabled: true, userInitiated: true}), true);
+  assert.ok(oscCount >= 3);
+  mgr.destroy();
+});

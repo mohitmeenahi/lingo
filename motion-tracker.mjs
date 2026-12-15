@@ -38,7 +38,15 @@ const INTERACTIVE_SELECTOR = [
   '.ob-switch',
   '.ghost-button',
   '.row-button',
-  '.pill-cta'
+  '.pill-cta',
+  '.pill-btn',
+  '.hero-cta',
+  '.control-row',
+  '.slider-line',
+  '.exact-setting-row',
+  '.ob-select',
+  '.lib-sort-select',
+  '.lib-text-input'
 ].join(',');
 
 const SURFACE_SELECTOR = [
@@ -62,12 +70,19 @@ const SURFACE_SELECTOR = [
   '.lib-dropzone',
   '.lib-paste-box',
   '.lib-drive-file',
+  '.lib-toolbar',
   '.search-field',
   '.key-input-group',
   '.ob-modal',
+  '.modal-sheet',
   '.settings-card',
   '.card',
-  '.section-nav'
+  '.section-nav',
+  '.pipe-step',
+  '.ladder-box',
+  '.info-card',
+  '.channel-card',
+  '.consent-row'
 ].join(',');
 
 const PROXIMITY_PX = 24;
@@ -115,6 +130,8 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
     el.style.removeProperty('--pointer-y');
     el.style.removeProperty('--pan-x');
     el.style.removeProperty('--pan-y');
+    el.style.removeProperty('--mag-x');
+    el.style.removeProperty('--mag-y');
     el.removeAttribute('data-pointer-hot');
   };
 
@@ -125,11 +142,13 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
     const relY = Math.max(0, Math.min(r.height, clientY - r.top));
     el.style.setProperty('--pointer-x', `${Math.round(relX)}px`);
     el.style.setProperty('--pointer-y', `${Math.round(relY)}px`);
-    // Normalized [-1, 1] pan coords for clipped image micro-parallax
+    // Normalized [-1, 1] pan coords for clipped image micro-parallax & internal magnetic attraction (1-2.5px)
     const nx = ((relX / r.width) - 0.5) * 2;
     const ny = ((relY / r.height) - 0.5) * 2;
     el.style.setProperty('--pan-x', nx.toFixed(2));
     el.style.setProperty('--pan-y', ny.toFixed(2));
+    el.style.setProperty('--mag-x', `${(nx * 2.2).toFixed(2)}px`);
+    el.style.setProperty('--mag-y', `${(ny * 1.6).toFixed(2)}px`);
     el.setAttribute('data-pointer-hot', '1');
   };
 

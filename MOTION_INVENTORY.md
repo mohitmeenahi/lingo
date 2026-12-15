@@ -1,30 +1,30 @@
-# Lingo Living Glass 4.0 — Semantic Motion & Icon Inventory
+# Lingo Living Glass 4.2 — Complete Route, Icon, Text & Control Inventory
 
-Upgrades Phase 3 with complete hover/focus/active choreography across all popup views, modals, and extension tabs.
-
----
-
-## 1. Semantic Icon Choreography (`icons.mjs` + `popup.css`)
-
-| Element / Context | Icon & Sub-elements | Hover / Focus Motion | Active / State Change | Reduced-Motion |
-|---|---|---|---|---|
-| **Brand Lockup** (Home, Session, Settings) | `lingoLogo` (`.logo-prism-body`, `.logo-prism-rim`, `.logo-prism-facet`) | `18deg` tilt + `scale(1.15)` + violet-blue glow; rim opacity `1`, facet `0.48`, title `+2px` | `backwards` entrance pop (`440ms`); unique per-instance `<linearGradient>` IDs | Static color shift (`85ms`) |
-| **Source Language Pill** | `globe` (`.ic-globe-ring`, `.ic-globe-meridians`) + `chevronDown` | Outer globe rotates `30deg` `scale(1.16)`, meridians counter-rotate `-18deg`, cyan glow | Chevron rotates `180deg` while modal open; direction arrow shifts `+3px` on change | Border/color only |
-| **Target Language Pill** | `languages` (`.ic-lang-a`, `.ic-lang-b`) + `chevronDown` | Glyph pair counter-shifts (`-2px/-1px` vs `+2px/+1px`) + cyan highlight | Chevron `180deg` while modal open | Color tint only |
-| **Translate CTA** | `#primaryActionBtn`, `play` / `square` | Play triangle launches `+5.5px` (`scale(1.2)`) + bright blue drop-shadow | Smooth swap Play → Spinner (`Connecting`) → Orange Stop state + `body.is-playback-running` | Opacity/color crossfade |
-| **Exact Mode Badge & Switch** | `exact-card`, `.exact-badge`, `zap`, `#exactInfoBtn`, `#exactTooltip` | `.exact-glass-sheen` golden-blue pointer reflection (`overflow: visible` on `.exact-card` protects `#exactTooltip`) | `OFF -> ON`: golden bolt pop, shockwave `.zap-ring`, 3 `.zap-arc` paths + `assets/exact-electric.wav` chime | Clean color swap without burst |
-| **Playback Section Icon** | `waveform` (`.ic-eq-1`..`ic-eq-5`) | Staggered vertical eq scaling (`1.38 / 0.72 / 1.24 / 1.42 / 0.76`) | `body.is-playback-running`: continuous `900ms` staggered `lingo-eq-dance` loop | Color only |
-| **Original Audio** | `volume2` (`.ic-speaker-cone`, `.ic-wave-inner`, `.ic-wave-outer`) | Cone `-1px`, inner/outer sound arcs ripple `+2px` / `+3.8px` outward | `.is-muted`: waves collapse to `scale(0.78)` at `0.24` opacity | Opacity only |
-| **AI Dubbing** | `sparkles` (`.ic-spark-main`, `.ic-spark-sub`, `.ic-spark-sub2`, `.ic-spark-ray`) | `lingo-starlight-burst` (`36deg` rotation, `1.40x` peak scale, 4 rays bloom lavender-white) | `body.is-playback-running` + `.is-on`: gentle `1800ms` breathing shimmer | Static lavender accent |
-| **Captions (Orig / Trans)** | `captions` (`.ic-cc-l1`, `.ic-cc-l2`) / `languages` | Inner caption bars slide `+1.8px` / `+2.6px` with `35ms` stagger | Active cyan-tinted border on `.is-on` | Color only |
-| **Studio & Library Cards** | `layers` / `folder` + `chevronRight` | Layers rotate `16deg` + separate vertically (`-3px` / `+2px`); Folder sheet peeks `-3.5px` amber gold | Shared-element container morph (`Layer Unfold` / `Folder Unseal`, `380ms`) | `100ms` crossfade |
-| **Caption Look Tiles** | `palette` + `.look-card-bg` | Palette rotates `20deg` + 4 dots bloom staggered; `.look-card` scales bg `1.05x` inside `overflow: hidden` | Active cyan ring & checkmark badge | Instant ring swap |
-| **Dock Bar** | `home`, `barChart`, `settings` | Home `-3.5px` lift (`1.18x`); Session eq bars stagger; Settings **`72deg` gear rotation (`1.14x`)** | Gliding `.dock-indicator` (`220ms`); Session bars dance while `is-playback-running` | Color + border only |
-| **Settings Subrows** | `sparkles` (Gemini), `key` (Groq), `clock`/`waveform` (Sync), `terminal` (Companion), `shieldCheck` (Privacy), `rotateCcw` (Reset) | Groq Key: **`32deg` coral turn**; Companion: `+3px` mint prompt + **`lingo-caret-blink` (`780ms`)**; Privacy: **`1.22x` emerald shield**; Reset: `-36deg` rose spin | `transitionSubpane` drawer slide + `--sweep-color` veil tailored per subpage | Border/color only |
-| **Actions & Modals** | `search`, `database`, `download`, `upload`, `copy`, `trash`, `refresh`, `crosshair`, `eye`, `x`, `externalLink` | Lens `1.16x/-10deg`, Database top `-1.5px`, Download `+3.5px` down, Upload `-3.5px` up, Trash lid `-16deg` rose, `X` `90deg`, Crosshair `0.86x` tighten | Copy swaps to `check`; Retry spins only while `.is-syncing`; metric changes trigger `lingo-metric-bump` | Static swap |
+Covers every route, modal, full page, visible text category, semantic SVG icon, toggle, slider, search field, thumbnail, and transition inside Lingo (`400x600` popup + full extension pages).
 
 ---
 
-## 2. Reactive Typography & Full-Page Support
-- Interactive text (`.lang-label`, `.cta-label`, `.shortcut-copy b`, `.set-copy b`, `.see-all-btn span`, `.subpage-header h2`, `.route-header h2`, `.footer-link`) shifts `1.5px–2px` on `:hover` into `--accent-text` or feature color.
-- Non-clickable labels, hints, status values, and full-page docs ([`session.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/session.html), [`options.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/options.html), [`exact-guide.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/exact-guide.html)) brighten (`#dceafc` / `#ffffff`) and pair with `#ambientCursorField` via [`session-motion.mjs`](file:///Users/mohitmina/Documents/cli%20google/lingo/session-motion.mjs) and [`options.js`](file:///Users/mohitmina/Documents/cli%20google/lingo/options.js).
+## 1. Routes & Views Covered (`24` Verified Views)
+1. **Home (`#viewHome`):** Brand header, `Ready to translate`, Contextual Alert, Source/Target Language pills & direction arrow, `Translate this video` CTA (`ctaDiff: 0px`), `Exact Mode` + unclipped `(i)` tooltip, Playback 2x2 Grid (`Original audio`, `AI dubbing` + Voice picker & Sample preview, `Original captions`, `Translated captions`), `2 of 4 outputs active`, Shortcuts (`Caption Studio`, `Caption Library`), Caption Look (`Clean`, `Cinema`, `Anime`, `See all`), Privacy footer, Floating Bottom Dock (`Home`, `Session`, `Settings`).
+2. **Modals:** `#langModal` (`Source` & `Target` searchable lists, code pills, empty state), `#voiceModal` (`All` / `Gemini` / `Orpheus` filter pills), `#confirmModal` (Reset checkboxes & buttons).
+3. **Live Session (`#viewSession`):** Header + Storage pill (`0 / 1000`) + Full tab link, `Live telemetry <-> Saved captions` Photon Flash tabs, Alert Banner, Video Card + thumbnail, Progress Ring + `Waiting to start` + `Exact ON`/`OFF` tag + metrics (`Coverage`, `Chunks`, `Lead`), Stats (`Winning source`, `Cues ready`), Quick Outputs (`Orig Audio`, `Dubbing`, `Orig CC`, `Output CC`), Action bar (`Retry Exact`, `Download SRT`, `Copy log`), `Sync & Timing` (`clock`, switch, offset slider, reset, note), `Chunk Timeline`, `Source Diagnostics`, `Saved captions` quota bar + search + cache rows.
+4. **Captions Studio (`#viewStudio`):** `Back` / `Reset` header, `Look` / `Position` / `Text` / `Advanced` tabs, 16:9 Live Video Preview + `Sample cycle` + `Reset spot`, 20 Preset Gallery, `Position` placement select / sliders / drag instructions, `Text` font / size / auto-scale / weight / line height / align / color swatches / opacity / outline / bg / padding / radius + individual resets, `Advanced` hold slider / uppercase / fade / auto-emoji / original line styling.
+5. **Caption Library (`#viewLibrary`):** `Back` + track badge, `Saved` / `Import` / `Backup` tabs, capacity bar, `#libSearchInput`, `#libSortSelect`, `Select` bulk button, `All`/`Imported`/`AI`/`Cached` filter chips, Empty state / Track cards, `Import` dropzone / paste textarea / role & language dropdowns, `Backup` scope pills / Omit URLs switch / Export ZIP / Restore / Google Drive controls.
+6. **Settings (`#viewSettings`):** `Root` list + subpages (`API Providers` Gemini & Groq, `Audio & Dubbing`, `Captions & Engine`, `Sync & Timing`, `Companion Tools`, `Privacy & Permissions`).
+7. **Full Pages:** [`session.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/session.html), [`options.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/options.html), [`exact-guide.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/exact-guide.html).
+
+---
+
+## 2. Updated Component Interaction Highlights (Phase 4.2)
+
+| Control / Icon | Interaction & Visual Feedback | Sound Event |
+|---|---|---|
+| `.brand-lockup` (`lingoLogo`, `Lingo`) | `18deg` prism tilt + `1.15x` scale + violet-blue glow; `GlyphRipple` (`5` glyphs) | None |
+| `#homeStatusPill` (`Ready to translate`) | Mint halo border (`#6ee7b7`) + `scale(1.28)` green dot drop-shadow + `18`-glyph mint wave | None |
+| `#primaryActionBtn` (`Translate this video`) | `0px` optical icon-text centering, inner magnetic `--mag-x`/`--mag-y`, play launch `+5.5px`, `20`-glyph wave | `S04 launch` on start accept / `S06 toggleOff` stop |
+| `#homeExactSwitch`, `.exact-badge` | Hover track gold border + `4px` thumb halo BEFORE click; `OFF -> ON` bolt pop + ring + 3 arcs | **`S01 exactOn`** (`assets/exact-mode-ignition.mp3`) |
+| `#mixDubAudio` (`AI dubbing`) | Hover lavender thumb halo + `lingo-starlight-burst` (`1.40x`); `OFF -> ON` `.is-dub-burst` starlight | **`S02 starlightOn`** / `S03 starlightOff` |
+| `#mixOriginalAudio`, `Orig/Trans Captions` | Sound-wave outward ripple / subtitle line slide + cyan/pearl/turquoise switch energy | `S07 audioWaveOn` / `S08 captionOn` |
+| `#dockHomeBtn` ↔ `#dockSessionBtn` ↔ `#dockSettingsBtn` | `Home` lift `-3.5px` (`1.18x`), `Session` cyan signal pulse, `Settings` `72deg` gear rotation + `PhotonFlashTransition` | `S10 photonSweep` (throttled) |
+| `#sesTabLive` ↔ `#sesTabSaved` | Preserved optical Photon Flash (`235ms`) directional both ways + `SignalRipple` / `ArchiveLift` | Quiet tab switch |
+| `#libSearchInput`, `#sesCacheSearch`, `#langSearchInput` | Optical lens scale + border illumination + placeholder tint, zero typing/IME interference | None |

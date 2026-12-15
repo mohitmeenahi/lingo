@@ -45,6 +45,7 @@ import {createSettingsController} from './settings-controller.mjs';
 import {createUiSoundManager} from './sound-manager.mjs';
 import {createStudioController} from './studio-controller.mjs';
 import {createTransitionEngine} from './transition-engine.mjs';
+import {initTypographyEngine} from './typography-engine.mjs';
 
 const COPY = {
   ready: 'Ready to translate',
@@ -90,12 +91,21 @@ let toastTimer = null;
 let lastFocusedBeforeModal = null;
 let activeConfirmCallback = null;
 let motionCtrl = null;
+let typoCtrl = null;
 let soundMgr = null;
 let transitionEng = null;
 let exactBurstTimer = null;
+let dubBurstTimer = null;
 let langDirShiftTimer = null;
 let exactToggleBusy = false;
 let lastStudioTriggerId = 'shortcutStudioBtn';
+
+function playUiSound(key, {userInitiated = true} = {}) {
+  return soundMgr?.play(key, {
+    enabled: settings?.uiSoundsEnabled !== false,
+    userInitiated
+  });
+}
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -418,6 +428,7 @@ function renderHome() {
   if (voiceLbl) voiceLbl.textContent = settings.syncVoiceName || 'Kore';
 
   renderHomeContextualAlert();
+  typoCtrl?.refresh();
 }
 
 function triggerMetricBump(el) {
@@ -427,6 +438,16 @@ function triggerMetricBump(el) {
   el.classList.add('lingo-metric-bump');
 }
 
+function triggerDubBurst() {
+  const cell = $('#mixDubAudio')?.closest('.play-cell');
+  if (!cell) return;
+  clearTimeout(dubBurstTimer);
+  cell.classList.remove('is-dub-burst');
+  void cell.offsetWidth;
+  cell.classList.add('is-dub-burst');
+  dubBurstTimer = setTimeout(() => cell.classList.remove('is-dub-burst'), 520);
+}
+
 function syncAllViews() {
   renderHome();
   studioCtrl?.refreshAll();
@@ -434,6 +455,7 @@ function syncAllViews() {
   sessionCtrl?.syncTimingControls();
   settingsCtrl?.render();
   motionCtrl?.refresh();
+  typoCtrl?.refresh();
 }
 
 function triggerLangDirShift() {
@@ -476,10 +498,9 @@ async function applyExactModeToggle(next, {userInitiated = false} = {}) {
 
   if (userInitiated && !prev && next) {
     triggerExactBurst();
-    void soundMgr?.play('exactOn', {
-      enabled: settings.uiSoundsEnabled !== false,
-      userInitiated: true
-    });
+    void playUiSound('exactOn', {userInitiated: true});
+  } else if (userInitiated && prev && !next) {
+    void playUiSound('toggleOff', {userInitiated: true});
   }
 
   try {
@@ -493,6 +514,7 @@ async function applyExactModeToggle(next, {userInitiated = false} = {}) {
     clearTimeout(exactBurstTimer);
     document.querySelectorAll('.exact-badge').forEach((b) => b.classList.remove('is-exact-burst'));
     soundMgr?.stop();
+    if (userInitiated) void playUiSound('error', {userInitiated: true});
     mutateSettings((s) => { s.exactPrepEnabled = prev; }, {immediate: true});
     syncAllViews();
     showToast(err?.message ? `Could not update Exact Mode (${err.message})` : 'Could not update Exact Mode');
@@ -509,7 +531,8 @@ function navigateTo(route, {
   settingsSubpage,
   settingsApiTab,
   restoreFocus = false,
-  triggerId = ''
+  triggerId = '',
+  userInitiated = false
 } = {}) {
   const fromRoute = currentRoute;
   if (route === 'studio' && fromRoute !== 'studio') {
@@ -518,6 +541,14 @@ function navigateTo(route, {
   }
   stopVoiceSample();
   currentRoute = route;
+
+  if (userInitiated && fromRoute !== route) {
+    if (route === 'studio') void playUiSound('studioUnfold', {userInitiated: true});
+    else if (route === 'library') void playUiSound('archiveOpen', {userInitiated: true});
+    else if ((fromRoute === 'home' && route === 'session') || (fromRoute === 'session' && route === 'home')) {
+      void playUiSound('photonSweep', {userInitiated: true});
+    }
+  }
 
   const views = {
     home: $('#viewHome'),
@@ -594,6 +625,7 @@ function navigateTo(route, {
       transitionEng?.pulseHeaderReveal(views[route]?.querySelector('.top-header, .route-header'));
     }
     motionCtrl?.refresh();
+    typoCtrl?.refresh();
   };
 
   if (transitionEng) {
@@ -924,17 +956,17 @@ async function refreshEngineState() {
 /* ---------- Wire Primary Shell & Events ---------- */
 function bindHomeAndShell() {
   // Bottom Dock
-  $('#dockHomeBtn')?.addEventListener('click', () => navigateTo('home'));
-  $('#dockSessionBtn')?.addEventListener('click', () => navigateTo('session'));
-  $('#dockSettingsBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'root'}));
+  $('#dockHomeBtn')?.addEventListener('click', () => navigateTo('home', {userInitiated: true}));
+  $('#dockSessionBtn')?.addEventListener('click', () => navigateTo('session', {userInitiated: true}));
+  $('#dockSettingsBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'root', userInitiated: true}));
 
   // Shortcut Nav
-  $('#shortcutStudioBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look', triggerId: 'shortcutStudioBtn'}));
-  $('#shortcutLibraryBtn')?.addEventListener('click', () => navigateTo('library'));
-  $('#libraryBackBtn')?.addEventListener('click', () => navigateTo('home', {restoreFocus: true}));
-  $('#seeAllLooksBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look', triggerId: 'seeAllLooksBtn'}));
-  $('#footerPrivacyBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'privacy'}));
-  $('#studioBackBtn')?.addEventListener('click', () => navigateTo(previousNonStudioRoute === 'settings' ? 'settings' : 'home', {restoreFocus: true}));
+  $('#shortcutStudioBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look', triggerId: 'shortcutStudioBtn', userInitiated: true}));
+  $('#shortcutLibraryBtn')?.addEventListener('click', () => navigateTo('library', {userInitiated: true}));
+  $('#libraryBackBtn')?.addEventListener('click', () => navigateTo('home', {restoreFocus: true, userInitiated: true}));
+  $('#seeAllLooksBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look', triggerId: 'seeAllLooksBtn', userInitiated: true}));
+  $('#footerPrivacyBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'privacy', userInitiated: true}));
+  $('#studioBackBtn')?.addEventListener('click', () => navigateTo(previousNonStudioRoute === 'settings' ? 'settings' : 'home', {restoreFocus: true, userInitiated: true}));
 
   // Exact Mode Switch & Accessible Info Popover/Guide
   $('#homeExactSwitch')?.addEventListener('click', async () => {
@@ -966,14 +998,24 @@ function bindHomeAndShell() {
       renderHome();
       const res = await startTranslation(settings).catch((e) => ({ok: false, error: e.message}));
       isConnecting = false;
-      if (!res?.ok) lastEngineError = res?.error || 'capture_failed';
+      if (!res?.ok) {
+        lastEngineError = res?.error || 'capture_failed';
+        void playUiSound('error', {userInitiated: true});
+      } else {
+        void playUiSound('launch', {userInitiated: true});
+      }
     } else {
       isConnecting = true;
       renderHome();
       const res = await stopTranslation().catch((e) => ({ok: false, error: e.message}));
       isConnecting = false;
-      if (!res?.ok) lastEngineError = res?.error || 'error';
-      else showToast('Session stopped');
+      if (!res?.ok) {
+        lastEngineError = res?.error || 'error';
+        void playUiSound('error', {userInitiated: true});
+      } else {
+        void playUiSound('toggleOff', {userInitiated: true});
+        showToast('Session stopped');
+      }
     }
     await refreshEngineState();
   });
@@ -1006,10 +1048,20 @@ function bindHomeAndShell() {
   // Playback 2x2 Independent Output Toggles
   const bindOutputToggle = (id, key) => {
     document.getElementById(id)?.addEventListener('click', () => {
+      let turnedOn = false;
       mutateSettings((s) => {
         const cur = outputMix(s);
-        Object.assign(s, updateOutputMix(s, {[key]: !cur[key]}));
+        turnedOn = !cur[key];
+        Object.assign(s, updateOutputMix(s, {[key]: turnedOn}));
       }, {immediate: true});
+      if (key === 'dubAudioEnabled') {
+        if (turnedOn) triggerDubBurst();
+        void playUiSound(turnedOn ? 'starlightOn' : 'starlightOff', {userInitiated: true});
+      } else if (key === 'originalAudioEnabled') {
+        void playUiSound(turnedOn ? 'audioWaveOn' : 'toggleOff', {userInitiated: true});
+      } else {
+        void playUiSound(turnedOn ? 'captionOn' : 'toggleOff', {userInitiated: true});
+      }
       syncAllViews();
     });
   };
@@ -1061,6 +1113,7 @@ function bindHomeAndShell() {
 (async () => {
   stampIcons();
   motionCtrl = initLiquidGlassMotion();
+  typoCtrl = initTypographyEngine();
   soundMgr = createUiSoundManager();
   transitionEng = createTransitionEngine({
     shellEl: $('#popupShell'),
@@ -1079,8 +1132,9 @@ function bindHomeAndShell() {
     mutateSettings,
     onShowToast: showToast,
     onSetSwitch: setSwitch,
+    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => motionCtrl?.refresh()
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); }
   });
 
   sessionCtrl = createSessionController({
@@ -1089,10 +1143,11 @@ function bindHomeAndShell() {
     onSetSwitch: setSwitch,
     onShowToast: showToast,
     onConfirm: openConfirmDialog,
-    onNavigateSettingsApi: (tab) => navigateTo('settings', {settingsSubpage: 'api', settingsApiTab: tab}),
+    onNavigateSettingsApi: (tab) => navigateTo('settings', {settingsSubpage: 'api', settingsApiTab: tab, userInitiated: true}),
     onSyncAllViews: syncAllViews,
+    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => motionCtrl?.refresh()
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); }
   });
 
   libraryCtrl = createLibraryController({
@@ -1104,8 +1159,9 @@ function bindHomeAndShell() {
     onShowToast: showToast,
     onConfirm: openConfirmDialog,
     onSyncAllViews: syncAllViews,
+    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => motionCtrl?.refresh()
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); }
   });
 
   settingsCtrl = createSettingsController({
@@ -1119,8 +1175,8 @@ function bindHomeAndShell() {
     onConfirm: openConfirmDialog,
     onOpenLangModal: openLangPicker,
     onOpenVoiceModal: openVoicePicker,
-    onNavigateStudio: (tab) => navigateTo('studio', {studioTab: tab}),
-    onNavigateSession: (subtab) => navigateTo('session', {sessionSubtab: subtab}),
+    onNavigateStudio: (tab) => navigateTo('studio', {studioTab: tab, userInitiated: true}),
+    onNavigateSession: (subtab) => navigateTo('session', {sessionSubtab: subtab, userInitiated: true}),
     onAuditionVoice: auditionVoice,
     onResetAllConfirmed: async ({clearCache, clearKeys}) => {
       settings = normalizeSettings({...DEFAULT_SETTINGS, consentVersion: clearKeys ? 0 : settings.consentVersion, groqAudioConsentVersion: clearKeys ? 0 : settings.groqAudioConsentVersion});
@@ -1139,13 +1195,15 @@ function bindHomeAndShell() {
       }
       syncAllViews();
       await sessionCtrl?.refreshCacheList();
+      void playUiSound('reset', {userInitiated: true});
       showToast('Lingo restored to defaults');
     },
     onSyncAllViews: syncAllViews,
+    onPlaySound: (k) => void playUiSound(k, {userInitiated: true}),
     onToggleExactMode: (next, opts) => applyExactModeToggle(next, opts),
     onSubpageTransition: (pane, opts) => transitionEng?.transitionSubpane(pane, opts),
     onTabTransition: (pane, opts) => transitionEng?.transitionTabPane(pane, opts),
-    onRefreshMotion: () => motionCtrl?.refresh(),
+    onRefreshMotion: () => { motionCtrl?.refresh(); typoCtrl?.refresh(); },
     languageLabelFn: languageName
   });
 
@@ -1176,8 +1234,10 @@ window.addEventListener('pagehide', () => {
   clearInterval(statePollTimer);
   clearTimeout(toastTimer);
   clearTimeout(exactBurstTimer);
+  clearTimeout(dubBurstTimer);
   clearTimeout(langDirShiftTimer);
   motionCtrl?.destroy();
+  typoCtrl?.destroy();
   transitionEng?.destroy();
   soundMgr?.destroy();
   sessionCtrl?.stopPolling();

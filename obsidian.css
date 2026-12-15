@@ -56,30 +56,50 @@
     0 0 18px rgba(8, 96, 255, 0.45),
     0 6px 16px rgba(4, 24, 72, 0.45);
 
-  /* Semantic Interaction Accent Palette (temporary interactive emphasis; preserves idle palette) */
-  --accent-glass: #80c8ff;
-  --accent-text: #d7eeff;
-  --accent-prism-a: #6595ff;
-  --accent-prism-b: #a78bfa;
-  --accent-exact: #ffd35a;
-  --accent-exact-core: #fff4c2;
-  --accent-playback: #63d9ff;
-  --accent-dubbing: #d8b4fe;
-  --accent-captions-orig: #d4eaff;
-  --accent-captions-trans: #67e8f9;
-  --accent-gemini: #b3a4ff;
-  --accent-groq: #ff936b;
-  --accent-studio: #8ac7ff;
-  --accent-library: #8dbbff;
-  --accent-sync: #67d8ff;
-  --accent-companion: #85e0c4;
-  --accent-privacy: #6ee7b7;
-  --accent-danger: #fb7185;
+  /* Semantic Interaction Accent Palette (Living Glass 4.2) */
+  --acc-ice: #b9e5ff;
+  --acc-blue: #4da3ff;
+  --acc-trans: #55e6ff;
+  --acc-orig-audio: #67d9ff;
+  --acc-orig-cc: #e1f0ff;
+  --acc-out-cc: #5eead4;
+  --acc-exact: #ffd166;
+  --acc-dub: #c4b5fd;
+  --acc-starlight: #f3eaff;
+  --acc-mint: #6ee7b7;
+  --acc-storage: #8cbfff;
+  --acc-import: #65e6c4;
+  --acc-backup: #b5a4ff;
+  --acc-timing: #67d8ff;
+  --acc-rose: #fb7185;
+  --acc-silver: #a8bdd5;
 
-  /* Radii, Springs & Amplitude Tokens */
+  --accent-glass: var(--acc-ice);
+  --accent-text: var(--acc-ice);
+  --accent-prism-a: #6595ff;
+  --accent-prism-b: var(--acc-backup);
+  --accent-exact: var(--acc-exact);
+  --accent-exact-core: #fff4c2;
+  --accent-playback: var(--acc-trans);
+  --accent-dubbing: var(--acc-dub);
+  --accent-captions-orig: var(--acc-orig-cc);
+  --accent-captions-trans: var(--acc-out-cc);
+  --accent-gemini: var(--acc-backup);
+  --accent-groq: #ff936b;
+  --accent-studio: var(--acc-storage);
+  --accent-library: var(--acc-storage);
+  --accent-sync: var(--acc-timing);
+  --accent-companion: var(--acc-import);
+  --accent-privacy: var(--acc-mint);
+  --accent-danger: var(--acc-rose);
+
+  /* Radii, Springs & Motion Tokens */
   --ob-radius: 14px;
   --ob-radius-sm: 11px;
   --ob-pill: 24px;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-std: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -87,10 +107,11 @@
   --ob-ease: var(--ease-out);
   --ob-ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --lingo-motion-ease: var(--ease-out);
-  --lingo-hover: 170ms;
+  --lingo-hover: 165ms;
   --lingo-press: 85ms;
   --lingo-release: 180ms;
   --lingo-icon: 250ms;
+  --lingo-text: 260ms;
   --lingo-route: 270ms;
   --lingo-shared: 380ms;
   --lingo-electric: 480ms;
@@ -657,5 +678,124 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   .ob-circle-btn::after,
   .lingo-interactive::after {
     background: rgba(100, 190, 255, 0.12);
+  }
+}
+
+/* ---------- Living Glass 4.2: Shared Reactive Typography & Control Polish ---------- */
+[data-ty-inline-lift="1"] {
+  display: inline-block;
+}
+
+.gr-glyph {
+  display: inline;
+  will-change: transform;
+  transition: color 150ms var(--ease-enter), text-shadow 170ms var(--ease-enter);
+}
+
+[data-ty-hot="1"] > .gr-glyph:not(.gr-space) {
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.gr-space {
+  white-space: pre;
+}
+
+[data-ty-hot="1"] {
+  transition: color 145ms var(--ease-enter), text-shadow 165ms var(--ease-enter);
+}
+
+[data-ty-hot="1"][data-ty-tone="ice"],
+[data-ty-hot="1"][data-ty-tone="blue"] {
+  color: var(--acc-ice);
+  text-shadow: 0 0 11px rgba(185, 229, 255, 0.44);
+}
+
+[data-ty-hot="1"][data-ty-tone="prism"] {
+  color: #ffffff;
+  text-shadow: 0 0 13px rgba(132, 168, 255, 0.65);
+}
+
+[data-ty-hot="1"][data-ty-tone="mint"],
+[data-ty-hot="1"][data-ty-tone="import"] {
+  color: var(--acc-mint);
+  text-shadow: 0 0 12px rgba(110, 231, 183, 0.48);
+}
+
+[data-ty-hot="1"][data-ty-tone="gold"] {
+  color: var(--acc-exact);
+  text-shadow: 0 0 12px rgba(255, 209, 102, 0.52);
+}
+
+[data-ty-hot="1"][data-ty-tone="starlight"] {
+  color: var(--acc-starlight);
+  text-shadow: 0 0 12px rgba(196, 181, 253, 0.64);
+}
+
+[data-ty-hot="1"][data-ty-tone="signal"],
+[data-ty-hot="1"][data-ty-tone="timing"] {
+  color: var(--acc-trans);
+  text-shadow: 0 0 11px rgba(85, 230, 255, 0.48);
+}
+
+[data-ty-hot="1"][data-ty-tone="orig-audio"] {
+  color: var(--acc-orig-audio);
+  text-shadow: 0 0 10px rgba(103, 217, 255, 0.44);
+}
+
+[data-ty-hot="1"][data-ty-tone="orig-cc"] {
+  color: var(--acc-orig-cc);
+  text-shadow: 0 0 10px rgba(225, 240, 255, 0.45);
+}
+
+[data-ty-hot="1"][data-ty-tone="out-cc"] {
+  color: var(--acc-out-cc);
+  text-shadow: 0 0 11px rgba(94, 234, 212, 0.46);
+}
+
+[data-ty-hot="1"][data-ty-tone="storage"],
+[data-ty-hot="1"][data-ty-tone="studio"],
+[data-ty-hot="1"][data-ty-tone="library"] {
+  color: var(--acc-storage);
+  text-shadow: 0 0 11px rgba(140, 191, 255, 0.48);
+}
+
+[data-ty-hot="1"][data-ty-tone="backup"] {
+  color: var(--acc-backup);
+  text-shadow: 0 0 11px rgba(181, 164, 255, 0.48);
+}
+
+[data-ty-hot="1"][data-ty-tone="rose"] {
+  color: var(--acc-rose);
+  text-shadow: 0 0 11px rgba(251, 113, 133, 0.5);
+}
+
+[data-ty-hot="1"][data-ty-tone="silver"] {
+  color: var(--acc-silver);
+  text-shadow: 0 0 8px rgba(168, 189, 213, 0.34);
+}
+
+[data-ty-hot="1"][data-ty-fx="chromatic-sweep"] {
+  text-shadow: 0 0 9px rgba(185, 229, 255, 0.34);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ob-switch:not(:disabled):hover .ob-switch-thumb {
+    transform: scale(1.1);
+    box-shadow: 0 0 0 4px rgba(103, 217, 255, 0.24), 0 1px 4px rgba(3, 7, 16, 0.65);
+  }
+
+  .ob-switch.on:not(:disabled):hover .ob-switch-thumb,
+  .ob-switch[aria-checked="true"]:not(:disabled):hover .ob-switch-thumb {
+    transform: translate3d(16px, 0, 0) scale(1.1);
+    box-shadow: 0 0 0 4px rgba(103, 217, 255, 0.32), 0 1px 4px rgba(3, 7, 16, 0.65);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gr-glyph,
+  [data-ty-hot="1"] {
+    transform: none;
+    transition: color 85ms linear;
   }
 }

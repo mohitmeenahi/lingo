@@ -1,17 +1,14 @@
 /**
- * transition-engine.mjs — Lingo Living Glass 4.0 Cinematic Transition Controller.
- * Provides distinct semantic destination choreographies:
- *  - Studio: Layer Unfold (380ms container morph + layered reveal)
- *  - Library: Folder Unseal (360ms folder origin morph + staggered rows)
- *  - See All -> Studio: Gallery Bloom (380ms look-grid expansion)
- *  - Session: Signal Sweep (300ms telemetry sweep + cards)
- *  - Settings: Mechanical Assembly (300ms gear spin + depth list)
- *  - Home: Glass Reassembly (280ms coordinated return)
- *  - Nested Subpages & Subtabs: semantic color sweeps + directional motion
- * Every transition cancels cleanly on mid-flight interruption and respects prefers-reduced-motion.
+ * transition-engine.mjs — Lingo Living Glass 4.2 Semantic Route & Tab Transition Coordinator.
+ * Integrates PhotonFlashTransition for bidirectional optical sweeps (Home <-> Session,
+ * Live Telemetry <-> Saved Captions, Home <-> Settings, Studio/Library subtabs) alongside
+ * shared-element container morphs (Studio Layer Unfold, Gallery Bloom, Library Folder Unseal).
+ * Cancels cleanly on mid-flight interruption and honors prefers-reduced-motion.
  */
 
-const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+import {createPhotonFlash} from './photon-flash.mjs';
+
+const EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
 const EASE_SPRING = 'cubic-bezier(0.22, 1.22, 0.36, 1)';
 
 const DOCK_INDEX = {
@@ -43,6 +40,15 @@ export function createTransitionEngine({
   const scrollMemory = new Map();
 
   const prefersReduced = () => Boolean(reducedMotionMq?.matches);
+
+  const photonFlash = createPhotonFlash({
+    shellEl,
+    getToken: () => navToken,
+    trackAnimation,
+    registerOverlay: (el) => { activeProxies.push(el); },
+    unregisterOverlay: (el) => { activeProxies = activeProxies.filter((p) => p !== el); },
+    prefersReduced
+  });
 
   function cleanupProxies() {
     for (const p of activeProxies) {
@@ -125,31 +131,14 @@ export function createTransitionEngine({
     }).catch(() => {});
   }
 
-  function spawnSweepVeil(accentColor, {duration = 320, token} = {}) {
-    if (!shellEl) return;
-    const veil = document.createElement('div');
-    veil.className = 'route-sweep-veil';
-    veil.setAttribute('aria-hidden', 'true');
-    if (accentColor) {
-      if (typeof veil.style?.setProperty === 'function') veil.style.setProperty('--sweep-color', accentColor);
-      else if (veil.style) veil.style['--sweep-color'] = accentColor;
-    }
-    shellEl.appendChild(veil);
-    activeProxies.push(veil);
-
-    const anim = veil.animate([
-      {transform: 'translate3d(-75%, 0, 0) skewX(-12deg)', opacity: 0},
-      {transform: 'translate3d(15%, 0, 0) skewX(-12deg)', opacity: 0.9, offset: 0.4},
-      {transform: 'translate3d(115%, 0, 0) skewX(-12deg)', opacity: 0}
-    ], {duration, easing: EASE_OUT, fill: 'forwards'});
-
-    trackAnimation(anim);
-    anim.finished.then(() => {
-      if (navToken === token && veil.isConnected) {
-        veil.remove();
-        activeProxies = activeProxies.filter((p) => p !== veil);
-      }
-    }).catch(() => {});
+  function spawnSweepVeil(accentColor, {duration = 240, direction = 1, intensity = 'tab', coreColor = 'rgba(218, 244, 255, 0.56)'} = {}) {
+    return photonFlash.spawnOpticalBeam({
+      direction,
+      accent: accentColor,
+      coreColor,
+      intensity,
+      durationOverride: duration
+    });
   }
 
   function runStaggerEnter(containerEl, token, {delayStep = 24, baseOffsetY = 10, duration = 260, maxGroups = 5} = {}) {
@@ -189,9 +178,11 @@ export function createTransitionEngine({
     cleanupProxies();
 
     const toEl = views[toRoute] || null;
+    const prevScrollOffset = scrollerEl?.scrollTop || 0;
     if (fromRoute && scrollerEl) {
-      scrollMemory.set(fromRoute, scrollerEl.scrollTop);
+      scrollMemory.set(fromRoute, prevScrollOffset);
     }
+    const fromEl = fromRoute ? (views[fromRoute] || null) : null;
 
     const shellRect = shellEl?.getBoundingClientRect?.();
     const isForwardShared = (toRoute === 'studio' || toRoute === 'library') && Boolean(sharedTriggerEl) && Boolean(shellRect);
@@ -270,39 +261,61 @@ export function createTransitionEngine({
       return;
     }
 
-    // Primary Navigation Signatures (Session Signal Sweep, Settings Mechanical Assembly, Home Glass Reassembly)
+    // Primary Navigation Signatures powered cleanly by PhotonFlashTransition (Symmetrical Forward & Reverse)
     const fromIdx = DOCK_INDEX[fromRoute] ?? 0;
     const toIdx = DOCK_INDEX[toRoute] ?? 0;
     const dir = toIdx >= fromIdx ? 1 : -1;
 
     if (toRoute === 'session') {
-      spawnSweepVeil(SUBPAGE_ACCENTS.session, {duration: 320, token});
-      trackAnimation(toEl.animate([
-        {opacity: 0, transform: `translate3d(${dir * 20}px, 0, 0) scale(0.985)`},
-        {opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)'}
-      ], {duration: 290, easing: EASE_OUT}));
-      const pane = toEl.querySelector('#sesLivePane:not([hidden]), #sesSavedPane:not([hidden])');
-      runStaggerEnter(pane || toEl, token, {delayStep: 22, baseOffsetY: 8, duration: 240, maxGroups: 4});
+      const dockSession = shellEl?.querySelector?.('#dockSessionBtn') || null;
+      photonFlash.runMajorTransition({
+        fromEl,
+        toEl,
+        scrollHostEl: scrollerEl,
+        scrollOffset: prevScrollOffset,
+        direction: dir,
+        accent: 'rgba(85, 230, 255, 0.34)',
+        coreColor: 'rgba(185, 229, 255, 0.62)',
+        targetDockBtn: dockSession,
+        intensity: 'major'
+      });
+      const pane = toEl.querySelector?.('#sesLivePane:not([hidden]), #sesSavedPane:not([hidden])');
+      runStaggerEnter(pane || toEl, token, {delayStep: 20, baseOffsetY: 8, duration: 240, maxGroups: 4});
       return;
     }
 
     if (toRoute === 'settings') {
-      spawnSweepVeil('rgba(128, 200, 255, 0.22)', {duration: 300, token});
-      trackAnimation(toEl.animate([
-        {opacity: 0, transform: `translate3d(${dir * 20}px, 0, 0) scale(0.985)`},
-        {opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)'}
-      ], {duration: 290, easing: EASE_OUT}));
-      const rootList = toEl.querySelector('#settingsRootList:not([hidden])');
-      if (rootList) runStaggerEnter(rootList, token, {delayStep: 18, baseOffsetY: 7, duration: 230, maxGroups: 6});
+      const dockSettings = shellEl?.querySelector?.('#dockSettingsBtn') || null;
+      photonFlash.runMajorTransition({
+        fromEl,
+        toEl,
+        scrollHostEl: scrollerEl,
+        scrollOffset: prevScrollOffset,
+        direction: dir,
+        accent: 'rgba(148, 178, 255, 0.30)',
+        coreColor: 'rgba(196, 181, 253, 0.48)',
+        targetDockBtn: dockSettings,
+        intensity: 'major'
+      });
+      const rootList = toEl.querySelector?.('#settingsRootList:not([hidden])');
+      if (rootList) runStaggerEnter(rootList, token, {delayStep: 16, baseOffsetY: 7, duration: 220, maxGroups: 6});
       return;
     }
 
-    // Home Glass Reassembly
-    trackAnimation(toEl.animate([
-      {opacity: 0, transform: `translate3d(${dir * 18}px, 0, 0) scale(0.988)`},
-      {opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)'}
-    ], {duration: 270, easing: EASE_OUT}));
-    runStaggerEnter(toEl, token, {delayStep: 16, baseOffsetY: 6, duration: 220, maxGroups: 5});
+    // Return to Home (`Session -> Home` / `Settings -> Home`): Symmetric Inverse Photon Flash
+    const dockHome = shellEl?.querySelector?.('#dockHomeBtn') || null;
+    photonFlash.runMajorTransition({
+      fromEl,
+      toEl,
+      scrollHostEl: scrollerEl,
+      scrollOffset: prevScrollOffset,
+      direction: dir,
+      accent: 'rgba(77, 163, 255, 0.32)',
+      coreColor: 'rgba(185, 229, 255, 0.58)',
+      targetDockBtn: dockHome,
+      intensity: 'major'
+    });
+    runStaggerEnter(toEl, token, {delayStep: 14, baseOffsetY: 6, duration: 220, maxGroups: 5});
   }
 
   function transitionSubpane(paneEl, {direction = 1, subpageKey = 'root'} = {}) {
@@ -313,26 +326,32 @@ export function createTransitionEngine({
       return;
     }
     const accent = SUBPAGE_ACCENTS[subpageKey] || SUBPAGE_ACCENTS.root;
-    spawnSweepVeil(accent, {duration: 280, token});
+    spawnSweepVeil(accent, {duration: 240, direction, intensity: 'subtle'});
     trackAnimation(paneEl.animate([
       {opacity: 0, transform: `translate3d(${direction * 20}px, 0, 0) scale(0.985)`},
       {opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)'}
-    ], {duration: 250, easing: EASE_OUT}));
-    runStaggerEnter(paneEl, token, {delayStep: 20, baseOffsetY: 7, duration: 220, maxGroups: 5});
+    ], {duration: 240, easing: EASE_OUT}));
+    runStaggerEnter(paneEl, token, {delayStep: 18, baseOffsetY: 7, duration: 210, maxGroups: 5});
   }
 
-  function transitionTabPane(paneEl, {direction = 1, accent = ''} = {}) {
+  function transitionTabPane(paneEl, {direction = 1, accent = '', intensity = 'tab'} = {}) {
     if (!paneEl || typeof paneEl.animate !== 'function') return;
     if (prefersReduced()) {
       trackAnimation(paneEl.animate([{opacity: 0.5}, {opacity: 1}], {duration: 80, easing: 'ease-out'}));
       return;
     }
-    const token = ++navToken;
-    if (accent) spawnSweepVeil(accent, {duration: 240, token});
+    ++navToken;
+    if (accent) {
+      spawnSweepVeil(accent, {
+        duration: intensity === 'tab' ? 235 : 200,
+        direction,
+        intensity
+      });
+    }
     trackAnimation(paneEl.animate([
-      {opacity: 0, transform: `translate3d(${direction * 12}px, 0, 0)`},
+      {opacity: 0.12, transform: `translate3d(${direction * 14}px, 0, 0)`},
       {opacity: 1, transform: 'translate3d(0, 0, 0)'}
-    ], {duration: 200, easing: EASE_OUT}));
+    ], {duration: 210, easing: EASE_OUT}));
   }
 
   function pulseHeaderReveal(headerEl) {

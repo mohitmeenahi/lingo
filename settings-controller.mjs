@@ -60,6 +60,7 @@ export function createSettingsController({
   onSubpageTransition,
   onTabTransition,
   onRefreshMotion,
+  onPlaySound,
   languageLabelFn
 }) {
   let activeSubpage = 'root';
@@ -128,7 +129,8 @@ export function createSettingsController({
     if (animate && prevTab !== tab) {
       onTabTransition?.(isGem ? gemPane : groqPane, {
         direction: isGem ? -1 : 1,
-        accent: isGem ? 'var(--accent-gemini)' : 'var(--accent-groq)'
+        intensity: 'subtle',
+        accent: isGem ? 'rgba(181, 164, 255, 0.30)' : 'rgba(255, 147, 107, 0.30)'
       });
     }
     onRefreshMotion?.();
@@ -343,14 +345,15 @@ export function createSettingsController({
 
     document.getElementById('gemSaveBtn')?.addEventListener('click', async () => {
       const val = document.getElementById('gemKeyInput')?.value?.trim();
-      if (!val) { showInlineStatus('Paste your Gemini API key first.', true); return; }
+      if (!val) { onPlaySound?.('error'); showInlineStatus('Paste your Gemini API key first.', true); return; }
       const rem = !(getBootstrap()?.remember_gemini_key === false);
       const res = await saveGeminiKey(val, rem).catch((e) => ({ok: false, error: e.message}));
-      if (!res?.ok) { showInlineStatus(res?.error || 'Could not save Gemini key.', true); return; }
+      if (!res?.ok) { onPlaySound?.('error'); showInlineStatus(res?.error || 'Could not save Gemini key.', true); return; }
       document.getElementById('gemKeyInput').value = '';
       if (getBootstrap()) setBootstrap({...getBootstrap(), ...(res.data || {}), api_key_set: true});
       mutateSettings((s) => { s.consentVersion = CONSENT_VERSION; }, {immediate: true});
       onSyncAllViews?.();
+      onPlaySound?.('confirm');
       showInlineStatus('Gemini key saved locally and consent enabled.');
     });
 
@@ -358,19 +361,21 @@ export function createSettingsController({
       const res = await clearGeminiKey().catch(() => ({ok: false}));
       if (res?.ok && getBootstrap()) setBootstrap({...getBootstrap(), ...(res.data || {}), api_key_set: false});
       onSyncAllViews?.();
+      onPlaySound?.('reset');
       showInlineStatus('Gemini key cleared.');
     });
 
     document.getElementById('groqSaveBtn')?.addEventListener('click', async () => {
       const val = document.getElementById('groqKeyInput')?.value?.trim();
-      if (!val) { showInlineStatus('Paste your Groq API key first.', true); return; }
+      if (!val) { onPlaySound?.('error'); showInlineStatus('Paste your Groq API key first.', true); return; }
       const rem = !(getBootstrap()?.remember_groq_key === false);
       const res = await saveGroqKey(val, rem).catch((e) => ({ok: false, error: e.message}));
-      if (!res?.ok) { showInlineStatus(res?.error || 'Could not save Groq key.', true); return; }
+      if (!res?.ok) { onPlaySound?.('error'); showInlineStatus(res?.error || 'Could not save Groq key.', true); return; }
       document.getElementById('groqKeyInput').value = '';
       if (getBootstrap()) setBootstrap({...getBootstrap(), ...(res.data || {}), groq_api_key_set: true});
       mutateSettings((s) => { s.groqAudioConsentVersion = GROQ_AUDIO_CONSENT_VERSION; }, {immediate: true});
       onSyncAllViews?.();
+      onPlaySound?.('confirm');
       showInlineStatus('Groq key saved locally and audio consent enabled.');
     });
 
@@ -378,6 +383,7 @@ export function createSettingsController({
       const res = await clearGroqKey().catch(() => ({ok: false}));
       if (res?.ok && getBootstrap()) setBootstrap({...getBootstrap(), ...(res.data || {}), groq_api_key_set: false});
       onSyncAllViews?.();
+      onPlaySound?.('reset');
       showInlineStatus('Groq key cleared.');
     });
 
@@ -439,12 +445,16 @@ export function createSettingsController({
     document.getElementById('setOpenVoiceModalBtn')?.addEventListener('click', () => onOpenVoiceModal?.());
     document.getElementById('setVoiceSampleBtn')?.addEventListener('click', () => onAuditionVoice?.(document.getElementById('setVoiceSampleBtn')));
     document.getElementById('setRecordingSwitch')?.addEventListener('click', () => {
-      mutateSettings((s) => { s.recording = !s.recording; }, {immediate: true});
+      const next = !getSettings().recording;
+      mutateSettings((s) => { s.recording = next; }, {immediate: true});
+      onPlaySound?.(next ? 'toggleOn' : 'toggleOff');
       render();
     });
     document.getElementById('setUiSoundsSwitch')?.addEventListener('click', () => {
-      mutateSettings((s) => { s.uiSoundsEnabled = !(s.uiSoundsEnabled !== false); }, {immediate: true});
+      const next = !(getSettings().uiSoundsEnabled !== false);
+      mutateSettings((s) => { s.uiSoundsEnabled = next; }, {immediate: true});
       render();
+      if (next) onPlaySound?.('toggleOn');
     });
 
     // Captions & Engine subpage
@@ -460,7 +470,9 @@ export function createSettingsController({
 
     // Sync & Timing subpage
     document.getElementById('setAutoSyncSwitch')?.addEventListener('click', () => {
-      mutateSettings((s) => { s.captionStyle.autoSync = !(s.captionStyle.autoSync !== false); }, {immediate: true});
+      const next = !(getSettings().captionStyle.autoSync !== false);
+      mutateSettings((s) => { s.captionStyle.autoSync = next; }, {immediate: true});
+      onPlaySound?.(next ? 'timingSync' : 'toggleOff');
       onSyncAllViews?.();
     });
     document.getElementById('setDelaySlider')?.addEventListener('input', (e) => {
@@ -472,22 +484,26 @@ export function createSettingsController({
     });
     document.getElementById('setResetDelayBtn')?.addEventListener('click', () => {
       mutateSettings((s) => { s.captionStyle.delayMs = -750; }, {immediate: true});
+      onPlaySound?.('reset');
       onSyncAllViews?.();
     });
 
     // Companion tools
     document.getElementById('compEnableBtn')?.addEventListener('click', async () => {
       const ok = await requestNativeMessagingPermission();
+      onPlaySound?.(ok ? 'confirm' : 'error');
       showInlineStatus(ok ? 'Native messaging permission granted.' : 'Native messaging permission denied.', !ok);
       void refreshPermissionsUI();
     });
     document.getElementById('compTestBtn')?.addEventListener('click', async () => {
       const res = await testNativeHelper();
+      onPlaySound?.(res?.ok ? 'confirm' : 'error');
       showInlineStatus(res?.ok ? 'Local helper connected cleanly.' : `Helper unavailable: ${res?.error || 'not installed'}`, !res?.ok);
       void refreshPermissionsUI();
     });
     document.getElementById('compCopyCmdBtn')?.addEventListener('click', async () => {
       await navigator.clipboard.writeText('./native-host/install-mac.sh').catch(() => {});
+      onPlaySound?.('confirm');
       onShowToast?.('macOS helper install command copied');
     });
 

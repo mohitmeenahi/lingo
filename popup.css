@@ -80,9 +80,21 @@ body {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    var(--sweep-color, rgba(128, 200, 255, 0.28)) 48%,
+    var(--sweep-color, rgba(103, 217, 255, 0.30)) 36%,
+    var(--sweep-core, rgba(218, 244, 255, 0.52)) 50%,
+    var(--sweep-color, rgba(103, 217, 255, 0.30)) 64%,
     transparent 100%
   );
+  will-change: transform, opacity;
+}
+
+.photon-ghost-layer {
+  position: absolute;
+  inset: 0;
+  padding: 10px 13px 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
   will-change: transform, opacity;
 }
 
@@ -355,15 +367,37 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 9px;
   font-size: 14.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
 
-.cta-icon svg {
+.cta-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 17px;
   height: 17px;
+  flex: none;
+  line-height: 0;
+}
+
+.cta-icon .ic-slot {
+  width: 17px;
+  height: 17px;
+}
+
+.cta-icon svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.cta-label {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.1;
 }
 
 /* ---------- EXACT MODE CARD, GOLDEN ELECTRIC BOLT & TOOLTIP ---------- */
@@ -737,7 +771,7 @@ body {
   min-width: 0;
 }
 
-.play-label-wrap span:last-child {
+.play-label-wrap > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2589,10 +2623,10 @@ body {
 /* Reactive Typography: interactive label nudge + non-clickable brightness glow */
 .lang-label,
 .cta-label,
-.play-label-wrap span:last-child,
+.play-label-wrap > span:last-child,
 .shortcut-copy b,
 .set-copy b,
-.dock-item span,
+.dock-item > span:last-child,
 .see-all-btn span,
 .look-card-name {
   transition: color var(--lingo-hover) var(--ease-out), transform var(--lingo-hover) var(--ease-out);
@@ -2809,14 +2843,14 @@ body.is-playback-running .play-cell.is-on [data-icon="sparkles"] .ic-spark-main 
   .voice-chip:not(:disabled):hover .voice-chip-text,
   .shortcut-card:hover .shortcut-copy b,
   .set-row:hover .set-copy b,
-  .play-cell:hover .play-label-wrap span:last-child,
+  .play-cell:hover .play-label-wrap > span:last-child,
   .cta-primary:not(:disabled):hover .cta-label,
   .see-all-btn:hover span {
     color: var(--accent-text);
     transform: translate3d(2px, 0, 0);
   }
 
-  .play-cell:hover .play-label-wrap span:last-child,
+  .play-cell:hover .play-label-wrap > span:last-child,
   .shortcut-card:hover .shortcut-copy small,
   .set-row:hover .set-copy small,
   .ses-sync-card:hover .helper-note,
@@ -4040,5 +4074,162 @@ input[type="checkbox"] {
   input[type="checkbox"]:not(:disabled):hover,
   .footer-link:hover {
     transform: none;
+  }
+}
+
+/* ---------- Living Glass 4.2: Status Mint Halo, Toggle Energy, Search Optics & Glow ---------- */
+@media (hover: hover) and (pointer: fine) {
+  /* Ready to translate mint-to-ice halo & status dot bloom */
+  #homeStatusPill:hover {
+    border-color: rgba(110, 231, 183, 0.72);
+    background-color: rgba(24, 48, 62, 0.44);
+  }
+
+  #homeStatusPill:hover .ob-status-dot.ready,
+  #homeStatusPill:hover .ob-status-dot.active {
+    transform: scale(1.28);
+    filter: drop-shadow(0 0 6px rgba(110, 231, 183, 0.92));
+  }
+
+  /* Translate this video internal magnetic micro-attraction (hitbox unchanged) */
+  .cta-primary:not(:disabled):hover .cta-icon,
+  .cta-primary:not(:disabled):hover .cta-label {
+    transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0);
+  }
+
+  /* Semantic Toggle Variants on Hover (before click) */
+  .play-cell:has(#mixOriginalAudio) .ob-switch:not(:disabled):hover {
+    border-color: rgba(103, 217, 255, 0.85);
+  }
+
+  .play-cell:has(#mixDubAudio) .ob-switch:not(:disabled):hover {
+    border-color: rgba(196, 181, 253, 0.88);
+  }
+
+  .play-cell:has(#mixDubAudio) .ob-switch:not(:disabled):hover .ob-switch-thumb {
+    box-shadow: 0 0 0 4px rgba(196, 181, 253, 0.28), 0 1px 4px rgba(3, 7, 16, 0.65);
+  }
+
+  .play-cell:has(#mixOriginalCaptions) .ob-switch:not(:disabled):hover {
+    border-color: rgba(225, 240, 255, 0.82);
+  }
+
+  .play-cell:has(#mixTranslatedCaptions) .ob-switch:not(:disabled):hover {
+    border-color: rgba(94, 234, 212, 0.85);
+  }
+
+  .exact-switch:not(:disabled):hover {
+    border-color: rgba(255, 209, 102, 0.9);
+  }
+
+  .exact-switch:not(:disabled):hover .ob-switch-thumb {
+    box-shadow: 0 0 0 4px rgba(255, 209, 102, 0.28), 0 1px 4px rgba(3, 7, 16, 0.65);
+  }
+
+  .ses-sync-card .ob-switch:not(:disabled):hover {
+    border-color: rgba(103, 216, 255, 0.85);
+  }
+
+  #setSubPrivacy .ob-switch:not(:disabled):hover {
+    border-color: rgba(110, 231, 183, 0.85);
+  }
+
+  /* Universal Localized Icon Hover Glow (SVG shape drop-shadow, zero box blur) */
+  .lang-pill:not(:disabled):hover [data-icon="globe"] svg,
+  .lang-pill:not(:disabled):hover [data-icon="languages"] svg,
+  .play-cell:hover [data-icon="languages"] svg,
+  .play-cell:hover [data-icon="volume2"] svg,
+  .play-cell:hover [data-icon="captions"] svg {
+    filter: drop-shadow(0 0 7px rgba(85, 230, 255, 0.68));
+  }
+
+  .play-cell:hover [data-icon="sparkles"] svg,
+  .play-cell.is-dub-burst [data-icon="sparkles"] svg {
+    filter: drop-shadow(0 0 9px rgba(196, 181, 253, 0.85));
+  }
+
+  #shortcutLibraryBtn:hover [data-icon="folder"] svg {
+    filter: drop-shadow(0 0 8px rgba(101, 230, 196, 0.68));
+  }
+
+  .look-section:hover [data-icon="palette"] svg,
+  .see-all-btn:hover svg,
+  .ob-circle-btn:not(:disabled):hover svg,
+  .mini-glass-btn:not(:disabled):hover svg,
+  .mini-icon-btn:not(:disabled):hover svg,
+  .ses-act-btn:not(:disabled):hover svg {
+    filter: drop-shadow(0 0 6px rgba(185, 229, 255, 0.65));
+  }
+
+  .mini-reset:not(:disabled):hover [data-icon="rotateCcw"] svg {
+    filter: drop-shadow(0 0 6px rgba(185, 229, 255, 0.7));
+  }
+}
+
+/* AI Dubbing activation burst class synced with Starlight Sparkle S02 */
+.play-cell.is-dub-burst [data-icon="sparkles"] .ic-spark-main {
+  color: var(--acc-starlight);
+  animation: lingo-starlight-burst 480ms var(--ease-enter) forwards;
+}
+
+.play-cell.is-dub-burst [data-icon="sparkles"] .ic-spark-ray {
+  opacity: 1;
+  transform: scale(1.22);
+  color: var(--acc-dub);
+}
+
+/* Search Optical Ring & Placeholder Highlight */
+.search-field:hover,
+.search-field:focus-within {
+  border-color: rgba(85, 230, 255, 0.72);
+  background-color: rgba(18, 36, 64, 0.76);
+}
+
+.search-field:hover input::placeholder {
+  color: var(--acc-ice);
+}
+
+.search-field input {
+  transition: color 150ms var(--ease-enter);
+}
+
+.play-cell .ob-switch:not(:disabled):hover .ob-switch-thumb {
+  transform: translate3d(0, 0, 0) scale(1.1);
+}
+
+.play-cell .ob-switch.on:not(:disabled):hover .ob-switch-thumb,
+.play-cell .ob-switch[aria-checked="true"]:not(:disabled):hover .ob-switch-thumb {
+  transform: translate3d(14px, 0, 0) scale(1.1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #sesOutOrigAudio:hover {
+    border-color: rgba(103, 217, 255, 0.72);
+    color: var(--acc-orig-audio);
+  }
+
+  #sesOutDubAudio:hover {
+    border-color: rgba(196, 181, 253, 0.72);
+    color: var(--acc-starlight);
+  }
+
+  #sesOutOrigCap:hover {
+    border-color: rgba(225, 240, 255, 0.68);
+    color: var(--acc-orig-cc);
+  }
+
+  #sesOutTransCap:hover {
+    border-color: rgba(94, 234, 212, 0.72);
+    color: var(--acc-out-cc);
+  }
+
+  .danger-link-btn:hover {
+    color: var(--acc-rose);
+    text-shadow: 0 0 10px rgba(251, 113, 133, 0.45);
+  }
+
+  #sesRaceDetails summary:hover,
+  .skipped-sub summary:hover {
+    color: var(--acc-ice);
   }
 }

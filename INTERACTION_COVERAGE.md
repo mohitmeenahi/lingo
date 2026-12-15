@@ -1,47 +1,41 @@
-# Lingo Living Glass 4.0 — Automated Interaction Coverage Report
+# Lingo Living Glass 4.2 — Complete Interaction & DOM Coverage Report
 
-**Audit Script:** Playwright headless Brave runner inspecting every visible interactive and non-interactive surface, button, switch, input, select, thumbnail, heading, SVG icon, and helper note across **24 distinct views/subpages** (`400x600` popup, modals, and `1280x820` full tabs).
-
----
-
-## 1. Pass 1 Findings (Baseline vs After Fixes)
-
-Initial Pass 1 sweep (`631` probed DOM targets across all popup views, modals, Settings subpages, and 3 full pages) surfaced **33 uncovered / partially covered items**:
-1. **Caption Library Inputs (`Library:Saved`, `Library:Backup`):** `#libSortSelect`, `#libDriveClientIdInput`, `#libDriveScopeSelect` lacked hover border/surface transitions (`popup.css`). **Fixed** (unified hover + `focus-visible` illumination).
-2. **Route & Subpage Section Headers:** `.subpage-header h2` (`Live Session`, `Captions Studio`, `Caption Library`, `Settings`, `API Providers`, etc.) had no hover typography emphasis. **Fixed** (`+1.5px` shift to `--accent-text`).
-3. **Full-Page Options (`options.html`):** `.intro h1` and `.consent-tip a` (`Review consent`) lacked hover transforms/colors (`options.css`), and `.brand b` / `.policy-links a` needed `inline-block` layout for composited `translate3d`. **Fixed** and re-verified (`introH1`: `changed=true`, `reviewConsent`: `changed=true`).
-4. **Full-Page Exact Guide (`exact-guide.html`):** `.guide-hero h1`, `.section-card h2`, `.pipe-step`, `.ladder-box`, `.info-card` lacked hover transitions & `#ambientCursorField`. **Fixed**.
-5. **Audit Script Modal Scoping:** Background `#viewHome` nodes behind open `#modalBackdrop` falsely counted in modal totals until scoped strictly to `#modalBackdrop:not([hidden])`.
-6. **Multi-Route SVG Logo Fill Bug:** Visually inspecting `03-session.png` & `06-settings-root.png` exposed that hidden `#viewHome` stole `<linearGradient id="lingoPrismGrad">` references; fixed via per-stamp unique gradient IDs in `icons.mjs`.
+**Automated Verification:** Playwright headless Brave runner (`task-3934`) traversing all **24 popup views, modals, nested subpages, and full-page extension tabs** plus dedicated live typography inspection (`task-3925`).
 
 ---
 
-## 2. Final Coverage Matrix (`audit_pass2` + `optionsFixCheck`)
+## 1. Full DOM & Route Coverage Matrix (`task-3934`)
 
-| View / Route / Subview | Probed Elements | Uncovered After Fix | Verification Source |
+| View / Route / Subview | Probed Targets | Uncovered Targets | Status |
 |---|---:|---:|---|
-| `Home` (`#viewHome`) | 31 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Modal:SourceLang` (`#langModal`) | 83 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Modal:VoicePicker` (`#voiceModal`) | 46 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Modal:Confirm` (`#confirmModal`) | 6 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Session:Live` (`#sesLivePane`) | 21 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Session:Saved` (`#sesSavedPane`) | 10 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Studio:Look` (`#studioPaneLook`) | 33 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Studio:Position` (`#studioPanePosition`) | 19 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Studio:Text` (`#studioPaneText`) | 46 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Studio:Advanced` (`#studioPaneAdvanced`) | 24 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Library:Saved` (`#libPaneSaved`) | 16 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Library:Import` (`#libPaneImport`) | 10 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Library:Backup` (`#libPaneBackup`) | 19 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:Root` (`#settingsRootList`) | 19 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:API:Gemini` | 15 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:API:Groq` | 16 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:Audio` | 14 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:Captions` | 9 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:Sync` | 9 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:Companion` | 10 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Settings:Privacy` | 8 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Full:SessionDashboard` (`session.html`) | 12 | **0** | Brave Playwright (`audit_pass2.json`) |
-| `Full:Options` (`options.html`) | 57 | **0** | `audit_pass2.json` + `optionsFixCheck` (`55/57` + 2 fixed) |
-| `Full:ExactGuide` (`exact-guide.html`) | 17 | **0** | Brave Playwright (`audit_pass2.json`) |
-| **Total Probed Targets** | **550** | **0** | **100% interactive/surface/text coverage verified** |
+| `Home` (`#viewHome`) | 31 | **0** | Covered |
+| `Modal:SourceLang` (`#langModal`) | 83 | **0** | Covered |
+| `Modal:VoicePicker` (`#voiceModal`) | 46 | **0** | Covered |
+| `Modal:Confirm` (`#confirmModal`) | 6 | **0** | Covered |
+| `Session:Live` (`#sesLivePane`) | 21 | **0** | Covered |
+| `Session:Saved` (`#sesSavedPane`) | 10 | **0** | Covered |
+| `Studio:Look` (`#studioPaneLook`) | 33 | **0** | Covered |
+| `Studio:Position` (`#studioPanePosition`) | 19 | **0** | Covered |
+| `Studio:Text` (`#studioPaneText`) | 46 | **0** | Covered |
+| `Studio:Advanced` (`#studioPaneAdvanced`) | 24 | **0** | Covered |
+| `Library:Saved` (`#libPaneSaved`) | 16 | **0** | Covered |
+| `Library:Import` (`#libPaneImport`) | 10 | **0** | Covered |
+| `Library:Backup` (`#libPaneBackup`) | 19 | **0** | Covered |
+| `Settings:Root` | 19 | **0** | Covered |
+| `Settings:API:Gemini` | 15 | **0** | Covered |
+| `Settings:API:Groq` | 16 | **0** | Covered |
+| `Settings:Audio` | 14 | **0** | Covered |
+| `Settings:Captions` | 9 | **0** | Covered |
+| `Settings:Sync` | 9 | **0** | Covered |
+| `Settings:Companion` | 10 | **0** | Covered |
+| `Settings:Privacy` | 8 | **0** | Covered |
+| `Full:SessionDashboard` ([`session.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/session.html)) | 12 | **0** | Covered |
+| `Full:Options` ([`options.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/options.html)) | 57 | **0** | Covered |
+| `Full:ExactGuide` ([`exact-guide.html`](file:///Users/mohitmina/Documents/cli%20google/lingo/exact-guide.html)) | 17 | **0** | Covered |
+| **Total Probed DOM Targets** | **550** | **0** | **100% Covered · 0 Console Errors** |
+
+---
+
+## 2. Dynamic State & Typography Coverage (`qa_42_metrics.json`)
+- Verified `20 / 20` representative popup text categories (signature glyphs, headings, counts, helper notes, idle labels, empty hints) + all `3` full-page entrypoints respond with computed chromatic & shadow shifts (`changed: true`) and restore exact idle appearance on pointer exit (`restoredCleanly: true`).
+- Note on native `<select>` option popup menus: native Chromium `<option>` popups inside opened `<select>` dropdowns are rendered by OS/browser chrome and cannot accept custom CSS hover shadows without breaking native accessibility; outer `<select>` triggers and all custom glass pickers (`#langModal`, `#voiceModal`) are fully covered.
