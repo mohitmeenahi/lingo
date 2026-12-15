@@ -274,6 +274,14 @@
     let bestScore = 0;
     const fsEl = document.fullscreenElement;
     for (const video of queryDeep('video')) {
+      if (exact.manualMode && Number.isInteger(exact.manualTargetVideoIndex)) {
+        const all = queryDeep('video');
+        const chosen = all[exact.manualTargetVideoIndex];
+        if (chosen && chosen.isConnected) {
+          cachedVideo = chosen;
+          return chosen;
+        }
+      }
       const r = video.getBoundingClientRect();
       const visW = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
       const visH = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
@@ -561,7 +569,23 @@
       lastPagePath = nextPath;
       cachedVideo = null;
       cachedIframe = null;
-      if (exact.phase !== 'idle') exactReset();
+      if (exact.manualMode) {
+        try {
+          chrome.runtime.sendMessage({type: 'library-check-route', url: location.href}, (res) => {
+            if (chrome.runtime.lastError || !res?.keep) {
+              clearManualPlayback();
+            } else {
+              exact.manualUrl = location.href;
+              queuePlace();
+              exactTick();
+            }
+          });
+        } catch {
+          clearManualPlayback();
+        }
+      } else if (exact.phase !== 'idle') {
+        exactReset();
+      }
     }
     queuePlace();
     setTimeout(place, 200);
@@ -767,7 +791,9 @@
     phase: 'idle', frontier: 0, coverageStart: 0, coveredRanges: [], duration: 0,
     etaSeconds: NaN, complete: false, source: '', timer: null, shownKey: '', lastT: null,
     lastPillSig: '', lastMovedAt: 0, lastMovedT: -1, lastCueChangedAt: 0,
-    autoSyncShiftSec: 0, autoSyncDriftSec: 0, autoSyncActive: false
+    autoSyncShiftSec: 0, autoSyncDriftSec: 0, autoSyncActive: false,
+    manualMode: false, manualKey: '', manualTitle: '', manualUrl: '', manualRole: 'translated',
+    manualTargetVideoIndex: null
   };
   const remotePlayhead = {
     time: 0, duration: 0, paused: true, rate: 1, wallAt: 0, received: false, frameUrl: ''
@@ -840,6 +866,16 @@
   }, sig);
 
   function buildExactPill(displayPhase, lead) {
+    if (exact.manualMode) {
+      const count = exact.store?.length || 0;
+      const delaySec = Math.round(((Number(style.delayMs) || 0) / 1000) * 100) / 100;
+      const leadTag = delaySec ? ` · ${delaySec > 0 ? `+${delaySec}` : delaySec}s` : '';
+      return {
+        visible: Boolean(count),
+        tone: 'exact',
+        text: `Library · ${count} cues${leadTag}`
+      };
+    }
     const autoOn = Boolean(style.autoSync || exact.autoSyncActive);
     const effectivePhase = (displayPhase === 'idle' && autoOn && current.active) ? 'synced-live' : displayPhase;
     return ExactEngine.pillState({
@@ -1061,9 +1097,7 @@
     }, 4500);
   }
 
-  function render(message) {
-    const settings = message.settings || {};
-    const output = message.output || settings.onPageOutput || settings;
+  function applyCaptionSettings(settings = {}) {
     const captionStyle = settings.captionStyle || {};
     const signature = JSON.stringify(captionStyle);
     if (signature !== styleSignature) {
@@ -1077,6 +1111,15 @@
       exact.shownKey = '';
       exact.lastPillSig = '';
       applyBoxStyle();
+      return true;
+    }
+    return false;
+  }
+
+  function render(message) {
+    const settings = message.settings || {};
+    const output = message.output || settings.onPageOutput || settings;
+    if (applyCaptionSettings(settings)) {
       scheduleRender();
       renderDue();
       if (ExactEngine && current.active && exact.phase !== 'off') exactTick();
@@ -1097,6 +1140,18 @@
       holdMs: (Number(settings.subtitleHoldSeconds) || 6) * 1000
     };
     for (const track of Object.values(tracks)) track.configure(options);
+    if (exact.manualMode) {
+      exact.shownKey = '';
+      exact.autoSyncShiftSec = 0;
+      exact.autoSyncDriftSec = 0;
+      exact.autoSyncActive = false;
+      exact.lastPillSig = '';
+      current.active = true;
+      updateHostVisibility();
+      exactTick();
+      place();
+      return;
+    }
     if (!current.active) {
       for (const track of Object.values(tracks)) track.clear();
       queue.length = 0;
@@ -1143,8 +1198,21 @@
     }
     if (video && video._lingoWatched !== true) {
       video._lingoWatched = true;
-      video.addEventListener('loadedmetadata', queuePlace, sig);
+      const onPlayState = () => { queuePlace(); if (exactActive() || exact.manualMode) exactTick(); };
+      const onSeekEvent = () => {
+        if (exact.manualMode || exactActive()) {
+          exact.shownKey = '';
+          exact.lastT = null;
+          exactTick();
+        }
+      };
+      video.addEventListener('loadedmetadata', onPlayState, sig);
       video.addEventListener('resize', queuePlace, sig);
+      video.addEventListener('play', onPlayState, sig);
+      video.addEventListener('pause', onPlayState, sig);
+      video.addEventListener('ratechange', onPlayState, sig);
+      video.addEventListener('seeked', onSeekEvent, sig);
+      video.addEventListener('seeking', onSeekEvent, sig);
     }
     if (host.style.display !== 'none') {
       const r = targetEl?.getBoundingClientRect?.() || null;
@@ -1307,9 +1375,89 @@
     try { chrome.runtime.sendMessage({ type: 'caption-toggle' }); } catch (e) { /* orphaned */ }
   }, sig);
 
+  function clearManualPlayback() {
+    exact.manualMode = false;
+    exact.manualKey = '';
+    exact.manualTitle = '';
+    exact.manualUrl = '';
+    exact.manualRole = 'translated';
+    exact.manualTargetVideoIndex = null;
+    current = {active: false, sourceEnabled: false, translatedEnabled: false, placeholder: ''};
+    exactReset();
+    linesEl.replaceChildren();
+    updateHostVisibility();
+  }
+
+  function loadManualLibraryTrack(message) {
+    if (!ExactEngine || !message?.track?.cues?.length) return;
+    const t = message.track;
+    exactReset();
+    exact.manualMode = true;
+    exact.manualKey = String(t.key || '');
+    exact.manualTitle = String(t.title || 'Saved captions');
+    exact.manualUrl = String(t.url || location.href);
+    exact.manualRole = String(t.role || 'translated');
+    exact.manualTargetVideoIndex = Number.isInteger(message.targetVideoIndex) ? message.targetVideoIndex : null;
+    applyCaptionSettings(message.settings || {});
+    const out = message.output || message.settings?.onPageOutput || {};
+    const wantSrc = Boolean(out.sourceSubtitlesEnabled);
+    const wantTr = Boolean(out.translatedSubtitlesEnabled);
+    current = {
+      active: true,
+      sourceEnabled: exact.manualRole === 'original' ? (wantSrc || !wantTr) : wantSrc,
+      translatedEnabled: exact.manualRole === 'original' ? (wantTr && !wantSrc) : (wantTr || !wantSrc),
+      placeholder: ''
+    };
+    exact.store = new ExactEngine.CueStore(t.cues);
+    const lastEnd = t.cues[t.cues.length - 1].end || 1;
+    exact.duration = Math.max(1, lastEnd);
+    exact.frontier = lastEnd;
+    exact.coverageStart = 0;
+    exact.coveredRanges = [[0, Math.max(lastEnd, 1)]];
+    exact.complete = true;
+    exact.source = 'library';
+    exact.phase = 'exact';
+    exact.auto.mode = 'exact';
+    exact.autoSyncActive = false;
+    if (pollTimer === null) pollTimer = setInterval(poll, 700);
+    if (exact.timer === null) exact.timer = setInterval(exactTick, 80);
+    updateHostVisibility();
+    poll();
+    exactTick();
+    place();
+    showToast(`Playing "${exact.manualTitle.slice(0, 32)}"`);
+  }
+
+  function exportManualLibrarySrt() {
+    if (!exact.manualMode || !exact.store?.cues?.length || !ExactEngine) return;
+    downloadExactSrt({
+      srt: ExactEngine.exportSRT(exact.store),
+      filename: ExactEngine.srtFilename(exact.manualTitle || 'library-captions', 'srt')
+    });
+  }
+
   applyBoxStyle();
   const onMessage = (message) => {
-    if (message?.type === 'lingo-overlay') render(message);
+    if (message?.type === 'lingo-overlay') {
+      if (exact.manualMode && !message.active) return;
+      if (message.active && exact.manualMode) clearManualPlayback();
+      render(message);
+    } else if (message?.type === 'lingo-library-load') loadManualLibraryTrack(message);
+    else if (message?.type === 'lingo-library-clear') clearManualPlayback();
+    else if (message?.type === 'lingo-library-export-srt') exportManualLibrarySrt();
+    else if (message?.type === 'lingo-library-settings') {
+      if (exact.manualMode) {
+        applyCaptionSettings(message.settings || {});
+        const out = message.output || message.settings?.onPageOutput || {};
+        const wantSrc = Boolean(out.sourceSubtitlesEnabled);
+        const wantTr = Boolean(out.translatedSubtitlesEnabled);
+        current.sourceEnabled = exact.manualRole === 'original' ? (wantSrc || !wantTr) : wantSrc;
+        current.translatedEnabled = exact.manualRole === 'original' ? (wantTr && !wantSrc) : (wantTr || !wantSrc);
+        exact.shownKey = '';
+        exactTick();
+        place();
+      }
+    }
     else if (message?.type === 'lingo-toast') showToast(String(message.text || ''));
     else if (message?.type === 'lingo-exact-cues') handleExactMessage(message, true);
     else if (message?.type === 'lingo-exact-pill') {

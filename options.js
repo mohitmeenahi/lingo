@@ -14,6 +14,7 @@ import {
   updateOutputMix,
   voiceSampleCacheKey
 } from './core.mjs';
+import {initLiquidGlassMotion} from './motion-tracker.mjs';
 
 const $ = (selector) => document.querySelector(selector);
 const CONSENT_VERSION = 1;
@@ -27,6 +28,7 @@ let rememberedKeys = {gemini: true, groq: true};
 let noticeTimer = null;
 let saveTimer = null;
 let rangePersistTimer = null;
+let motionCtrl = null;
 const MIX_TOGGLES = ['originalAudioEnabled', 'dubAudioEnabled', 'sourceSubtitlesEnabled', 'translatedSubtitlesEnabled', 'autoDuck'];
 const MIX_VOLUMES = ['originalVolume', 'dubVolume'];
 const mixControlId = (prefix, field) => `${prefix}${field[0].toUpperCase()}${field.slice(1)}`;
@@ -441,6 +443,7 @@ function setupSectionNavObserver() {
 }
 
 (async () => {
+  motionCtrl = initLiquidGlassMotion();
   populateVoiceSelect();
   setupSectionNavObserver();
   const [stored, response, hasAllSites, hasGroq, stateRes] = await Promise.all([
@@ -461,6 +464,7 @@ function setupSectionNavObserver() {
 })().catch((error) => notice(error.message));
 
 window.addEventListener('pagehide', () => {
+  motionCtrl?.destroy();
   if (rangePersistTimer) {
     clearTimeout(rangePersistTimer);
     rangePersistTimer = null;

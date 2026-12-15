@@ -28,9 +28,6 @@
               <span class="ob-status-dot ready" id="homeStatusDot"></span>
               <span id="homeStatusText">Ready to translate</span>
             </span>
-            <button type="button" class="ob-circle-btn" id="headerSettingsBtn" aria-label="Open Settings" title="Settings">
-              <span class="ic-slot" data-icon="settings"></span>
-            </button>
           </div>
         </header>
 
@@ -51,7 +48,7 @@
 
         <!-- Language Direction Bar -->
         <div class="lang-row" aria-label="Translation languages">
-          <button type="button" class="lang-pill ob-pill-glass" id="sourceLangBtn" title="Source language is detected automatically from tab audio">
+          <button type="button" class="lang-pill ob-pill-glass" id="sourceLangBtn" aria-haspopup="dialog" aria-expanded="false" title="Select spoken source language (Auto-detect by default)">
             <span class="ic-slot muted-ic" data-icon="globe"></span>
             <span class="lang-label" id="sourceLangLabel">Auto-detect</span>
             <span class="ic-slot chev-ic" data-icon="chevronDown"></span>
@@ -59,7 +56,7 @@
           <span class="lang-dir-icon" aria-hidden="true" title="Translates into">
             <span class="ic-slot" data-icon="arrowRight"></span>
           </span>
-          <button type="button" class="lang-pill ob-pill-glass" id="targetLangBtn" aria-haspopup="dialog" title="Select target language">
+          <button type="button" class="lang-pill ob-pill-glass" id="targetLangBtn" aria-haspopup="dialog" aria-expanded="false" title="Select target language">
             <span class="ic-slot muted-ic" data-icon="languages"></span>
             <span class="lang-label" id="targetLangLabel">English</span>
             <span class="ic-slot chev-ic" data-icon="chevronDown"></span>
@@ -183,11 +180,11 @@
             </span>
             <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
           </button>
-          <button type="button" class="shortcut-card ob-glass ob-card-interactive" id="shortcutSessionBtn">
-            <span class="ob-icon-badge"><span class="ic-slot" data-icon="barChart"></span></span>
+          <button type="button" class="shortcut-card ob-glass ob-card-interactive" id="shortcutLibraryBtn">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="folder"></span></span>
             <span class="shortcut-copy">
-              <b>Live Session</b>
-              <small>Progress, sources, cache</small>
+              <b>Caption Library</b>
+              <small>Import, saved files &amp; backup</small>
             </span>
             <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
           </button>
@@ -909,6 +906,30 @@
           </div>
         </div>
       </section>
+
+      <!-- ================= ROUTE: CAPTION LIBRARY (Saved / Import / Backup) ================= -->
+      <section class="route-view" id="viewLibrary" aria-label="Caption Library" hidden>
+        <header class="subpage-header">
+          <button type="button" class="ob-circle-btn" id="libraryBackBtn" aria-label="Back" title="Back">
+            <span class="ic-slot" data-icon="arrowLeft"></span>
+          </button>
+          <div class="subpage-title-center">
+            <h2>Caption Library</h2>
+            <small class="tabular-nums" id="libCountSubtitle">0 / 1,000 tracks</small>
+          </div>
+          <span class="set-pill tabular-nums" id="libCountBadge">0</span>
+        </header>
+
+        <div class="subtabs cols-3 ob-glass-soft" id="libMainTabs" role="tablist" aria-label="Caption Library sections">
+          <button type="button" class="subtab-btn active" data-lib-tab="saved" role="tab" aria-selected="true">Saved</button>
+          <button type="button" class="subtab-btn" data-lib-tab="import" role="tab" aria-selected="false">Import</button>
+          <button type="button" class="subtab-btn" data-lib-tab="backup" role="tab" aria-selected="false">Backup</button>
+        </div>
+
+        <div class="lib-pane" id="libPaneSaved"></div>
+        <div class="lib-pane" id="libPaneImport" hidden></div>
+        <div class="lib-pane" id="libPaneBackup" hidden></div>
+      </section>
     </main>
 
     <!-- ================= STICKY FLOATING OBSIDIAN GLASS DOCK ================= -->
@@ -939,9 +960,10 @@
       </div>
       <div class="search-field ob-glass-soft">
         <span class="ic-slot" data-icon="search"></span>
-        <input type="search" id="langSearchInput" placeholder="Search language or code…" aria-label="Search languages">
+        <input type="search" id="langSearchInput" placeholder="Search language, native name, or code…" aria-label="Search languages">
       </div>
-      <div class="modal-list" id="langModalList" role="listbox" aria-label="Target languages"></div>
+      <p class="modal-note" id="langModalNote" hidden></p>
+      <div class="modal-list" id="langModalList" role="listbox" aria-label="Languages"></div>
     </section>
 
     <!-- Voice Picker Modal -->
@@ -950,7 +972,7 @@
         <h3 id="voiceModalTitle">Select AI Voice</h3>
         <button type="button" class="ob-circle-btn sm" data-close-modal aria-label="Close"><span class="ic-slot" data-icon="x"></span></button>
       </div>
-      <div class="subtabs ob-glass-soft compact" id="voiceFilterTabs" role="tablist">
+      <div class="subtabs cols-3 ob-glass-soft compact" id="voiceFilterTabs" role="tablist">
         <button type="button" class="subtab-btn active" data-vfilter="all" role="tab" aria-selected="true">All</button>
         <button type="button" class="subtab-btn" data-vfilter="orpheus" role="tab" aria-selected="false">Human (Groq)</button>
         <button type="button" class="subtab-btn" data-vfilter="gemini" role="tab" aria-selected="false">Gemini HD</button>

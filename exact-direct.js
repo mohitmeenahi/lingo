@@ -2398,7 +2398,17 @@ export async function prepareDirectExact({
     geminiKey, targetLanguage, fetchImpl, signal, stats
   });
   const needsTranslation = Boolean(geminiKey && targetLanguage);
-  let lockedLanguage = sourceLanguage || '';
+  const normalizeWhisperSource = (raw) => {
+    const code = String(raw || '').trim().toLowerCase();
+    if (!code || code === 'auto' || code === 'automatic' || code === 'und') return '';
+    if (code === 'ak' || code === 'rw' || code === 'zu') return '';
+    if (code.startsWith('zh')) return 'zh';
+    if (code.startsWith('pt')) return 'pt';
+    if (code === 'fil') return 'tl';
+    if (code === 'nb') return 'no';
+    return code.split(/[-_]/)[0];
+  };
+  let lockedLanguage = normalizeWhisperSource(sourceLanguage);
   let detectedLanguage = '';
   const allCues = [];
   const chunkResults = plan.map((chunk) => ({...chunk, status: 'pending', cueCount: 0, error: ''}));

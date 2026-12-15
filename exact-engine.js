@@ -888,10 +888,13 @@
     async get(key, fp = null) {
       const meta = await this.#get('meta', key);
       if (!meta) return null;
-      if (meta.expiresAt <= this.now()
+      const isProtected = Boolean(meta.pinned || meta.kind === 'imported');
+      if ((!isProtected && meta.expiresAt <= this.now())
           || (fp && !fingerprintMatches(fp, meta.fingerprint))) {
-        await this.#delete('meta', key);
-        await this.#delete('payload', key);
+        if (!isProtected && meta.expiresAt <= this.now()) {
+          await this.#delete('meta', key);
+          await this.#delete('payload', key);
+        }
         return null;
       }
       const payload = await this.#get('payload', key);
@@ -915,23 +918,106 @@
      *           complete}) — refuses incomplete files. Evicts LRU beyond
      * 1,000 files / 150MB (never the just-written entry).
      */
-    async put(key, { fingerprint: fp, sourceLanguage = 'auto',
-                     targetLanguage = 'en', model = 'subs', cues, complete = false } = {}) {
+    async put(key, {
+      fingerprint: fp,
+      sourceLanguage = 'auto',
+      targetLanguage = 'en',
+      model = 'subs',
+      kind = '',
+      pinned = null,
+      role = '',
+      format = '',
+      title = '',
+      url = '',
+      duration = 0,
+      contentHash = '',
+      createdAt = 0,
+      cues,
+      complete = false
+    } = {}) {
       if (!complete) throw new Error('exact_cache_incomplete_refused');
       const store = cues instanceof CueStore ? cues : new CueStore(cues || []);
       const payload = store.toJSON();
       const bytes = this.#utf8Bytes(payload);
       const t = this.now();
+      const resolvedKind = kind || (model === 'imported' ? 'imported' : (model === 'exact' ? 'ai' : 'cached'));
+      const isProtected = pinned !== null ? Boolean(pinned) : resolvedKind === 'imported';
+      const lastCueEnd = store.cues.length ? num(store.cues[store.cues.length - 1].end) : 0;
       const meta = {
-        key, fingerprint: fp, sourceLanguage, targetLanguage, model,
-        cueCount: store.length, bytes, createdAt: t, lastAccess: t,
-        expiresAt: t + this.ttlMs, version: VERSION, status: 'complete'
+        key,
+        fingerprint: fp,
+        sourceLanguage,
+        targetLanguage,
+        model,
+        kind: resolvedKind,
+        pinned: isProtected,
+        ...(role ? { role } : {}),
+        ...(format ? { format } : {}),
+        ...(title ? { title } : (fp?.title ? { title: fp.title } : {})),
+        ...(url ? { url } : (fp?.normalizedUrl ? { url: fp.normalizedUrl } : {})),
+        duration: Math.max(0, num(duration) || num(fp?.duration) || lastCueEnd),
+        ...(contentHash ? { contentHash } : {}),
+        cueCount: store.length,
+        bytes,
+        createdAt: createdAt || t,
+        updatedAt: t,
+        lastAccess: t,
+        expiresAt: isProtected ? Number.MAX_SAFE_INTEGER : t + this.ttlMs,
+        version: VERSION,
+        status: 'complete'
       };
       await this.#put('payload', key, payload);
       await this.#put('meta', key, meta);
       await this.#delete('partial', key);
       await this.#evict(key, 'complete');
       return meta;
+    }
+
+    async updateMeta(key, patch = {}) {
+      const meta = await this.#get('meta', key);
+      if (!meta) return null;
+      const next = { ...meta, ...patch, updatedAt: this.now() };
+      if (next.pinned || next.kind === 'imported') {
+        next.pinned = true;
+        next.expiresAt = Number.MAX_SAFE_INTEGER;
+      }
+      await this.#put('meta', key, next);
+      return next;
+    }
+
+    async findByContentHash(hash) {
+      if (!hash) return null;
+      const metas = await this.#allMeta();
+      return metas.find((m) => m.contentHash === hash) || null;
+    }
+
+    async deleteMany(keys = []) {
+      const unique = [...new Set(keys.filter(Boolean))];
+      if (!unique.length) return 0;
+      if (!this.persistent) {
+        for (const k of unique) {
+          this.memory.meta.delete(k);
+          this.memory.payload.delete(k);
+          this.memory.partial.delete(k);
+        }
+        return unique.length;
+      }
+      const db = await this.#db();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(['meta', 'payload', 'partial'], 'readwrite');
+        const m = tx.objectStore('meta');
+        const p = tx.objectStore('payload');
+        const pr = tx.objectStore('partial');
+        for (const k of unique) {
+          m.delete(k);
+          p.delete(k);
+          pr.delete(k);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('exact_idb_bulk_delete_failed'));
+        tx.onabort = () => reject(tx.error || new Error('exact_idb_bulk_delete_aborted'));
+      });
+      return unique.length;
     }
 
     /**
@@ -1017,7 +1103,8 @@
       let alive = [];
       for (const entry of entries) {
         const isKept = entry.key === keepKey && (!keepStatus || entry.status === keepStatus);
-        if (entry.expiresAt <= t && !isKept) {
+        const isProtected = Boolean(entry.pinned || entry.kind === 'imported');
+        if (!isProtected && entry.expiresAt <= t && !isKept) {
           if (entry.status === 'partial') await this.#delete('partial', entry.key);
           else { await this.#delete('meta', entry.key); await this.#delete('payload', entry.key); }
         } else {
@@ -1033,7 +1120,10 @@
       });
       let totalBytes = alive.reduce((sum, m) => sum + (m.bytes || 0), 0);
       while (alive.length > this.maxFiles || totalBytes > this.maxBytes) {
-        const victim = alive.find((m) => !(m.key === keepKey && (!keepStatus || m.status === keepStatus)));
+        // Never silently evict imported/pinned tracks as routine cache churn.
+        const victim = alive.find((m) =>
+          !(m.key === keepKey && (!keepStatus || m.status === keepStatus))
+          && !(m.pinned || m.kind === 'imported'));
         if (!victim) break;
         if (victim.status === 'partial') await this.#delete('partial', victim.key);
         else { await this.#delete('meta', victim.key); await this.#delete('payload', victim.key); }
@@ -1060,15 +1150,29 @@
     async stats() {
       const [metas, partials] = await Promise.all([this.#allMeta(), this.#allPartialMeta()]);
       let bytes = 0;
-      for (const m of metas) bytes += m.bytes || 0;
+      let importedFiles = 0;
+      let aiFiles = 0;
+      let cachedFiles = 0;
+      for (const m of metas) {
+        bytes += m.bytes || 0;
+        if (m.kind === 'imported' || m.pinned) importedFiles += 1;
+        else if (m.model === 'exact' || m.kind === 'ai') aiFiles += 1;
+        else cachedFiles += 1;
+      }
       for (const p of partials) bytes += p.bytes || 0;
+      const files = metas.length + partials.length;
       return {
-        files: metas.length + partials.length,
+        files,
         completeFiles: metas.length,
         partialFiles: partials.length,
+        importedFiles,
+        aiFiles,
+        cachedFiles,
         maxFiles: this.maxFiles,
         bytes,
         maxBytes: this.maxBytes,
+        nearCapacity: files >= Math.floor(this.maxFiles * 0.9),
+        atCapacity: files >= this.maxFiles,
         persistent: this.persistent
       };
     }

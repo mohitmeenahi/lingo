@@ -6,9 +6,11 @@ import {
   liveUrl,
   mergeTranscript,
   normalizeSettings,
+  normalizeSourceLanguage,
   outputMix,
   setupMessage,
   srt,
+  toWhisperLanguageCode,
   wavHeader
 } from './core.mjs';
 import {PreciseDubbingPipeline} from './precise-pipeline.mjs';
@@ -107,7 +109,7 @@ function clearLivePartialTimers(session = livePartialSession) {
   }
 }
 
-function initLivePartialSession({tabId, url, title, duration, targetLanguage}) {
+function initLivePartialSession({tabId, url, title, duration, targetLanguage, sourceLanguage = 'auto'}) {
   clearLivePartialTimers();
   const engine = exactEngine();
   if (!engine || !url) {
@@ -115,10 +117,11 @@ function initLivePartialSession({tabId, url, title, duration, targetLanguage}) {
     return null;
   }
   exactCache ||= new engine.ExactCache();
+  const srcKey = normalizeSourceLanguage(sourceLanguage);
   const dur = Math.max(0, Number(duration) || 0);
   const fp = engine.fingerprint({url, title: title || '', duration: dur});
   const key = engine.cacheKey(fp, {
-    sourceLanguage: 'auto',
+    sourceLanguage: srcKey,
     targetLanguage: targetLanguage || 'en',
     model: 'exact'
   });
@@ -128,7 +131,7 @@ function initLivePartialSession({tabId, url, title, duration, targetLanguage}) {
     title: title || '',
     duration: dur,
     targetLanguage: targetLanguage || 'en',
-    sourceLanguage: 'auto',
+    sourceLanguage: srcKey,
     fp,
     key,
     store: new engine.CueStore(),
@@ -862,7 +865,9 @@ async function openSocket() {
     }, 15000);
     const current = new WebSocket(liveUrl(apiKey));
     socket = current;
-    current.onopen = () => current.send(JSON.stringify(setupMessage(config.targetLanguage)));
+    current.onopen = () => current.send(JSON.stringify(
+      setupMessage(config.targetLanguage, undefined, config.sourceLanguage)
+    ));
     current.onmessage = (event) => {
       messages = messages.then(async () => {
         try {
@@ -953,7 +958,8 @@ async function begin(streamId, nextConfig, nextApiKey, nextGroqApiKey, meta = {}
     url: activeUrl,
     title: activeTitle,
     duration: Number(meta?.duration) || 0,
-    targetLanguage: config.targetLanguage
+    targetLanguage: config.targetLanguage,
+    sourceLanguage: config.sourceLanguage
   });
   if (livePartialSession) void restoreLivePartialCache(livePartialSession);
   if (config.recording) recorder = await SessionRecorder.create();
@@ -1619,55 +1625,65 @@ async function exactWhisperSingleChunk(session, message, chunk, ctx) {
     return ac - bc;
   });
   for (const model of models) {
-    const form = new FormData();
-    form.append('file', chunk.blob, chunk.filename);
-    form.append('model', model);
-    form.append('response_format', 'verbose_json');
-    form.append('timestamp_granularities[]', 'segment');
-    form.append('timestamp_granularities[]', 'word');
-    form.append('temperature', '0');
-    const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: {Authorization: `Bearer ${message.groqApiKey}`},
-      body: form,
-      signal: ctx.signal
-    });
-    const result = await response.json().catch(() => null);
-    if (response.ok && result) {
-      groqCooldownUntil.delete(model);
-      if (result.language) {
-        ctx.state.sourceLanguage = EXACT_LANGUAGE_CODES[String(result.language).toLowerCase()]
-          || ctx.state.sourceLanguage;
-      }
-      // Rolling-record slices at non-1x playback carry timeScale
-      // (media sec per audio sec); download rungs leave it unset.
-      const timeScale = Number(chunk.timeScale) || 1;
-      return (result.segments || []).map((segment) => {
-        const segText = String(segment.text || '').trim();
-        const start = chunk.startSec + Number(segment.start || 0) * timeScale;
-        const maxDur = Math.max(8, Math.min(14, (segText.length / 8) + 4));
-        const rawEnd = chunk.startSec + Number(segment.end || 0) * timeScale;
-        const end = Math.min(rawEnd, start + maxDur);
-        return {
-          id: `${chunk.idPrefix || 'hls'}:${start.toFixed(3)}`, start, end,
-          source: segText, translated: ''
-        };
-      }).filter((cue) => {
-        if (!cue.source || cue.end <= cue.start) return false;
-        const mid = (cue.start + cue.end) / 2;
-        const isTail = ctx.state.duration > 0 && chunk.coreEndSec >= ctx.state.duration - 0.5;
-        return mid >= chunk.coreStartSec && (isTail || mid < chunk.coreEndSec);
+    let explicitWhisperLang = toWhisperLanguageCode(session?.manualSourceLanguage || '');
+    for (let langPass = 0; langPass < 2; langPass += 1) {
+      const form = new FormData();
+      form.append('file', chunk.blob, chunk.filename);
+      form.append('model', model);
+      form.append('response_format', 'verbose_json');
+      form.append('timestamp_granularities[]', 'segment');
+      form.append('timestamp_granularities[]', 'word');
+      form.append('temperature', '0');
+      if (explicitWhisperLang) form.append('language', explicitWhisperLang);
+      const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {Authorization: `Bearer ${message.groqApiKey}`},
+        body: form,
+        signal: ctx.signal
       });
+      const result = await response.json().catch(() => null);
+      if (response.ok && result) {
+        groqCooldownUntil.delete(model);
+        if (result.language) {
+          ctx.state.sourceLanguage = EXACT_LANGUAGE_CODES[String(result.language).toLowerCase()]
+            || ctx.state.sourceLanguage;
+        }
+        // Rolling-record slices at non-1x playback carry timeScale
+        // (media sec per audio sec); download rungs leave it unset.
+        const timeScale = Number(chunk.timeScale) || 1;
+        return (result.segments || []).map((segment) => {
+          const segText = String(segment.text || '').trim();
+          const start = chunk.startSec + Number(segment.start || 0) * timeScale;
+          const maxDur = Math.max(8, Math.min(14, (segText.length / 8) + 4));
+          const rawEnd = chunk.startSec + Number(segment.end || 0) * timeScale;
+          const end = Math.min(rawEnd, start + maxDur);
+          return {
+            id: `${chunk.idPrefix || 'hls'}:${start.toFixed(3)}`, start, end,
+            source: segText, translated: ''
+          };
+        }).filter((cue) => {
+          if (!cue.source || cue.end <= cue.start) return false;
+          const mid = (cue.start + cue.end) / 2;
+          const isTail = ctx.state.duration > 0 && chunk.coreEndSec >= ctx.state.duration - 0.5;
+          return mid >= chunk.coreStartSec && (isTail || mid < chunk.coreEndSec);
+        });
+      }
+      if (response.status === 400 && explicitWhisperLang) {
+        // Fallback to Whisper auto-detect if Groq rejects an edge BCP-47/ISO tag.
+        explicitWhisperLang = '';
+        continue;
+      }
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers?.get?.('retry-after')) || 35;
+        groqCooldownUntil.set(model, Date.now() + Math.min(120000, Math.max(5000, retryAfter * 1000)));
+      }
+      lastError = new Error(response.status === 401 ? 'groq_auth_failed'
+        : response.status === 429 ? 'groq_quota_exceeded' : 'groq_transcription_failed');
+      lastError.code = lastError.message;
+      lastError.status = response.status; // failover: 429/5xx = transient
+      break;
     }
-    if (response.status === 429) {
-      const retryAfter = Number(response.headers?.get?.('retry-after')) || 35;
-      groqCooldownUntil.set(model, Date.now() + Math.min(120000, Math.max(5000, retryAfter * 1000)));
-    }
-    lastError = new Error(response.status === 401 ? 'groq_auth_failed'
-      : response.status === 429 ? 'groq_quota_exceeded' : 'groq_transcription_failed');
-    lastError.code = lastError.message;
-    lastError.status = response.status; // failover: 429/5xx = transient
-    if (response.status !== 429) break; // rotate model only on quota
+    if (lastError?.status !== 429) break; // rotate model only on quota
   }
   throw lastError || new Error('groq_transcription_failed');
 }
@@ -1686,7 +1702,9 @@ async function exactTranslate(session, message, cues, ctx) {
     text: cue.source, sourceText: cue.source, translated: false
   }));
   const {warnings} = await globalThis.LingoExactYouTube.translateCues(ytCues, {
-    apiKey: message.apiKey, targetLanguage: session.targetLanguage,
+    apiKey: message.apiKey,
+    targetLanguage: session.targetLanguage,
+    sourceLanguage: ctx.state.sourceLanguage || session.manualSourceLanguage || '',
     signal: ctx.signal
   });
   ytCues.forEach((cue, index) => {
@@ -2413,11 +2431,9 @@ async function runExactSession(session, message) {
     const fp = engine.fingerprint({
       url: message.url, title: session.title, duration: session.duration
     });
-    // Source language is unknown before discovery, so the integrator keys
-    // the cache on target language only ('auto' source, model 'exact');
-    // the real source language is stored in the cache metadata.
+    const cacheSourceLang = normalizeSourceLanguage(session.manualSourceLanguage || 'auto');
     const key = engine.cacheKey(fp, {
-      sourceLanguage: 'auto', targetLanguage: session.targetLanguage, model: 'exact'
+      sourceLanguage: cacheSourceLang, targetLanguage: session.targetLanguage, model: 'exact'
     });
     exactCache ||= new engine.ExactCache();
 
@@ -2937,7 +2953,9 @@ async function runExactSession(session, message) {
         if (isFlvUrl) return await runFlvStream();
         const runDirect = (startAt, endAt) => prepareDirectExact({
           url: candidate.url, groqKey: message.groqApiKey, geminiKey: message.apiKey,
-          targetLanguage: session.targetLanguage, startAt, endAt,
+          targetLanguage: session.targetLanguage,
+          sourceLanguage: session.manualSourceLanguage || '',
+          startAt, endAt,
           signal: ctx.signal, fetchImpl: lease.fetch, credentials: candidate.credentials || 'include',
           onEvent: (event) => {
             if (event.type === 'chunk-done' && event.status !== 'failed') {
@@ -3007,6 +3025,7 @@ async function runExactSession(session, message) {
           manifestCache: session.manifestCache,
           fetch: exactManifestFetch(candidate, lease.fetch),
           targetLanguage: session.targetLanguage,
+          language: session.manualSourceLanguage || '',
           parseCues: (text) => parseSubtitleCues(text)
         });
         const cues = result.cues.map((cue) => ({
@@ -3035,6 +3054,7 @@ async function runExactSession(session, message) {
           signal: ctx.signal, credentials: 'include',
           fetch: exactManifestFetch(candidate, lease.fetch),
           targetLanguage: session.targetLanguage,
+          language: session.manualSourceLanguage || '',
           parseCues: (text) => parseSubtitleCues(text)
         });
         const cues = result.cues.map((cue) => ({
@@ -3159,6 +3179,7 @@ async function runExactSession(session, message) {
           const result = await youtube.getExactCues({
             url: message.url, videoId, apiKey: message.apiKey,
             targetLanguage: session.targetLanguage,
+            sourceLanguage: session.manualSourceLanguage || '',
             playheadSeconds: session.anchor, signal: ctx.signal,
             fetch: lease.fetch,
             onBatch: (chunk) => {
@@ -3320,6 +3341,7 @@ async function runExactSession(session, message) {
                   manifestCache: session.manifestCache,
                   fetch: exactManifestFetch(candidate, subLease.fetch),
                   targetLanguage: session.targetLanguage,
+                  language: session.manualSourceLanguage || '',
                   parseCues: (text) => parseSubtitleCues(text)
                 });
                 const cues = subRes.cues.map((cue) => ({
@@ -3629,7 +3651,8 @@ async function runExactSession(session, message) {
     exactPill(session, session.complete ? 'exact' : 'preparing');
     if (winner.cacheable && session.complete && session.coverageStart <= 1) {
       await exactCache.put(key, {
-        fingerprint: fp, sourceLanguage: session.sourceLanguage || 'auto',
+        fingerprint: fp,
+        sourceLanguage: session.manualSourceLanguage || session.sourceLanguage || 'auto',
         targetLanguage: session.targetLanguage, model: 'exact',
         cues: session.store, complete: true
       }).then(() => {
@@ -3676,10 +3699,18 @@ function exactStart(message) {
     startedAt: Date.now(),
     updatedAt: Date.now(),
     targetLanguage: message.targetLanguage || 'en',
+    manualSourceLanguage: (() => {
+      const norm = normalizeSourceLanguage(message.sourceLanguage);
+      return norm !== 'auto' ? norm : '';
+    })(),
     anchor: Math.max(0, Number(message.currentTime) || 0),
     duration: Math.max(0, Number(message.duration) || 0),
     baseDuration: Math.max(0, Number(message.duration) || 0),
-    phase: 'preparing', source: '', sourceLanguage: '',
+    phase: 'preparing', source: '',
+    sourceLanguage: (() => {
+      const norm = normalizeSourceLanguage(message.sourceLanguage);
+      return norm !== 'auto' ? norm : '';
+    })(),
     frontier: Math.max(0, Number(message.currentTime) || 0),
     coverageStart: Math.max(0, Number(message.currentTime) || 0),
     complete: false, savedInCache: false, intervals: [], store: null, error: '', lastError: '',
@@ -3998,7 +4029,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     else if (message.type === 'source-media-state') handleSourceMediaState(message);
     else if (message.type === 'audio') {
       const prevVoice = `${config?.syncVoiceName || ''}:${config?.syncVoiceModel || ''}`;
+      const prevSource = normalizeSourceLanguage(config?.sourceLanguage);
+      const prevTarget = config?.targetLanguage || 'en';
       config = normalizeSettings({...config, ...message.config});
+      const nextSource = normalizeSourceLanguage(config.sourceLanguage);
+      const nextTarget = config.targetLanguage || 'en';
       const nextVoice = `${config.syncVoiceName}:${config.syncVoiceModel}`;
       if (lowLatencySpeaker) {
         lowLatencySpeaker.setVoice(config.syncVoiceName, config.syncVoiceModel);
@@ -4007,6 +4042,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         clearDubPlayback();
       }
       applyVolumes();
+      if (message.reconnectLive || prevSource !== nextSource || prevTarget !== nextTarget) {
+        sourceTracker = {partial: '', started: 0};
+        translatedTracker = {partial: '', started: 0};
+        clearDubPlayback();
+        initLivePartialSession({
+          tabId: activeTabId,
+          url: activeUrl,
+          title: activeTitle,
+          duration: livePartialSession?.duration || 0,
+          targetLanguage: nextTarget,
+          sourceLanguage: nextSource
+        });
+        if (livePartialSession) void restoreLivePartialCache(livePartialSession);
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          liveReady = false;
+          try { socket.close(1000, 'config_language_change'); } catch {}
+        }
+      }
     }
     sendResponse({ok: true});
   })().catch(async (error) => {

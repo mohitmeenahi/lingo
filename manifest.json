@@ -14,10 +14,12 @@
     "scripting",
     "webRequest",
     "declarativeNetRequestWithHostAccess",
-    "downloads"
+    "downloads",
+    "alarms"
   ],
   "optional_permissions": [
-    "nativeMessaging"
+    "nativeMessaging",
+    "identity"
   ],
   "host_permissions": [
     "https://generativelanguage.googleapis.com/*",

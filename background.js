@@ -7,6 +7,7 @@ import {
   LANGUAGES,
   LIVE_VOICE_MODELS,
   normalizeSettings,
+  normalizeSourceLanguage,
   ORPHEUS_TO_GEMINI_VOICE,
   outputMix,
   pcm24kFromWav,
@@ -19,6 +20,13 @@ import {
   PlayerConfigStore, mergePlayerCandidates, normalizePlayerPayload
 } from './player-config.mjs';
 import {detectProvider} from './exact-providers.js';
+import {
+  DRIVE_ALARM_NAME,
+  loadDriveState,
+  saveDriveState,
+  uploadZipToGoogleDrive
+} from './drive-backup.mjs';
+import {exportLibraryToZipBytes} from './zip-codec.mjs';
 
 const OFFSCREEN_PATH = 'offscreen.html';
 const updates = createUpdateNotice();
@@ -724,6 +732,7 @@ async function applySettingsLive(settings) {
     const next = await setState({config});
     await broadcastOverlay(next);
   }
+  await broadcastManualLibrarySettings(normalized);
   return normalized;
 }
 
@@ -763,18 +772,39 @@ function toggleTranslatedSubtitles() {
 chrome.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local' || !changes.settings?.newValue) return;
   runSettings(async () => {
+    const incoming = normalizeSettings(changes.settings.newValue);
+    await broadcastManualLibrarySettings(incoming);
     const state = await getState();
     if (!state.active) return;
-    const incoming = normalizeSettings(changes.settings.newValue);
+    const prevConfig = normalizeSettings(state.config || {});
     const config = normalizeSettings({...state.config, ...incoming});
-    if (JSON.stringify(config) === JSON.stringify(normalizeSettings(state.config || {}))) return;
+    if (JSON.stringify(config) === JSON.stringify(prevConfig)) return;
     if (shouldInjectOverlay(config) && state.captureTabId) {
       await injectOverlay(state.captureTabId).catch(() => {});
     }
+    const sourceChanged = normalizeSourceLanguage(prevConfig.sourceLanguage) !== normalizeSourceLanguage(config.sourceLanguage);
+    const targetChanged = prevConfig.targetLanguage !== config.targetLanguage;
     const nextState = await setState({config});
     await broadcastOverlay(nextState);
     if (await hasOffscreenDocument()) {
-      await chrome.runtime.sendMessage({target: 'offscreen', type: 'audio', config}).catch(() => {});
+      await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        type: 'audio',
+        config,
+        reconnectLive: Boolean(sourceChanged || targetChanged)
+      }).catch(() => {});
+    }
+    if ((sourceChanged || targetChanged) && config.exactPrepEnabled && subtitlesEnabled(config) && state.captureTabId) {
+      const [tabObj, creds] = await Promise.all([
+        chrome.tabs.get(state.captureTabId).catch(() => null),
+        runCredentials(readCredentials).catch(() => ({keys: {}}))
+      ]);
+      if (tabObj) {
+        void startExactSession(tabObj, config, {
+          apiKey: creds?.keys?.apiKey || '',
+          groqApiKey: creds?.keys?.groqApiKey || ''
+        });
+      }
     }
   }).catch(() => {});
 });
@@ -1148,6 +1178,7 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
       cueTracks: player.cueTracks || [],
       segmentObservations,
       providerRefs,
+      sourceLanguage: normalizeSourceLanguage(config.sourceLanguage),
       targetLanguage: config.targetLanguage, apiKey,
       groqApiKey: groqReady ? groqApiKey : '', groqReady
     });
@@ -1594,9 +1625,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
     if (message.type === 'lingo-exact-pill-click') {
-      // Pill click = export the exact SRT. Offscreen owns the cue store;
-      // the content script saves it via an anchor download (no downloads
-      // permission needed for a user-clicked export).
+      // Pill click = export the exact SRT. Check manual library mode first, then offscreen.
+      const manualEntry = sender.tab?.id ? await getManualPlaybackForTab(sender.tab.id) : null;
+      if (manualEntry && sender.tab?.id) {
+        await chrome.tabs.sendMessage(sender.tab.id, {type: 'lingo-library-export-srt'}).catch(() => {});
+        sendResponse({ok: true});
+        return;
+      }
       const state = await getState();
       if (sender.tab?.id !== state.captureTabId || !state.active
           || !await hasOffscreenDocument()) {
@@ -2063,6 +2098,55 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!state.captureTabId) throw new Error('active_tab_missing');
       const result = await controlSourceMedia(state.captureTabId, message.action);
       sendResponse({ok: Boolean(result?.ok), result});
+    } else if (message.type === 'library-probe-tab') {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('library_access_denied');
+      }
+      const tab = await resolveTargetWebTab();
+      if (!tab?.id) {
+        sendResponse({ok: true, tabId: null, url: '', title: '', videos: []});
+        return;
+      }
+      const videos = await probeTabVideos(tab.id);
+      sendResponse({
+        ok: true,
+        tabId: tab.id,
+        url: tab.url || '',
+        title: tab.title || '',
+        videos
+      });
+    } else if (message.type === 'library-play-track') {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('library_access_denied');
+      }
+      const result = await startManualLibraryPlayback(message);
+      sendResponse({ok: true, ...result});
+    } else if (message.type === 'library-stop-track') {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('library_access_denied');
+      }
+      await stopManualLibraryPlayback(message.tabId ?? null);
+      sendResponse({ok: true});
+    } else if (message.type === 'library-playback-state') {
+      const targetTab = await resolveTargetWebTab(Number.isInteger(message.tabId) ? message.tabId : null);
+      const tabId = targetTab?.id || null;
+      const entry = tabId ? await getManualPlaybackForTab(tabId) : null;
+      sendResponse({ok: true, active: Boolean(entry), entry: entry || null, tabId});
+    } else if (message.type === 'library-check-route') {
+      const tabId = sender.tab?.id;
+      const entry = tabId ? await getManualPlaybackForTab(tabId) : null;
+      if (!entry) {
+        sendResponse({ok: true, keep: false});
+        return;
+      }
+      const matches = sameVideoRoute(entry.url, message.url || sender.tab?.url || '');
+      if (!matches) {
+        await clearManualPlaybackForTab(tabId);
+        sendResponse({ok: true, keep: false});
+        return;
+      }
+      await updateManualPlaybackUrl(tabId, message.url || entry.url);
+      sendResponse({ok: true, keep: true});
     }
   })().catch(async (error) => {
     sendResponse({ok: false, error: error.message});
@@ -2070,12 +2154,300 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
+/* ---------- Manual Caption Library Playback State (Zero AI Calls) ---------- */
+const MANUAL_PLAYBACK_STORAGE_KEY = 'manualLibraryTracks';
+let manualPlaybackCache = null;
+
+async function readManualPlaybackMap() {
+  if (manualPlaybackCache) return manualPlaybackCache;
+  const stored = await chrome.storage.session.get(MANUAL_PLAYBACK_STORAGE_KEY).catch(() => ({}));
+  manualPlaybackCache = stored?.[MANUAL_PLAYBACK_STORAGE_KEY] && typeof stored[MANUAL_PLAYBACK_STORAGE_KEY] === 'object'
+    ? {...stored[MANUAL_PLAYBACK_STORAGE_KEY]}
+    : {};
+  return manualPlaybackCache;
+}
+
+async function writeManualPlaybackMap(map) {
+  manualPlaybackCache = map;
+  await chrome.storage.session.set({[MANUAL_PLAYBACK_STORAGE_KEY]: map}).catch(() => {});
+}
+
+async function getManualPlaybackForTab(tabId) {
+  const map = await readManualPlaybackMap();
+  return map[String(tabId)] || null;
+}
+
+async function clearManualPlaybackForTab(tabId) {
+  const map = await readManualPlaybackMap();
+  if (!(String(tabId) in map)) return;
+  delete map[String(tabId)];
+  await writeManualPlaybackMap(map);
+}
+
+async function updateManualPlaybackUrl(tabId, nextUrl) {
+  const map = await readManualPlaybackMap();
+  const entry = map[String(tabId)];
+  if (!entry || !nextUrl) return;
+  map[String(tabId)] = {...entry, url: nextUrl};
+  await writeManualPlaybackMap(map);
+}
+
+function sameVideoRoute(urlA, urlB) {
+  if (!urlA || !urlB) return true;
+  const extractId = (raw) => {
+    try {
+      const u = new URL(raw);
+      const h = u.hostname.replace(/^(www\.|m\.|music\.)/, '');
+      if (h === 'youtube.com' || h === 'youtube-nocookie.com') {
+        const v = u.searchParams.get('v');
+        if (v) return `yt:${v}`;
+        const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([\w-]{6,})/);
+        if (m) return `yt:${m[1]}`;
+      }
+      if (h === 'youtu.be') return `yt:${u.pathname.split('/').filter(Boolean)[0] || ''}`;
+      if (h === 'vimeo.com' || h === 'player.vimeo.com') {
+        const m = u.pathname.match(/(\d{6,})/);
+        if (m) return `vimeo:${m[1]}`;
+      }
+      return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+    } catch {
+      return String(raw).split(/[?#]/)[0];
+    }
+  };
+  return extractId(urlA) === extractId(urlB);
+}
+
+async function readLibraryTrackFromIdb(key) {
+  if (!key || typeof indexedDB === 'undefined') return null;
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open('lingo-exact-v1', 2);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      for (const s of ['meta', 'payload', 'ledger', 'partial']) {
+        if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('idb_open_failed'));
+  }).catch(() => null);
+  if (!db) return null;
+  try {
+    const getStoreVal = (storeName) => new Promise((resolve) => {
+      try {
+        const req = db.transaction(storeName, 'readonly').objectStore(storeName).get(key);
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+    const meta = await getStoreVal('meta');
+    if (meta) {
+      const payload = await getStoreVal('payload');
+      const cues = Array.isArray(payload?.cues) ? payload.cues : [];
+      if (cues.length) return {meta, cues};
+    }
+    const partial = await getStoreVal('partial');
+    if (partial && Array.isArray(partial.cues) && partial.cues.length) {
+      return {meta: {...partial, cues: undefined}, cues: partial.cues};
+    }
+    return null;
+  } finally {
+    try { db.close(); } catch {}
+  }
+}
+
+async function probeTabVideos(tabId) {
+  if (!chrome.scripting?.executeScript) return [];
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: {tabId, allFrames: true},
+      func: () => {
+        const list = [...document.querySelectorAll('video')];
+        return list.map((v, idx) => {
+          const r = v.getBoundingClientRect();
+          const dur = Number.isFinite(v.duration) ? Math.round(v.duration) : 0;
+          return {
+            index: idx,
+            frameUrl: location.href,
+            src: String(v.currentSrc || v.src || '').slice(0, 140),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            duration: dur,
+            currentTime: Math.round(Number(v.currentTime) || 0),
+            paused: Boolean(v.paused),
+            label: `${Math.round(r.width)}×${Math.round(r.height)}${dur ? ` · ${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, '0')}` : ''}${!v.paused ? ' · Playing' : ''}`
+          };
+        }).filter((v) => v.width >= 100 && v.height >= 60);
+      }
+    });
+    const out = [];
+    for (const frame of results || []) {
+      for (const item of frame?.result || []) out.push(item);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function broadcastManualLibrarySettings(settings) {
+  const map = await readManualPlaybackMap();
+  const entries = Object.entries(map);
+  if (!entries.length) return;
+  for (const [tabIdStr] of entries) {
+    const tabId = Number(tabIdStr);
+    if (!Number.isInteger(tabId)) continue;
+    await chrome.tabs.sendMessage(tabId, {
+      type: 'lingo-library-settings',
+      settings,
+      output: outputMix(settings)
+    }).catch(() => {});
+  }
+}
+
+async function resolveTargetWebTab(explicitTabId = null) {
+  if (Number.isInteger(explicitTabId)) {
+    return chrome.tabs.get(explicitTabId).catch(() => null);
+  }
+  const activeList = await chrome.tabs.query({active: true, lastFocusedWindow: true}).catch(() => []);
+  const active = activeList[0] || null;
+  if (active && /^https?:\/\//i.test(active.url || '')) return active;
+  const allTabs = await chrome.tabs.query({}).catch(() => []);
+  const webTabs = allTabs
+    .filter((t) => /^https?:\/\//i.test(t.url || ''))
+    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  return webTabs[0] || active;
+}
+
+async function startManualLibraryPlayback({key, tabId = null, frameUrl = '', videoIndex = null, track = null} = {}) {
+  const resolvedTab = await resolveTargetWebTab(tabId);
+  if (!resolvedTab?.id) throw new Error('active_tab_missing');
+  const loaded = track?.cues?.length ? track : await readLibraryTrackFromIdb(key);
+  if (!loaded?.cues?.length) throw new Error('track_not_found');
+
+  await injectOverlay(resolvedTab.id);
+  const cfg = await readStoredSettings();
+  const payload = {
+    key: key || loaded.meta?.key || '',
+    title: loaded.meta?.title || loaded.meta?.fingerprint?.title || 'Saved captions',
+    role: loaded.meta?.role || 'translated',
+    sourceLanguage: loaded.meta?.sourceLanguage || 'auto',
+    targetLanguage: loaded.meta?.targetLanguage || cfg.targetLanguage || 'en',
+    url: resolvedTab.url || loaded.meta?.url || '',
+    cues: loaded.cues
+  };
+  await chrome.tabs.sendMessage(resolvedTab.id, {
+    type: 'lingo-library-load',
+    track: payload,
+    settings: cfg,
+    output: outputMix(cfg),
+    targetFrameUrl: frameUrl || '',
+    targetVideoIndex: Number.isInteger(videoIndex) ? videoIndex : null
+  });
+
+  const map = await readManualPlaybackMap();
+  map[String(resolvedTab.id)] = {
+    key: payload.key,
+    title: payload.title,
+    role: payload.role,
+    sourceLanguage: payload.sourceLanguage,
+    targetLanguage: payload.targetLanguage,
+    url: resolvedTab.url || '',
+    frameUrl: frameUrl || '',
+    videoIndex: Number.isInteger(videoIndex) ? videoIndex : null,
+    startedAt: Date.now()
+  };
+  await writeManualPlaybackMap(map);
+  return {tabId: resolvedTab.id, title: payload.title, cueCount: payload.cues.length};
+}
+
+async function stopManualLibraryPlayback(tabId = null) {
+  const resolvedTab = await resolveTargetWebTab(tabId);
+  const targetId = resolvedTab?.id;
+  if (!targetId) return;
+  await clearManualPlaybackForTab(targetId);
+  await chrome.tabs.sendMessage(targetId, {type: 'lingo-library-clear'}).catch(() => {});
+}
+
+chrome.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete') return;
+  void (async () => {
+    const entry = await getManualPlaybackForTab(tabId);
+    if (!entry) return;
+    if (!sameVideoRoute(entry.url, tab?.url || '')) {
+      await clearManualPlaybackForTab(tabId);
+      return;
+    }
+    await startManualLibraryPlayback({
+      key: entry.key,
+      tabId,
+      frameUrl: entry.frameUrl,
+      videoIndex: entry.videoIndex
+    }).catch(() => {});
+  })();
+});
+
 chrome.tabs?.onRemoved?.addListener(async (tabId) => {
   if (sessionProbeCache?.tabId === tabId) sessionProbeCache = null;
+  await clearManualPlaybackForTab(tabId).catch(() => {});
   const state = await getState();
   if (!state.active) return;
   if (tabId === state.captureTabId) {
     sessionProbeCache = null;
     await stop('tab_closed').catch(() => {});
   }
+});
+
+async function listAllLibraryMetaFromIdb() {
+  if (typeof indexedDB === 'undefined') return [];
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open('lingo-exact-v1', 2);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      for (const s of ['meta', 'payload', 'ledger', 'partial']) {
+        if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return [];
+  try {
+    return await new Promise((resolve) => {
+      const req = db.transaction('meta', 'readonly').objectStore('meta').getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+  } finally {
+    try { db.close(); } catch {}
+  }
+}
+
+chrome.alarms?.onAlarm?.addListener((alarm) => {
+  if (alarm?.name !== DRIVE_ALARM_NAME) return;
+  void (async () => {
+    const st = await loadDriveState();
+    if (!st.connected || !st.autoBackup) return;
+    try {
+      const adapter = {
+        async listTracks() {
+          const items = await listAllLibraryMetaFromIdb();
+          return {items, totalCount: items.length, stats: {}};
+        },
+        async getTrack(key) {
+          const hit = await readLibraryTrackFromIdb(key);
+          return hit ? {meta: hit.meta, cues: {cues: hit.cues}} : null;
+        }
+      };
+      const exported = await exportLibraryToZipBytes(adapter, {omitVideoUrls: false});
+      if (!exported.trackCount) return;
+      await uploadZipToGoogleDrive({
+        zipBytes: exported.zipBytes,
+        filename: exported.filename,
+        trackCount: exported.trackCount,
+        interactive: false
+      });
+    } catch (err) {
+      await saveDriveState({lastError: String(err?.message || 'auto_backup_failed')}).catch(() => {});
+    }
+  })();
 });

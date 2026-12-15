@@ -4,7 +4,12 @@
  * while preserving all MV3 engine contracts cleanly via engine-adapter.mjs.
  */
 
-import {LANGUAGES} from './core.mjs';
+import {
+  explainUnsupportedSourceQuery,
+  getSourceLanguageCatalog,
+  LANGUAGES,
+  normalizeSourceLanguage
+} from './core.mjs';
 import {
   CONSENT_VERSION,
   DEFAULT_SETTINGS,
@@ -33,6 +38,8 @@ import {
   updateOutputMix
 } from './engine-adapter.mjs';
 import {iconMarkup} from './icons.mjs';
+import {createLibraryController} from './library-controller.mjs';
+import {initLiquidGlassMotion} from './motion-tracker.mjs';
 import {createSessionController} from './session-controller.mjs';
 import {createSettingsController} from './settings-controller.mjs';
 import {createStudioController} from './studio-controller.mjs';
@@ -80,6 +87,7 @@ let activeAuditionBtn = null;
 let toastTimer = null;
 let lastFocusedBeforeModal = null;
 let activeConfirmCallback = null;
+let motionCtrl = null;
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -239,6 +247,7 @@ async function auditionVoice(triggerBtn) {
 /* ---------- Sub-controllers ---------- */
 let studioCtrl = null;
 let sessionCtrl = null;
+let libraryCtrl = null;
 let settingsCtrl = null;
 
 function setupError() {
@@ -320,10 +329,18 @@ function renderHome() {
   }
 
   // Languages
+  const srcBtn = $('#sourceLangBtn');
   const srcLbl = $('#sourceLangLabel');
+  const manualSrc = normalizeSourceLanguage(settings.sourceLanguage);
   if (srcLbl) {
-    const d = String(detectedSourceCode || '').trim().toUpperCase();
-    srcLbl.textContent = d && d !== 'AUTO' ? `Auto (${d})` : 'Auto-detect';
+    if (manualSrc !== 'auto') {
+      srcLbl.textContent = languageName(manualSrc);
+      if (srcBtn) srcBtn.title = `Manual source language: ${languageName(manualSrc)} (${manualSrc})`;
+    } else {
+      const d = String(detectedSourceCode || '').trim().toUpperCase();
+      srcLbl.textContent = d && d !== 'AUTO' ? `Auto (${d})` : 'Auto-detect';
+      if (srcBtn) srcBtn.title = 'Spoken source language (Auto-detect by default)';
+    }
   }
   const tgtLbl = $('#targetLangLabel');
   if (tgtLbl) tgtLbl.textContent = languageName(settings.targetLanguage || 'en');
@@ -394,18 +411,19 @@ function navigateTo(route, {studioTab, sessionSubtab, settingsSubpage, settingsA
     home: $('#viewHome'),
     session: $('#viewSession'),
     studio: $('#viewStudio'),
+    library: $('#viewLibrary'),
     settings: $('#viewSettings')
   };
   Object.entries(views).forEach(([name, el]) => {
     if (el) el.hidden = name !== route;
   });
 
-  // Update bottom dock indicator (Home=0, Session=1, Settings=2; Studio highlights Home/Settings contextual)
+  // Update bottom dock indicator (Home=0, Session=1, Settings=2; Studio/Library leave Home neutral)
   const dockIdx = route === 'session' ? 1 : route === 'settings' ? 2 : 0;
   const dock = $('#bottomDock');
   if (dock) dock.dataset.activeIdx = String(dockIdx);
   document.querySelectorAll('.dock-item').forEach((btn, i) => {
-    const on = i === dockIdx && route !== 'studio';
+    const on = i === dockIdx && route !== 'studio' && route !== 'library';
     btn.classList.toggle('active', on);
     if (on) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
@@ -417,6 +435,10 @@ function navigateTo(route, {studioTab, sessionSubtab, settingsSubpage, settingsA
     if (studioTab) studioCtrl?.switchTab(studioTab);
   } else {
     studioCtrl?.setVisible(false);
+  }
+
+  if (route === 'library') {
+    void libraryCtrl?.open();
   }
 
   if (route === 'session') {
@@ -454,6 +476,10 @@ function closeModals() {
     const el = $(id);
     if (el) el.hidden = true;
   });
+  document.querySelectorAll('.lang-pill.is-open, .voice-chip.is-open').forEach((btn) => {
+    btn.classList.remove('is-open');
+    btn.setAttribute('aria-expanded', 'false');
+  });
   activeConfirmCallback = null;
   if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
     lastFocusedBeforeModal.focus();
@@ -461,31 +487,175 @@ function closeModals() {
   lastFocusedBeforeModal = null;
 }
 
-function openLangPicker() {
-  const langs = Array.isArray(bootstrap?.languages) && bootstrap.languages.length ? bootstrap.languages : LANGUAGES;
+function escapeHtmlText(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function wireListboxNavigation(searchEl, listEl) {
+  const move = (delta) => {
+    const opts = [...listEl.querySelectorAll('.modal-option:not(:disabled)')];
+    if (!opts.length) return;
+    const idx = opts.indexOf(document.activeElement);
+    const nextIdx = idx === -1 ? (delta > 0 ? 0 : opts.length - 1) : (idx + delta + opts.length) % opts.length;
+    opts[nextIdx]?.focus();
+  };
+  if (searchEl) {
+    searchEl.onkeydown = (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        move(1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        move(-1);
+      } else if (e.key === 'Enter') {
+        const firstOpt = listEl.querySelector('.modal-option:not(:disabled)');
+        if (firstOpt) {
+          e.preventDefault();
+          firstOpt.click();
+        }
+      }
+    };
+  }
+  listEl.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      move(1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (document.activeElement === listEl.querySelector('.modal-option:not(:disabled)') && searchEl) {
+        searchEl.focus();
+      } else {
+        move(-1);
+      }
+    }
+  };
+}
+
+function openLangPicker({mode = 'target', triggerEl = null} = {}) {
+  const isSource = mode === 'source';
+  const catalog = getSourceLanguageCatalog();
+  const catalogByCode = new Map(catalog.map((item) => [item.code, item]));
+  const langs = isSource
+    ? catalog
+    : (Array.isArray(bootstrap?.languages) && bootstrap.languages.length ? bootstrap.languages : LANGUAGES)
+      .map((code) => catalogByCode.get(code) || {
+        code,
+        englishName: languageName(code),
+        nativeName: languageName(code),
+        aliases: [],
+        geminiSupported: true,
+        whisperSupported: true,
+        unsupportedReason: ''
+      });
+
   const searchEl = $('#langSearchInput');
   const listEl = $('#langModalList');
+  const titleEl = $('#langModalTitle');
+  const noteEl = $('#langModalNote');
   if (!listEl) return;
+
+  const activeTrigger = triggerEl || $(isSource ? '#sourceLangBtn' : '#targetLangBtn');
+  if (activeTrigger) {
+    activeTrigger.classList.add('is-open');
+    activeTrigger.setAttribute('aria-expanded', 'true');
+  }
+  if (titleEl) titleEl.textContent = isSource ? 'Select Source Language' : 'Select Target Language';
+  listEl.setAttribute('aria-label', isSource ? 'Source languages' : 'Target languages');
+
+  const currentCode = isSource ? normalizeSourceLanguage(settings.sourceLanguage) : (settings.targetLanguage || 'en');
+  const currentMeta = catalogByCode.get(currentCode);
+  if (noteEl) {
+    if (isSource) {
+      noteEl.hidden = false;
+      noteEl.textContent = currentMeta?.unsupportedReason
+        ? currentMeta.unsupportedReason
+        : 'Auto-detect is default. Manual override locks speech hints & Exact cache for that language.';
+    } else {
+      noteEl.hidden = true;
+      noteEl.textContent = '';
+    }
+  }
 
   const renderList = () => {
     const q = String(searchEl?.value || '').trim().toLowerCase();
-    const filtered = q ? langs.filter((code) => {
-      const nm = languageName(code).toLowerCase();
-      return nm.includes(q) || code.toLowerCase().includes(q);
+    const filtered = q ? langs.filter((item) => {
+      if (item.code.toLowerCase().includes(q)) return true;
+      if (item.englishName.toLowerCase().includes(q)) return true;
+      if (item.nativeName.toLowerCase().includes(q)) return true;
+      return item.aliases.some((alias) => alias.toLowerCase().includes(q));
     }) : langs;
 
-    listEl.replaceChildren(...filtered.map((code) => {
+    if (!filtered.length) {
+      const box = document.createElement('div');
+      box.className = 'modal-empty';
+      const p = document.createElement('p');
+      p.textContent = isSource
+        ? explainUnsupportedSourceQuery(q)
+        : `No target language matching "${String(searchEl?.value || '').trim().slice(0, 40)}" is available in Gemini translation.`;
+      box.appendChild(p);
+      if (isSource) {
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'ob-pill-glass compact-sec';
+        resetBtn.textContent = 'Use Auto-detect';
+        resetBtn.addEventListener('click', () => {
+          mutateSettings((s) => { s.sourceLanguage = 'auto'; }, {immediate: true});
+          syncAllViews();
+          closeModals();
+          showToast(isActive ? 'Source: Auto-detect · Updating active translation…' : 'Source: Auto-detect');
+        });
+        box.appendChild(resetBtn);
+      }
+      listEl.replaceChildren(box);
+      return;
+    }
+
+    listEl.replaceChildren(...filtered.map((item) => {
+      const selected = item.code === currentCode;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `modal-option${code === settings.targetLanguage ? ' selected' : ''}`;
+      btn.className = `modal-option${selected ? ' selected' : ''}`;
       btn.setAttribute('role', 'option');
-      btn.setAttribute('aria-selected', String(code === settings.targetLanguage));
-      btn.innerHTML = `<span>${languageName(code)}</span><small>${code.toUpperCase()}</small>`;
+      btn.setAttribute('aria-selected', String(selected));
+      if (item.unsupportedReason) btn.title = item.unsupportedReason;
+      const showNative = item.nativeName && item.nativeName.toLowerCase() !== item.englishName.toLowerCase();
+      const whisperTag = isSource && !item.whisperSupported
+        ? '<span class="modal-warn-pill" title="Supported by Live Gemini; Groq Whisper falls back to Auto-detect">Whisper auto</span>'
+        : '';
+      btn.innerHTML = `
+        <span class="modal-option-main">
+          <span class="modal-option-title">${escapeHtmlText(item.englishName)}</span>
+          ${showNative ? `<span class="modal-option-native" dir="auto">${escapeHtmlText(item.nativeName)}</span>` : ''}
+        </span>
+        <span class="modal-option-meta">
+          ${whisperTag}
+          <span class="modal-code-pill">${escapeHtmlText(item.code.toUpperCase())}</span>
+          ${selected ? `<span class="modal-option-check">${iconMarkup('check')}</span>` : ''}
+        </span>
+      `;
       btn.addEventListener('click', () => {
-        mutateSettings((s) => { s.targetLanguage = code; }, {immediate: true});
-        syncAllViews();
-        closeModals();
-        showToast(`Output language: ${languageName(code)}`);
+        if (isSource) {
+          const prev = normalizeSourceLanguage(settings.sourceLanguage);
+          mutateSettings((s) => { s.sourceLanguage = item.code; }, {immediate: true});
+          syncAllViews();
+          closeModals();
+          if (prev !== item.code && isActive) {
+            showToast(`Source: ${item.englishName} · Updating live & exact pipeline…`);
+          } else if (item.unsupportedReason) {
+            showToast(`Source: ${item.englishName} (Whisper uses Auto-detect)`);
+          } else {
+            showToast(`Source language: ${item.englishName}`);
+          }
+        } else {
+          mutateSettings((s) => { s.targetLanguage = item.code; }, {immediate: true});
+          syncAllViews();
+          closeModals();
+          showToast(isActive ? `Output: ${item.englishName} · Updating active session…` : `Output language: ${item.englishName}`);
+        }
       });
       return btn;
     }));
@@ -495,6 +665,7 @@ function openLangPicker() {
     searchEl.value = '';
     searchEl.oninput = renderList;
   }
+  wireListboxNavigation(searchEl, listEl);
   renderList();
   openBackdropModal('#langModal');
   requestAnimationFrame(() => searchEl?.focus());
@@ -504,6 +675,11 @@ function openVoicePicker() {
   const listEl = $('#voiceModalList');
   if (!listEl) return;
   let filter = 'all';
+  const voiceTrigger = $('#homeVoiceBtn');
+  if (voiceTrigger) {
+    voiceTrigger.classList.add('is-open');
+    voiceTrigger.setAttribute('aria-expanded', 'true');
+  }
 
   const renderList = () => {
     const rows = [];
@@ -584,10 +760,13 @@ function bindHomeAndShell() {
   $('#dockSessionBtn')?.addEventListener('click', () => navigateTo('session'));
   $('#dockSettingsBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'root'}));
 
-  // Header & Shortcut Nav
-  $('#headerSettingsBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'root'}));
+  // Shortcut Nav
   $('#shortcutStudioBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look'}));
-  $('#shortcutSessionBtn')?.addEventListener('click', () => navigateTo('session', {sessionSubtab: 'live'}));
+  $('#shortcutLibraryBtn')?.addEventListener('click', () => navigateTo('library'));
+  $('#libraryBackBtn')?.addEventListener('click', () => {
+    navigateTo('home');
+    requestAnimationFrame(() => $('#shortcutLibraryBtn')?.focus());
+  });
   $('#seeAllLooksBtn')?.addEventListener('click', () => navigateTo('studio', {studioTab: 'look'}));
   $('#footerPrivacyBtn')?.addEventListener('click', () => navigateTo('settings', {settingsSubpage: 'privacy'}));
   $('#studioBackBtn')?.addEventListener('click', () => navigateTo(previousNonStudioRoute === 'settings' ? 'settings' : 'home', {restoreFocus: true}));
@@ -610,9 +789,9 @@ function bindHomeAndShell() {
     if (tipWrap && !tipWrap.contains(e.target)) tipWrap.classList.remove('is-open');
   });
 
-  // Language Picker
-  $('#targetLangBtn')?.addEventListener('click', openLangPicker);
-  $('#sourceLangBtn')?.addEventListener('click', () => showToast('Source spoken language is detected automatically.'));
+  // Language Pickers (Source + Target)
+  $('#targetLangBtn')?.addEventListener('click', () => openLangPicker({mode: 'target', triggerEl: $('#targetLangBtn')}));
+  $('#sourceLangBtn')?.addEventListener('click', () => openLangPicker({mode: 'source', triggerEl: $('#sourceLangBtn')}));
 
   // Primary Start/Stop Action (never allows duplicate requests)
   $('#primaryActionBtn')?.addEventListener('click', async () => {
@@ -706,6 +885,9 @@ function bindHomeAndShell() {
       }
       if (currentRoute === 'studio') {
         navigateTo(previousNonStudioRoute === 'settings' ? 'settings' : 'home', {restoreFocus: true});
+      } else if (currentRoute === 'library') {
+        navigateTo('home');
+        requestAnimationFrame(() => $('#shortcutLibraryBtn')?.focus());
       } else if (currentRoute === 'settings' && !settingsCtrl?.isAtRoot()) {
         settingsCtrl.openSubpage('root');
       }
@@ -716,6 +898,7 @@ function bindHomeAndShell() {
 /* ---------- Boot Sequence ---------- */
 (async () => {
   stampIcons();
+  motionCtrl = initLiquidGlassMotion();
   bindHomeAndShell();
 
   const data = await loadBootstrapState();
@@ -738,6 +921,17 @@ function bindHomeAndShell() {
     onShowToast: showToast,
     onConfirm: openConfirmDialog,
     onNavigateSettingsApi: (tab) => navigateTo('settings', {settingsSubpage: 'api', settingsApiTab: tab}),
+    onSyncAllViews: syncAllViews
+  });
+
+  libraryCtrl = createLibraryController({
+    getExactEngineRefs,
+    getSettings: () => settings,
+    mutateSettings,
+    languageName,
+    onSetSwitch: setSwitch,
+    onShowToast: showToast,
+    onConfirm: openConfirmDialog,
     onSyncAllViews: syncAllViews
   });
 
@@ -780,6 +974,7 @@ function bindHomeAndShell() {
 
   syncAllViews();
   void sessionCtrl?.refreshCacheList();
+  void libraryCtrl?.refreshBadge();
 
   // Remove initial hydration suppression after first clean paint so switches never animate on open
   requestAnimationFrame(() => {
@@ -803,6 +998,7 @@ function bindHomeAndShell() {
 window.addEventListener('pagehide', () => {
   clearInterval(statePollTimer);
   clearTimeout(toastTimer);
+  motionCtrl?.destroy();
   sessionCtrl?.stopPolling();
   studioCtrl?.destroy();
   stopVoiceSample();

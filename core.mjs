@@ -38,6 +38,155 @@ const ADDITIONAL_LANGUAGES = [
 ];
 // Keep common destinations at the top while retaining the complete Gemini language set.
 export const LANGUAGES = [...POPULAR_LANGUAGES, ...ADDITIONAL_LANGUAGES];
+export const WHISPER_UNSUPPORTED_LANGUAGES = Object.freeze(['ak', 'rw', 'zu']);
+export const WHISPER_LANGUAGE_ALIASES = Object.freeze({
+  'zh-Hans': 'zh',
+  'zh-Hant': 'zh',
+  'pt-BR': 'pt',
+  'pt-PT': 'pt',
+  fil: 'tl',
+  nb: 'no'
+});
+
+const SOURCE_LANGUAGE_ALIASES = Object.freeze({
+  auto: ['auto', 'detect', 'automatic', 'any'],
+  en: ['english', 'eng'],
+  ja: ['japanese', 'nihongo', 'jp', 'jpn', '日本語'],
+  ko: ['korean', 'hangul', 'kr', 'kor', '한국어'],
+  'zh-Hans': ['chinese', 'mandarin', 'simplified', 'cn', 'zh', 'putonghua', '简体中文', '中文'],
+  'zh-Hant': ['chinese', 'traditional', 'taiwanese', 'cantonese', 'hk', 'tw', '繁體中文'],
+  es: ['spanish', 'espanol', 'castilian', 'castellano', 'latam', 'es'],
+  fr: ['french', 'francais', 'français'],
+  de: ['german', 'deutsch'],
+  it: ['italian', 'italiano'],
+  pt: ['portuguese', 'portugues', 'português'],
+  'pt-BR': ['portuguese', 'brazil', 'brazilian', 'portugues', 'br'],
+  'pt-PT': ['portuguese', 'portugal', 'european', 'portugues'],
+  ru: ['russian', 'russkiy', 'русский'],
+  ar: ['arabic', 'arabi', 'العربية'],
+  hi: ['hindi', 'hindustani', 'हिन्दी'],
+  ur: ['urdu', 'اردو'],
+  fa: ['persian', 'farsi', 'iranian', 'فارسی'],
+  tr: ['turkish', 'turkce', 'türkçe'],
+  nl: ['dutch', 'flemish', 'nederlands'],
+  pl: ['polish', 'polski'],
+  uk: ['ukrainian', 'українська'],
+  he: ['hebrew', 'iw', 'עברית'],
+  id: ['indonesian', 'bahasa'],
+  ms: ['malay', 'bahasa melayu'],
+  vi: ['vietnamese', 'tieng viet', 'tiếng việt'],
+  th: ['thai', 'ไทย'],
+  fil: ['filipino', 'tagalog', 'tl', 'pilipino'],
+  nb: ['norwegian', 'bokmal', 'bokmål', 'norsk'],
+  no: ['norwegian', 'norsk'],
+  bn: ['bengali', 'bangla', 'বাংলা'],
+  ta: ['tamil', 'தமிழ்'],
+  te: ['telugu', 'తెలుగు'],
+  mr: ['marathi', 'मराठी'],
+  gu: ['gujarati', 'ગુજરાતી'],
+  pa: ['punjabi', 'panjabi', 'ਪੰਜਾਬੀ'],
+  el: ['greek', 'ellinika', 'ελληνικά'],
+  sv: ['swedish', 'svenska'],
+  da: ['danish', 'dansk'],
+  fi: ['finnish', 'suomi'],
+  cs: ['czech', 'cestina', 'čeština'],
+  ro: ['romanian', 'romana', 'română'],
+  hu: ['hungarian', 'magyar'],
+  vi_vn: [],
+  ak: ['akan', 'twi', 'fanti'],
+  rw: ['kinyarwanda', 'rwandan'],
+  zu: ['zulu', 'isizulu']
+});
+
+const UNSUPPORTED_SOURCE_INFO = Object.freeze([
+  {code: 'la', names: ['latin', 'latina', 'la'], reason: 'Latin is not supported by Gemini Live Translate audio or Groq Whisper transcription.'},
+  {code: 'eo', names: ['esperanto', 'eo'], reason: 'Esperanto is not supported by Gemini Live Translate audio or Groq Whisper.'},
+  {code: 'ga', names: ['irish', 'gaeilge', 'gaelic', 'ga'], reason: 'Irish (ga) is not in the live translation model language set.'},
+  {code: 'cy', names: ['welsh', 'cymraeg', 'cy'], reason: 'Welsh (cy) is not supported by the live speech translation model.'},
+  {code: 'sa', names: ['sanskrit', 'sa'], reason: 'Classical Sanskrit audio translation is not supported by live translation providers.'},
+  {code: 'yi', names: ['yiddish', 'yi'], reason: 'Yiddish is not in the live Gemini speech translation language set.'},
+  {code: 'tlh', names: ['klingon', 'tlh'], reason: 'Constructed languages such as Klingon are unsupported by speech translation models.'}
+]);
+
+const CANONICAL_SOURCE_MAP = new Map(LANGUAGES.map((code) => [code.toLowerCase(), code]));
+
+export function normalizeSourceLanguage(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'auto';
+  const lower = raw.toLowerCase();
+  if (lower === 'auto' || lower === 'automatic' || lower === 'und') return 'auto';
+  if (CANONICAL_SOURCE_MAP.has(lower)) return CANONICAL_SOURCE_MAP.get(lower);
+  if (lower === 'tl') return 'fil';
+  if (lower === 'iw') return 'he';
+  if (lower === 'zh' || lower === 'zh-cn') return 'zh-Hans';
+  if (lower === 'zh-tw' || lower === 'zh-hk') return 'zh-Hant';
+  if (lower === 'pt') return 'pt-BR';
+  const base = lower.split(/[-_]/)[0];
+  if (CANONICAL_SOURCE_MAP.has(base)) return CANONICAL_SOURCE_MAP.get(base);
+  return 'auto';
+}
+
+export function toWhisperLanguageCode(value) {
+  const canonical = normalizeSourceLanguage(value);
+  if (!canonical || canonical === 'auto') return '';
+  if (WHISPER_UNSUPPORTED_LANGUAGES.includes(canonical)) return '';
+  if (canonical in WHISPER_LANGUAGE_ALIASES) return WHISPER_LANGUAGE_ALIASES[canonical];
+  return canonical.split('-')[0].toLowerCase();
+}
+
+function safeDisplayName(locale, code) {
+  try {
+    const names = new Intl.DisplayNames([locale], {type: 'language'});
+    return names.of(code) || '';
+  } catch {
+    return '';
+  }
+}
+
+let cachedSourceCatalog = null;
+
+export function getSourceLanguageCatalog() {
+  if (cachedSourceCatalog) return cachedSourceCatalog;
+  const items = [
+    Object.freeze({
+      code: 'auto',
+      englishName: 'Auto-detect',
+      nativeName: 'Automatic language detection',
+      aliases: SOURCE_LANGUAGE_ALIASES.auto,
+      geminiSupported: true,
+      whisperSupported: true,
+      unsupportedReason: ''
+    }),
+    ...LANGUAGES.map((code) => {
+      const englishName = safeDisplayName('en', code) || code;
+      const nativeName = safeDisplayName(code, code) || englishName;
+      const whisperSupported = !WHISPER_UNSUPPORTED_LANGUAGES.includes(code);
+      return Object.freeze({
+        code,
+        englishName,
+        nativeName,
+        aliases: Object.freeze(SOURCE_LANGUAGE_ALIASES[code] || []),
+        geminiSupported: true,
+        whisperSupported,
+        unsupportedReason: whisperSupported
+          ? ''
+          : 'Supported by Live Gemini; Groq Whisper falls back to Auto-detect for audio transcription.'
+      });
+    })
+  ];
+  cachedSourceCatalog = Object.freeze(items);
+  return cachedSourceCatalog;
+}
+
+export function explainUnsupportedSourceQuery(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return '';
+  const hit = UNSUPPORTED_SOURCE_INFO.find((entry) =>
+    entry.names.some((name) => name === q || (q.length >= 3 && name.includes(q)))
+  );
+  if (hit) return hit.reason;
+  return `No provider-supported source language matches "${String(query).trim().slice(0, 40)}". Try an English name, native name, or BCP-47 code (e.g. ja, es, zh-Hans), or choose Auto-detect.`;
+}
 export const GEMINI_VOICE_NAMES = Object.freeze([
   'Sulafat', 'Despina', 'Callirrhoe', 'Achernar', 'Vindemiatrix',
   'Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Orus',
@@ -158,6 +307,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // Professional English only in UI.
   locale: 'en',
   targetLanguage: 'en',
+  sourceLanguage: 'auto',
   sourceLanguageLabel: 'auto',
   consentVersion: 0,
   groqAudioConsentVersion: 0,
@@ -359,6 +509,7 @@ export function normalizeSettings(input = {}) {
     // Fresh installs (and any corrupt/legacy record) must land on English;
     // an unvalidated code would reach Gemini setup and crash the popup badge.
     targetLanguage: LANGUAGES.includes(input.targetLanguage) ? input.targetLanguage : DEFAULT_SETTINGS.targetLanguage,
+    sourceLanguage: normalizeSourceLanguage(input.sourceLanguage),
     sourceLanguageLabel: input.sourceLanguageLabel === 'automatic' ? 'automatic' : 'auto',
     consentVersion: input.consentVersion === 1 ? 1 : 0,
     groqAudioConsentVersion: input.groqAudioConsentVersion === GROQ_AUDIO_CONSENT_VERSION
@@ -417,13 +568,24 @@ export function liveUrl(key) {
   return `${LIVE_ENDPOINT}?key=${encodeURIComponent(key)}`;
 }
 
-export function setupMessage(targetLanguage, model = LIVE_MODEL) {
+export function setupMessage(targetLanguage, model = LIVE_MODEL, sourceLanguage = 'auto') {
   const liveModel = LIVE_MODELS.includes(model) ? model : LIVE_MODEL;
+  const canonicalSource = normalizeSourceLanguage(sourceLanguage);
+  const sourceLabel = canonicalSource !== 'auto'
+    ? (safeDisplayName('en', canonicalSource) || canonicalSource)
+    : '';
   return {
     setup: {
       model: `models/${liveModel}`,
       inputAudioTranscription: {},
       outputAudioTranscription: {},
+      ...(canonicalSource !== 'auto' ? {
+        systemInstruction: {
+          parts: [{
+            text: `The primary spoken input audio language is ${sourceLabel} (${canonicalSource}). Prioritize recognizing speech in ${sourceLabel} accurately while translating into the configured target language.`
+          }]
+        }
+      } : {}),
       generationConfig: {
         responseModalities: ['AUDIO'],
         translationConfig: {

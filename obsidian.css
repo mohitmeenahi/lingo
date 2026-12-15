@@ -62,6 +62,11 @@
   --ob-pill: 24px;
   --ob-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ob-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --lingo-motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --lingo-hover: 140ms;
+  --lingo-press: 90ms;
+  --lingo-release: 160ms;
+  --lingo-focus: #57caff;
   --ob-font: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   --ob-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
@@ -168,55 +173,100 @@ p {
 }
 
 .ob-pill-glass {
+  position: relative;
+  overflow: hidden;
   background: var(--ob-glass-soft);
   border: 1px solid var(--ob-edge);
   border-radius: var(--ob-pill);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.17), 0 4px 12px rgba(2, 6, 15, 0.24);
-  transition: transform 120ms var(--ob-ease), border-color 120ms var(--ob-ease), background-color 120ms var(--ob-ease);
+  transition: transform var(--lingo-release) var(--lingo-motion-ease), border-color var(--lingo-hover) var(--lingo-motion-ease), background-color var(--lingo-hover) var(--lingo-motion-ease);
 }
 
-.ob-pill-glass:hover:not(:disabled) {
-  border-color: var(--ob-edge-strong);
-  background-color: rgba(154, 182, 224, 0.08);
+.ob-pill-glass::after,
+.ob-card-interactive::after,
+.ob-primary::after,
+.ob-circle-btn::after,
+.lingo-interactive::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    118px 86px at var(--pointer-x, 50%) var(--pointer-y, 0%),
+    rgba(116, 200, 255, 0.24),
+    rgba(87, 202, 255, 0.06) 48%,
+    transparent 74%
+  );
+  transition: opacity var(--lingo-hover) var(--lingo-motion-ease);
+  z-index: 1;
 }
 
-.ob-pill-glass:active:not(:disabled) {
-  transform: scale(0.98);
-  transition-duration: 90ms;
+.ob-primary::after {
+  background: radial-gradient(
+    140px 92px at var(--pointer-x, 50%) var(--pointer-y, 0%),
+    rgba(218, 240, 255, 0.28),
+    rgba(140, 212, 255, 0.08) 50%,
+    transparent 74%
+  );
 }
 
 .ob-card-interactive {
-  transition: transform 120ms var(--ob-ease), border-color 120ms var(--ob-ease), filter 120ms var(--ob-ease);
+  position: relative;
+  overflow: hidden;
+  transition: transform var(--lingo-release) var(--lingo-motion-ease), border-color var(--lingo-hover) var(--lingo-motion-ease), background-color var(--lingo-hover) var(--lingo-motion-ease);
 }
 
-.ob-card-interactive:hover:not(:disabled) {
-  transform: translate3d(0, -1px, 0);
-  border-color: var(--ob-edge-strong);
-  filter: brightness(1.05);
+@media (hover: hover) and (pointer: fine) {
+  .ob-pill-glass:hover:not(:disabled):not([aria-disabled="true"]),
+  .ob-card-interactive:hover:not(:disabled):not([aria-disabled="true"]),
+  .lingo-interactive:hover:not(:disabled):not([aria-disabled="true"]) {
+    border-color: rgba(120, 195, 255, 0.68);
+    background-color: rgba(132, 168, 224, 0.10);
+  }
+
+  .ob-pill-glass:hover:not(:disabled):not([aria-disabled="true"])::after,
+  .ob-card-interactive:hover:not(:disabled):not([aria-disabled="true"])::after,
+  .ob-primary:hover:not(:disabled):not([aria-disabled="true"])::after,
+  .ob-circle-btn:hover:not(:disabled):not([aria-disabled="true"])::after,
+  .lingo-interactive:hover:not(:disabled):not([aria-disabled="true"])::after {
+    opacity: 1;
+  }
+
+  .ob-card-interactive:hover:not(:disabled):not([aria-disabled="true"]) {
+    transform: translate3d(0, -1px, 0);
+  }
 }
 
-.ob-card-interactive:active:not(:disabled) {
+.ob-pill-glass:active:not(:disabled):not([aria-disabled="true"]),
+.ob-card-interactive:active:not(:disabled):not([aria-disabled="true"]),
+.lingo-interactive:active:not(:disabled):not([aria-disabled="true"]) {
   transform: scale(0.98);
-  transition-duration: 90ms;
+  transition-duration: var(--lingo-press);
 }
 
 /* Primary Electric Blue CTA Pill */
 .ob-primary {
+  position: relative;
+  overflow: hidden;
   background: var(--ob-primary);
   color: #ffffff;
   border: 1px solid rgba(110, 200, 255, 0.85);
   border-radius: var(--ob-pill);
   box-shadow: var(--ob-primary-shadow);
-  transition: transform 120ms var(--ob-ease), filter 120ms var(--ob-ease), opacity 140ms var(--ob-ease);
+  transition: transform var(--lingo-release) var(--lingo-motion-ease), border-color var(--lingo-hover) var(--lingo-motion-ease), opacity var(--lingo-hover) var(--lingo-motion-ease);
 }
 
-.ob-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+@media (hover: hover) and (pointer: fine) {
+  .ob-primary:hover:not(:disabled) {
+    border-color: rgba(170, 226, 255, 0.96);
+  }
 }
 
 .ob-primary:active:not(:disabled) {
   transform: scale(0.98);
-  transition-duration: 90ms;
+  transition-duration: var(--lingo-press);
 }
 
 .ob-primary:disabled {
@@ -353,6 +403,8 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
 }
 
 .ob-circle-btn {
+  position: relative;
+  overflow: hidden;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -363,17 +415,19 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   border: 1px solid var(--ob-edge);
   color: var(--ob-text);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.16);
-  transition: transform 120ms var(--ob-ease), border-color 120ms var(--ob-ease), background-color 120ms var(--ob-ease);
+  transition: transform var(--lingo-release) var(--lingo-motion-ease), border-color var(--lingo-hover) var(--lingo-motion-ease), background-color var(--lingo-hover) var(--lingo-motion-ease);
 }
 
-.ob-circle-btn:hover:not(:disabled) {
-  border-color: var(--ob-edge-strong);
-  background-color: rgba(154, 182, 224, 0.10);
+@media (hover: hover) and (pointer: fine) {
+  .ob-circle-btn:hover:not(:disabled) {
+    border-color: rgba(120, 195, 255, 0.68);
+    background-color: rgba(154, 182, 224, 0.12);
+  }
 }
 
 .ob-circle-btn:active:not(:disabled) {
   transform: scale(0.96);
-  transition-duration: 90ms;
+  transition-duration: var(--lingo-press);
 }
 
 .ob-circle-btn.is-playing {
@@ -469,5 +523,13 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
     animation-iteration-count: 1;
     transition-duration: 0.001ms;
     scroll-behavior: auto;
+  }
+
+  .ob-pill-glass::after,
+  .ob-card-interactive::after,
+  .ob-primary::after,
+  .ob-circle-btn::after,
+  .lingo-interactive::after {
+    background: rgba(100, 190, 255, 0.12);
   }
 }
