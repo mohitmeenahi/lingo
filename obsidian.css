@@ -1,0 +1,473 @@
+/* ==========================================================================
+   Lingo — Obsidian Liquid Glass Design System
+   Authoritative Tokens, Atmospheric Surfacing, Motion & Accessibility Rules
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Core Obsidian Palette */
+  --ob-ink: #080f1c;
+  --ob-navy: #101d30;
+  --ob-deep: #060b16;
+  --ob-surface: rgba(104, 129, 165, 0.13);
+  --ob-surface-elevated: rgba(132, 160, 202, 0.18);
+  --ob-edge: rgba(190, 211, 244, 0.28);
+  --ob-edge-strong: rgba(195, 220, 255, 0.44);
+  --ob-text: #f4f7ff;
+  --ob-muted: #9eb0ca;
+  --ob-subtle: #788ba8;
+
+  /* Semantic & Illumination Accents */
+  --ob-blue: #0860ff;
+  --ob-cyan: #57caff;
+  --ob-green: #43e5a0;
+  --ob-amber: #ffc66b;
+  --ob-red: #ff8294;
+
+  /* Layered Liquid Glass Surfaces */
+  --ob-glass: linear-gradient(
+    148deg,
+    rgba(162, 188, 226, 0.18) 0%,
+    rgba(23, 37, 58, 0.62) 48%,
+    rgba(64, 88, 124, 0.20) 100%
+  );
+  --ob-glass-soft: linear-gradient(
+    155deg,
+    rgba(148, 174, 214, 0.13) 0%,
+    rgba(18, 30, 48, 0.56) 54%,
+    rgba(48, 68, 102, 0.16) 100%
+  );
+  --ob-glass-well: linear-gradient(
+    180deg,
+    rgba(8, 14, 26, 0.68) 0%,
+    rgba(14, 24, 42, 0.48) 100%
+  );
+  --ob-glass-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.20),
+    inset 0 -1px 0 rgba(4, 9, 18, 0.35),
+    0 6px 18px rgba(2, 6, 15, 0.34);
+
+  /* Electric Blue Primary Pill */
+  --ob-primary: linear-gradient(180deg, #3b90ff 0%, #0a5ef2 54%, #0645c8 100%);
+  --ob-primary-shadow:
+    inset 0 1px 2px rgba(176, 220, 255, 0.68),
+    inset 0 -1px 2px rgba(4, 34, 118, 0.55),
+    0 0 18px rgba(8, 96, 255, 0.45),
+    0 6px 16px rgba(4, 24, 72, 0.45);
+
+  /* Radii & Motion Curves */
+  --ob-radius: 14px;
+  --ob-radius-sm: 11px;
+  --ob-pill: 24px;
+  --ob-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ob-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ob-font: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --ob-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  color-scheme: dark;
+  color: var(--ob-text);
+  font-family: var(--ob-font);
+  font-size: 13px;
+  line-height: 1.42;
+  -webkit-font-smoothing: antialiased;
+  background-color: var(--ob-ink);
+}
+
+/* Cosmic Obsidian Atmosphere (internal layered beam matching 00-master.webp) */
+.ob-backdrop {
+  background:
+    radial-gradient(280px 210px at 66% -4%, rgba(28, 108, 255, 0.34) 0%, rgba(16, 68, 178, 0.14) 48%, transparent 74%),
+    radial-gradient(240px 260px at 96% 42%, rgba(36, 112, 238, 0.18) 0%, transparent 70%),
+    radial-gradient(260px 260px at 14% 72%, rgba(22, 74, 168, 0.20) 0%, transparent 72%),
+    radial-gradient(240px 120px at 32% 100%, rgba(22, 92, 255, 0.18) 0%, transparent 72%),
+    linear-gradient(168deg, #0b1526 0%, #080f1c 52%, #0a1425 100%);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+  cursor: not-allowed;
+}
+
+select,
+option {
+  background-color: #0e192b;
+  color: var(--ob-text);
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+:where(button, a, input, select, summary, [tabindex], [role="switch"], [role="tab"]):focus-visible {
+  outline: 2px solid var(--ob-cyan);
+  outline-offset: 2px;
+}
+
+/* Liquid Glass Containers */
+.ob-glass {
+  background: var(--ob-glass);
+  border: 1px solid var(--ob-edge);
+  border-radius: var(--ob-radius);
+  box-shadow: var(--ob-glass-shadow);
+  backdrop-filter: blur(14px);
+}
+
+.ob-glass-soft {
+  background: var(--ob-glass-soft);
+  border: 1px solid rgba(190, 211, 244, 0.20);
+  border-radius: var(--ob-radius);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14), 0 4px 12px rgba(2, 6, 15, 0.25);
+}
+
+.ob-pill-glass {
+  background: var(--ob-glass-soft);
+  border: 1px solid var(--ob-edge);
+  border-radius: var(--ob-pill);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.17), 0 4px 12px rgba(2, 6, 15, 0.24);
+  transition: transform 120ms var(--ob-ease), border-color 120ms var(--ob-ease), background-color 120ms var(--ob-ease);
+}
+
+.ob-pill-glass:hover:not(:disabled) {
+  border-color: var(--ob-edge-strong);
+  background-color: rgba(154, 182, 224, 0.08);
+}
+
+.ob-pill-glass:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 90ms;
+}
+
+.ob-card-interactive {
+  transition: transform 120ms var(--ob-ease), border-color 120ms var(--ob-ease), filter 120ms var(--ob-ease);
+}
+
+.ob-card-interactive:hover:not(:disabled) {
+  transform: translate3d(0, -1px, 0);
+  border-color: var(--ob-edge-strong);
+  filter: brightness(1.05);
+}
+
+.ob-card-interactive:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 90ms;
+}
+
+/* Primary Electric Blue CTA Pill */
+.ob-primary {
+  background: var(--ob-primary);
+  color: #ffffff;
+  border: 1px solid rgba(110, 200, 255, 0.85);
+  border-radius: var(--ob-pill);
+  box-shadow: var(--ob-primary-shadow);
+  transition: transform 120ms var(--ob-ease), filter 120ms var(--ob-ease), opacity 140ms var(--ob-ease);
+}
+
+.ob-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.ob-primary:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 90ms;
+}
+
+.ob-primary:disabled {
+  opacity: 0.48;
+  box-shadow: none;
+  filter: none;
+}
+
+.ob-primary.is-stop {
+  background: linear-gradient(180deg, #ff6c7e 0%, #e1264b 54%, #9c1230 100%);
+  border-color: rgba(255, 166, 182, 0.72);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 220, 226, 0.48),
+    0 0 18px rgba(225, 38, 75, 0.36),
+    0 6px 14px rgba(18, 6, 14, 0.42);
+}
+
+/* Tactile Obsidian Liquid Glass Switch (matches 00-master.webp) */
+.ob-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(144, 168, 204, 0.22);
+  border: 1px solid rgba(190, 211, 244, 0.28);
+  box-shadow: inset 0 1px 3px rgba(4, 8, 18, 0.55);
+  cursor: pointer;
+  transition: background-color 120ms var(--ob-ease), border-color 120ms var(--ob-ease);
+}
+
+.ob-switch-thumb,
+input[type="checkbox"].ob-switch::after {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff 0%, #dce6f7 100%);
+  box-shadow: 0 1px 3px rgba(3, 7, 16, 0.55);
+  transform: translate3d(0, 0, 0);
+  transition: transform 160ms var(--ob-ease);
+}
+
+.ob-switch.on,
+.ob-switch[aria-checked="true"],
+input[type="checkbox"].ob-switch:checked {
+  background: linear-gradient(180deg, #2d87ff 0%, #0860ff 100%);
+  border-color: rgba(115, 204, 255, 0.85);
+  box-shadow: inset 0 1px 1px rgba(176, 220, 255, 0.42), 0 0 10px rgba(8, 96, 255, 0.42);
+}
+
+.ob-switch.on .ob-switch-thumb,
+.ob-switch[aria-checked="true"] .ob-switch-thumb,
+input[type="checkbox"].ob-switch:checked::after {
+  transform: translate3d(16px, 0, 0);
+}
+
+.ob-switch:disabled,
+input[type="checkbox"].ob-switch:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+/* Hydrating suppression so toggles don't animate initial load */
+.no-hydration-anim .ob-switch,
+.no-hydration-anim .ob-switch-thumb,
+.no-hydration-anim input[type="checkbox"].ob-switch::after,
+.no-hydration-anim .dock-indicator {
+  transition: none;
+}
+
+/* Precision Range Sliders (zero lift on hover; live value halo on thumb) */
+input[type="range"].ob-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--ob-blue) 0%,
+    var(--ob-cyan) var(--fill, 50%),
+    rgba(160, 186, 224, 0.22) var(--fill, 50%),
+    rgba(160, 186, 224, 0.22) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].ob-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff 0%, #d9e6fa 100%);
+  border: 1.5px solid rgba(105, 200, 255, 0.9);
+  box-shadow: 0 2px 6px rgba(3, 8, 20, 0.65);
+  transition: transform 120ms var(--ob-ease), box-shadow 120ms var(--ob-ease);
+}
+
+input[type="range"].ob-range:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 4px rgba(87, 202, 255, 0.20), 0 2px 6px rgba(3, 8, 20, 0.65);
+}
+
+input[type="range"].ob-range:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.4);
+}
+
+input[type="range"].ob-range:disabled::-webkit-slider-thumb {
+  transform: none;
+  box-shadow: none;
+}
+
+/* Icon Slot & Circular Icon Buttons */
+.ob-icon-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: linear-gradient(160deg, rgba(166, 194, 232, 0.16), rgba(22, 36, 58, 0.62));
+  border: 1px solid rgba(190, 211, 244, 0.22);
+  color: var(--ob-text);
+}
+
+.ob-circle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: var(--ob-glass-soft);
+  border: 1px solid var(--ob-edge);
+  color: var(--ob-text);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.16);
+  transition: transform 120ms var(--ob-ease), border-color 120ms var(--ob-ease), background-color 120ms var(--ob-ease);
+}
+
+.ob-circle-btn:hover:not(:disabled) {
+  border-color: var(--ob-edge-strong);
+  background-color: rgba(154, 182, 224, 0.10);
+}
+
+.ob-circle-btn:active:not(:disabled) {
+  transform: scale(0.96);
+  transition-duration: 90ms;
+}
+
+.ob-circle-btn.is-playing {
+  background: var(--ob-primary);
+  border-color: var(--ob-cyan);
+  box-shadow: 0 0 12px rgba(8, 96, 255, 0.5);
+}
+
+/* Semantic Status Badges (Green/Amber/Red paired cleanly with text) */
+.ob-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #6b7d98;
+}
+
+.ob-status-dot.ready,
+.ob-status-dot.active,
+.ob-status-dot.connected {
+  background: var(--ob-green);
+  box-shadow: 0 0 7px rgba(67, 229, 160, 0.72);
+}
+
+.ob-status-dot.connecting {
+  background: var(--ob-amber);
+  box-shadow: 0 0 7px rgba(255, 198, 107, 0.72);
+}
+
+.ob-status-dot.error {
+  background: var(--ob-red);
+  box-shadow: 0 0 7px rgba(255, 130, 148, 0.72);
+}
+
+/* Compositor Keyframes Only (Transform & Opacity) */
+@keyframes ob-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ob-pulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes ob-route-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes ob-toast-in {
+  from { opacity: 0; transform: translate3d(-50%, 6px, 0); }
+  to { opacity: 1; transform: translate3d(-50%, 0, 0); }
+}
+
+@keyframes ob-modal-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.ob-spin {
+  animation: ob-spin 900ms linear infinite;
+}
+
+.ob-status-dot.active-pulse {
+  animation: ob-pulse 2s var(--ob-ease) infinite;
+}
+
+/* Accessibility: Reduced Motion & High Contrast / Forced Colors */
+@media (forced-colors: active) {
+  .ob-glass,
+  .ob-glass-soft,
+  .ob-pill-glass,
+  .ob-primary,
+  .ob-switch,
+  .ob-circle-btn {
+    border: 1px solid CanvasText;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --ob-edge: rgba(215, 232, 255, 0.56);
+    --ob-muted: #d6e2f4;
+    --ob-subtle: #b6c8e4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.001ms;
+    scroll-behavior: auto;
+  }
+}

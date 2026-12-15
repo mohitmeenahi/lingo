@@ -1,4 +1,25 @@
-/* Lingo Options — Dark Anodized Skeuomorphic Studio Settings */
+/* Lingo Options — Obsidian Liquid Glass Studio Settings */
+:root {
+  --sk-bg: var(--ob-ink);
+  --sk-ink: var(--ob-text);
+  --sk-ink-2: var(--ob-muted);
+  --sk-ink-3: var(--ob-subtle);
+  --sk-font: var(--ob-font);
+  --sk-mono: var(--ob-mono);
+  --sk-ease: var(--ob-ease);
+  --sk-green: var(--ob-green);
+  --sk-red: var(--ob-red);
+  --sk-focus: var(--ob-cyan);
+  --sk-key-top: rgba(132, 160, 202, 0.24);
+  --sk-key-bot: rgba(20, 34, 58, 0.68);
+  --sk-key-edge: var(--ob-edge);
+  --sk-well: rgba(10, 18, 34, 0.62);
+  --sk-deboss: none;
+  --sk-depth-recessed: inset 0 1px 1px rgba(255, 255, 255, 0.12), 0 4px 12px rgba(2, 6, 15, 0.25);
+  --sk-depth-raised: inset 0 1px 1px rgba(255, 255, 255, 0.18), 0 4px 12px rgba(2, 6, 15, 0.28);
+  --sk-depth-pressed: inset 0 1px 3px rgba(2, 6, 15, 0.65);
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -9,18 +30,15 @@
 
 html {
   scroll-behavior: smooth;
-  background-color: var(--sk-bg);
-  color: var(--sk-ink);
-  font-family: var(--sk-font);
+  background-color: var(--ob-ink);
+  color: var(--ob-text);
+  font-family: var(--ob-font);
 }
 
 body {
   margin: 0;
   min-height: 100vh;
-  background:
-    var(--sk-grain),
-    linear-gradient(180deg, #17191e 0%, #0e1014 100%);
-  color: var(--sk-ink);
+  color: var(--ob-text);
 }
 
 button, input, select {
@@ -56,14 +74,13 @@ button {
 .brand-mark {
   width: 38px;
   height: 38px;
-  border-radius: 50%;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   overflow: hidden;
-  padding: 1px;
-  background: linear-gradient(180deg, #323742, #181b21);
-  border: 1px solid #07090d;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 5px rgba(0, 0, 0, 0.55);
+  padding: 4px;
+  background: var(--ob-glass-soft);
+  border: 1px solid var(--ob-edge);
 }
 
 .brand-mark img {
@@ -476,8 +493,8 @@ select {
   width: 100%;
 }
 
-.consent-row .sk-switch,
-.remember-key .sk-switch {
+.consent-row .ob-switch,
+.remember-key .ob-switch {
   margin-top: 2px;
 }
 

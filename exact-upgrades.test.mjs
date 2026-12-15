@@ -457,23 +457,21 @@ test('background credential readers use apiKey/groqApiKey consistently and offsc
   assert.equal(/\bmuxGateTimer\b/.test(runBody), false);
 });
 
-test('Skeuomorphic hardware module, chunk timeline, and dismiss controls are wired across extension UI pages', () => {
+test('Obsidian Liquid Glass design system, chunk timeline, and dismiss controls are wired across extension UI pages', () => {
   for (const page of ['popup.html', 'session.html', 'options.html']) {
     const html = readFileSync(new URL(`./${page}`, import.meta.url), 'utf8');
-    assert.match(html, /skeuomorphic\.css/);
-    assert.match(html, /skeuomorphic\.js/);
-    assert.match(html, /data-bevel/);
-    assert.doesNotMatch(html, /liquid-glass/);
+    assert.match(html, /obsidian\.css/);
+    assert.match(html, /ob-glass/);
+    assert.doesNotMatch(html, /skeuomorphic/);
   }
   const sessionHtml = readFileSync(new URL('./session.html', import.meta.url), 'utf8');
   assert.match(sessionHtml, /id="chunksPanel"/);
   assert.match(sessionHtml, /id="chunkGrid"/);
   assert.match(sessionHtml, /id="actionBannerDismiss"/);
   const popupHtml = readFileSync(new URL('./popup.html', import.meta.url), 'utf8');
-  assert.match(popupHtml, /id="dismissExactUnlock"/);
-  assert.match(popupHtml, /id="exactPrepToggle"/);
+  assert.match(popupHtml, /id="homeAlertDismiss"/);
+  assert.match(popupHtml, /id="homeExactSwitch"/);
   assert.match(popupHtml, /id="exactInfoBtn"/);
-  assert.doesNotMatch(popupHtml, /id="sourceLangMode"/);
   assert.doesNotMatch(popupHtml, /id="customizeView"/);
   assert.match(sessionHtml, /id="sessionExactToggle"/);
 });
@@ -627,19 +625,17 @@ test('VOICE_CATALOG exposes 41 grouped voices, English caption presets, and Popu
   assert.equal(core.CAPTION_PRESETS.some((p) => /Safed|Peela|Halka|Bada|Bina/i.test(p.name)), false);
 
   const popupHtml = readFileSync(new URL('./popup.html', import.meta.url), 'utf8');
-  assert.doesNotMatch(popupHtml, /id="voiceCard"/);
-  assert.doesNotMatch(popupHtml, /id="sceneStrip"/);
-  const popupJs = readFileSync(new URL('./popup.js', import.meta.url), 'utf8');
-  assert.ok(/assets\/preview\.mp4/.test(popupHtml) || /assets\/preview\.mp4/.test(popupJs));
-  assert.match(popupJs, /id = 'inlineVoiceSelect'/);
-  assert.match(popupJs, /id = 'inlineVoicePlay'/);
-  assert.match(popupJs, /Auto → /);
-  assert.doesNotMatch(popupHtml, /id="quickRow"/);
-  assert.doesNotMatch(popupHtml, /id="quickSetupButton"/);
-  assert.match(popupHtml, /id="voiceCardError"/);
-  assert.match(popupJs, /pcmBase64ToWavUrl/);
-  assert.match(popupJs, /getCachedVoiceSample/);
-  assert.match(popupJs, /Hello!/);
+  assert.match(popupHtml, /assets\/look-clean\.jpg/);
+  const adapterJs = readFileSync(new URL('./engine-adapter.mjs', import.meta.url), 'utf8');
+  const studioJs = readFileSync(new URL('./studio-controller.mjs', import.meta.url), 'utf8');
+  assert.match(popupHtml, /assets\/preview\.mp4/);
+  assert.match(popupHtml, /id="homeVoiceBtn"/);
+  assert.match(popupHtml, /id="homeVoiceSampleBtn"/);
+  assert.match(popupHtml, /id="sourceLangLabel">Auto-detect</);
+  assert.match(popupHtml, /id="homeVoiceMsg"/);
+  assert.match(adapterJs, /pcmBase64ToWavUrl/);
+  assert.match(adapterJs, /getCachedVoiceSample/);
+  assert.match(studioJs, /Hello! Subtitle preview/);
 
   const popupCss = readFileSync(new URL('./popup.css', import.meta.url), 'utf8');
   assert.doesNotMatch(popupCss, /#070910/);
@@ -878,15 +874,16 @@ test('timing supports -5s early, AI auto-sync normalizes, and IndexedDB cache ca
   assert.equal(exactEngine.MAX_CACHE_FILES, 1000);
 
   const popupHtml = readFileSync(new URL('./popup.html', import.meta.url), 'utf8');
-  assert.match(popupHtml, /id="autoSync"/);
-  assert.match(popupHtml, /id="delayMs" min="-5000" max="5000"/);
+  assert.match(popupHtml, /id="sesAutoSyncSwitch"/);
+  assert.match(popupHtml, /id="setAutoSyncSwitch"/);
+  assert.match(popupHtml, /id="sesDelaySlider" min="-5000" max="5000"/);
+  assert.match(popupHtml, /id="setDelaySlider" min="-5000" max="5000"/);
   assert.doesNotMatch(popupHtml, new RegExp('id="' + 'mode' + 'Segmented"'));
   assert.doesNotMatch(popupHtml, new RegExp('data-mode="' + 'synchro' + 'nized"'));
-  assert.match(popupHtml, /id="languagePill"/);
-  assert.match(popupHtml, /id="sourceModeBadge">Auto</);
-  assert.match(popupHtml, /id="settingsView"/);
-  assert.match(popupHtml, /id="exactInfoPop"/);
-  assert.doesNotMatch(popupHtml, /id="langRestoreSlot"/);
+  assert.match(popupHtml, /id="targetLangBtn"/);
+  assert.match(popupHtml, /id="sourceLangLabel">Auto-detect</);
+  assert.match(popupHtml, /id="viewSettings"/);
+  assert.match(popupHtml, /id="exactTooltip"/);
   assert.equal(core.normalizeSettings({sourceLanguageLabel: 'automatic'}).sourceLanguageLabel, 'automatic');
   assert.equal(core.normalizeSettings({}).sourceLanguageLabel, 'auto');
 });

@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="icons/icon32.png" type="image/png">
-  <link rel="stylesheet" href="skeuomorphic.css">
+  <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="options.css">
   <title>Lingo · Settings</title>
 </head>
-<body>
-  <header class="topbar sk-panel" data-bevel>
+<body class="ob-backdrop">
+  <header class="topbar ob-glass">
     <a class="brand" href="popup.html">
-      <span class="brand-mark"><img src="assets/lingo-logo.png" alt=""></span>
+      <span class="brand-mark"><img src="assets/logo.svg" alt=""></span>
       <span><b>Lingo</b><small>Extension settings</small></span>
     </a>
     <div class="top-actions">
@@ -35,7 +35,7 @@
     </div>
 
     <div class="settings-layout">
-      <nav class="section-nav sk-panel" aria-label="Settings sections" data-bevel>
+      <nav class="section-nav ob-glass" aria-label="Settings sections">
         <a href="#connection">Connection</a>
         <a href="#output">Output</a>
         <a href="#captions">Captions</a>
@@ -45,7 +45,7 @@
       </nav>
 
       <div class="settings-stack">
-        <section id="connection" class="settings-card sk-panel" data-bevel>
+        <section id="connection" class="settings-card ob-glass">
           <div class="card-heading">
             <span class="card-icon tabular-nums">01</span>
             <div>
@@ -64,7 +64,7 @@
               <small id="keyStatus"></small>
             </label>
             <label class="switch-row remember-key">
-              <input id="rememberGeminiKey" type="checkbox" class="sk-switch" checked aria-describedby="rememberGeminiHelp">
+              <input id="rememberGeminiKey" type="checkbox" class="ob-switch" checked aria-describedby="rememberGeminiHelp">
               <span>
                 <b>Remember Gemini key on this device</b>
                 <small id="rememberGeminiHelp">Stored locally in this browser profile (not encrypted). Leave off on shared devices.</small>
@@ -83,7 +83,7 @@
               <small id="groqKeyStatus"></small>
             </label>
             <label class="switch-row remember-key">
-              <input id="rememberGroqKey" type="checkbox" class="sk-switch" checked aria-describedby="rememberGroqHelp">
+              <input id="rememberGroqKey" type="checkbox" class="ob-switch" checked aria-describedby="rememberGroqHelp">
               <span>
                 <b>Remember Groq key on this device</b>
                 <small id="rememberGroqHelp">Stored locally in this browser profile. Leave off on shared devices.</small>
@@ -97,7 +97,7 @@
           </div>
         </section>
 
-        <section id="output" class="settings-card sk-panel" data-bevel>
+        <section id="output" class="settings-card ob-glass">
           <div class="card-heading">
             <span class="card-icon tabular-nums">02</span>
             <div>
@@ -107,19 +107,19 @@
           </div>
           <div class="channel-grid">
             <label class="channel-option">
-              <input id="pageOriginalAudioEnabled" type="checkbox" class="sk-switch" checked>
+              <input id="pageOriginalAudioEnabled" type="checkbox" class="ob-switch" checked>
               <span><b>Original audio</b><small>Real audio from the video or tab</small></span>
             </label>
             <label class="channel-option">
-              <input id="pageDubAudioEnabled" type="checkbox" class="sk-switch">
+              <input id="pageDubAudioEnabled" type="checkbox" class="ob-switch">
               <span><b>Dubbed audio</b><small>Translated speech narration</small></span>
             </label>
             <label class="channel-option">
-              <input id="pageSourceSubtitlesEnabled" type="checkbox" class="sk-switch">
+              <input id="pageSourceSubtitlesEnabled" type="checkbox" class="ob-switch">
               <span><b>Original captions</b><small>Transcript in the spoken language</small></span>
             </label>
             <label class="channel-option">
-              <input id="pageTranslatedSubtitlesEnabled" type="checkbox" class="sk-switch" checked>
+              <input id="pageTranslatedSubtitlesEnabled" type="checkbox" class="ob-switch" checked>
               <span><b>Output captions</b><small>Translated captions in your target language</small></span>
             </label>
           </div>
@@ -136,7 +136,7 @@
           </div>
 
           <label class="switch-row">
-            <input id="pageAutoDuck" type="checkbox" class="sk-switch" checked>
+            <input id="pageAutoDuck" type="checkbox" class="ob-switch" checked>
             <span><b>Smart original-audio ducking</b><small>Automatically lowers original audio while dubbed speech plays.</small></span>
           </label>
 
@@ -169,12 +169,12 @@
           </div>
 
           <label class="switch-row">
-            <input id="recording" type="checkbox" class="sk-switch">
+            <input id="recording" type="checkbox" class="ob-switch">
             <span><b>Save four outputs</b><small>Export original &amp; dubbed WAV + original &amp; output SRT files to Downloads when a session stops.</small></span>
           </label>
         </section>
 
-        <section id="captions" class="settings-card sk-panel" data-bevel>
+        <section id="captions" class="settings-card ob-glass">
           <div class="card-heading">
             <span class="card-icon tabular-nums">03</span>
             <div>
@@ -203,16 +203,16 @@
             </div>
           </div>
           <label class="switch-row">
-            <input id="autoSync" type="checkbox" class="sk-switch" checked>
+            <input id="autoSync" type="checkbox" class="ob-switch" checked>
             <span><b>AI auto-sync</b><small>Continuously aligns caption timing to spoken audio (0.75s early in Exact mode; exact timestamps in exported SRT).</small></span>
           </label>
           <label class="switch-row">
-            <input id="exactPrepEnabled" type="checkbox" class="sk-switch" checked>
+            <input id="exactPrepEnabled" type="checkbox" class="ob-switch" checked>
             <span><b>Background Exact audio preparation</b><small>Automatically downloads audio-only chunks ahead of playback for zero-delay synced captions and instant rewind.</small></span>
           </label>
         </section>
 
-        <section id="privacy" class="settings-card privacy-card sk-panel" data-bevel>
+        <section id="privacy" class="settings-card privacy-card ob-glass">
           <div class="card-heading">
             <span class="card-icon tabular-nums">04</span>
             <div>
@@ -222,14 +222,14 @@
           </div>
           <div class="consent-stack">
             <label class="consent-row">
-              <input id="dataConsent" type="checkbox" class="sk-switch">
+              <input id="dataConsent" type="checkbox" class="ob-switch">
               <span>
                 <b>I allow audio from my selected tab to be sent to Google Gemini</b>
                 <small>Processing starts only after you press Start. Video bytes are never retained or uploaded.</small>
               </span>
             </label>
             <label class="consent-row">
-              <input id="groqAudioConsent" type="checkbox" class="sk-switch">
+              <input id="groqAudioConsent" type="checkbox" class="ob-switch">
               <span>
                 <b>I allow short audio windows to be sent to Groq Whisper</b>
                 <small>Used only to transcribe downloaded audio chunks and return word timestamps; text then goes to Google Gemini for translation.</small>
@@ -243,7 +243,7 @@
           </div>
         </section>
 
-        <section id="companion" class="settings-card sk-panel" data-bevel>
+        <section id="companion" class="settings-card ob-glass">
           <div class="card-heading">
             <span class="card-icon tabular-nums">05</span>
             <div>
@@ -263,7 +263,7 @@
           </div>
         </section>
 
-        <section id="about" class="settings-card sk-panel" data-bevel>
+        <section id="about" class="settings-card ob-glass">
           <div class="card-heading">
             <span class="card-icon tabular-nums">06</span>
             <div>
@@ -282,7 +282,6 @@
       </div>
     </div>
   </main>
-  <script src="skeuomorphic.js"></script>
   <script type="module" src="options.js"></script>
 </body>
 </html>

@@ -38,7 +38,7 @@ test('popup, options, and session UI contain English-only copy and zero legacy n
   assert.equal(/id=["']localeToggle["']/.test(optionsHtml), false, '#localeToggle must be removed');
 });
 
-test('UI uses generic Output/Original labels, Output-only default, inline SVGs, horizontal swipe presets, and data-bevel chrome', async () => {
+test('UI uses Obsidian Liquid Glass, generic Original/Translated labels, inline SVGs, 4-route dock, and auto-sync timing lock', async () => {
   const core = await import('./core.mjs');
   assert.equal(core.DEFAULT_OUTPUT_MIX.sourceSubtitlesEnabled, false);
   assert.equal(core.DEFAULT_OUTPUT_MIX.translatedSubtitlesEnabled, true);
@@ -49,53 +49,57 @@ test('UI uses generic Output/Original labels, Output-only default, inline SVGs, 
   const sessionHtml = read('session.html');
   const optionsJs = read('options.js');
   const popupJs = read('popup.js');
+  const engineAdapter = read('engine-adapter.mjs');
+  const studioJs = read('studio-controller.mjs');
+  const sessionCtrlJs = read('session-controller.mjs');
 
-  // Generic Output/Original labels, no Output-only/Original+Output toggle pill, no Expand links
-  assert.doesNotMatch(popupHtml, /id="langSegmented"/);
-  assert.doesNotMatch(popupHtml, /id="openFullOptions"/);
-  assert.doesNotMatch(popupHtml, /id="openSessionTab"/);
-  assert.match(popupJs, /'Original captions'/);
-  assert.match(popupJs, /'Output captions'/);
+  assert.match(popupHtml, /obsidian\.css/);
+  assert.match(popupHtml, /id="viewHome"/);
+  assert.match(popupHtml, /id="viewSession"/);
+  assert.match(popupHtml, /id="viewStudio"/);
+  assert.match(popupHtml, /id="viewSettings"/);
+  assert.match(popupHtml, /id="bottomDock"/);
+  assert.match(popupHtml, /id="homeExactSwitch"/);
+  assert.match(popupHtml, /id="exactInfoBtn"/);
+  assert.match(popupHtml, /id="exactTooltip"/);
+  assert.match(popupHtml, /id="homeVoiceBtn"/);
+  assert.match(popupHtml, /id="homeVoiceSampleBtn"/);
+  assert.match(popupHtml, /Original captions/);
+  assert.match(popupHtml, /Translated captions/);
   assert.equal(/Source subtitles|Translated subtitles/i.test(optionsHtml), false);
   assert.equal(/Source subtitles|Translated subtitles/i.test(optionsJs), false);
 
-  // Caption style + position live inline, horizontal right-swipe presets with real video clips, Exact info popup
-  assert.doesNotMatch(popupHtml, /id="customizeView"/);
-  assert.doesNotMatch(popupHtml, /id="customizeButton"/);
-  assert.match(popupHtml, /id="sessionView"/);
-  assert.match(popupHtml, /id="exactInfoBtn"/);
-  assert.match(popupHtml, /id="exactInfoPop"/);
-  assert.match(popupHtml, /id="inOriginalVol"/);
-  assert.match(popupHtml, /id="sChunkGrid"/);
-  assert.match(popupCss, /\.presets\s*\{[^}]*display:\s*flex[^}]*overflow-x:\s*auto/s);
-  assert.match(popupCss, /\.primary-button\.stopping:hover:not\(:disabled\)/);
-  assert.match(popupJs, /Hello, my name is Mohit/);
-  assert.match(popupJs, /Hello, my name is Devesh/);
-  assert.match(popupJs, /PRESET_VIDEO_CLIPS/);
-  assert.match(popupJs, /delayEl\.disabled\s*=\s*on/);
+  assert.match(popupCss, /\.ob-dock\b/);
+  assert.match(popupCss, /\.playback-grid\b/);
+  assert.match(studioJs, /HOME_FEATURED/);
+  assert.match(studioJs, /Hello! Subtitle preview/);
+  assert.match(sessionCtrlJs, /delaySlider\.disabled\s*=\s*autoOn/);
+  assert.match(engineAdapter, /requestVoiceAudition/);
+  assert.match(popupJs, /openLangPicker/);
 
-  // Zero removed sync UI elements
+  // Zero removed sync or old skeuomorphic UI elements
   assert.equal(new RegExp('id=["\']' + 'perfection' + 'Button["\']').test(popupHtml), false);
   assert.equal(new RegExp('id=["\']' + 'mode' + 'Segmented["\']').test(popupHtml), false);
   assert.equal(/id=["']bufferChips["']/.test(popupHtml), false);
   assert.equal(/id=["'](?:sync|syncBufferSeconds|bufferChips|syncCaptionEngine|syncAutoCheck)["']/.test(optionsHtml), false);
+  assert.doesNotMatch(popupHtml, /skeuomorphic/);
 
-  // Inline SVGs instead of raw action emojis, and data-bevel on physical panels
+  // Inline SVGs / logo instead of raw action emojis, Obsidian glass classes on cards
   const rawActionEmojis = /[▶■⚡↺]/;
-  for (const [name, html] of [['popup.html', popupHtml], ['options.html', optionsHtml], ['session.html', sessionHtml]]) {
+  for (const [name, html] of [['popup.html', popupHtml], ['options.html', optionsHtml], ['session.html', sessionHtml], ['exact-guide.html', read('exact-guide.html')]]) {
     assert.equal(rawActionEmojis.test(html), false, `Raw action emoji found in ${name}`);
-    assert.match(html, /<svg\b/, `Expected inline SVG icon(s) in ${name}`);
-    assert.match(html, /data-bevel/, `Expected data-bevel attribute in ${name}`);
+    assert.match(html, /ob-glass/, `Expected .ob-glass surfaces in ${name}`);
   }
+  assert.match(read('icons.mjs'), /<svg\b/);
 });
 
-test('CSS audit: zero transition:all, zero layout/paint keyframes, zero !important bloat, .sk-switch & reduced-motion/forced-colors rules', () => {
-  const files = ['skeuomorphic.css', 'popup.css', 'options.css', 'session.css'];
-  const skCss = read('skeuomorphic.css');
+test('CSS audit: zero transition:all, zero layout/paint keyframes, zero !important bloat, .ob-switch & reduced-motion/forced-colors rules', () => {
+  const files = ['obsidian.css', 'popup.css', 'options.css', 'session.css'];
+  const obCss = read('obsidian.css');
 
-  assert.match(skCss, /\.sk-switch\b/, '.sk-switch toggle style must exist in skeuomorphic.css');
-  assert.match(skCss, /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/);
-  assert.match(skCss, /@media\s*\(\s*forced-colors\s*:\s*active\s*\)/);
+  assert.match(obCss, /\.ob-switch\b/, '.ob-switch toggle style must exist in obsidian.css');
+  assert.match(obCss, /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/);
+  assert.match(obCss, /@media\s*\(\s*forced-colors\s*:\s*active\s*\)/);
 
   const forbiddenKeyframeProps = /\b(?:width|height|left|top|box-shadow|background-position)\s*:/i;
   for (const file of files) {
@@ -113,7 +117,7 @@ test('CSS audit: zero transition:all, zero layout/paint keyframes, zero !importa
     }
   }
 
-  for (const file of ['popup.css', 'options.css']) {
+  for (const file of files) {
     const noComments = read(file).replace(/\/\*[\s\S]*?\*\//g, '');
     assert.equal(/!important\b/i.test(noComments), false, `!important bloat found in ${file}`);
   }

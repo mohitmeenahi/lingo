@@ -1,476 +1,989 @@
-<!doctype html>
-<html lang="en" dir="ltr">
+<!DOCTYPE html>
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <link rel="icon" href="icons/icon32.png" type="image/png">
-  <link rel="stylesheet" href="skeuomorphic.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lingo — Obsidian Liquid Glass</title>
+  <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="popup.css">
-  <title>Lingo</title>
 </head>
-<body>
-  <div class="chassis">
-    <header class="topbar sk-panel" data-bevel>
-      <div class="brand">
-        <span class="brand-mark"><img src="assets/lingo-logo.png" alt="Lingo logo"></span>
-        <div class="brand-copy">
-          <b>Lingo</b>
-          <small>Studio Subtitles</small>
-        </div>
-      </div>
-      <div class="top-actions">
-        <button id="sessionButton" class="key-pill sk-key" type="button" aria-label="Session dashboard" title="Toggle live Session dashboard">
-          <i class="sk-led" id="sessionLed" aria-hidden="true"></i>
-          <span id="sessionPillText">Session</span>
-        </button>
-        <button id="settingsButton" class="key-icon sk-key" type="button" aria-label="Settings" title="Toggle Settings">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
-        </button>
-      </div>
-    </header>
+<body class="ob-backdrop no-hydration-anim">
+  <div class="popup-shell" id="popupShell">
+    <!-- Main Single Vertical Scroll Viewport (Home / Session / Studio / Settings) -->
+    <main class="popup-scroll" id="popupMain">
 
-    <main id="mainView" class="deck-flow">
-      <!-- Status & Auto/Target Language Meter + Exact Hardware Switch -->
-      <section class="status-meter sk-well" aria-live="polite">
-        <div class="status-readout">
-          <span id="statusDot" class="status-dot sk-led"></span>
-          <b id="statusText">Ready</b>
-        </div>
+      <!-- ================= ROUTE: HOME ================= -->
+      <section class="route-view" id="viewHome" aria-label="Home">
+        <!-- Brand Header & Live Status -->
+        <header class="home-header">
+          <div class="brand-lockup">
+            <img class="brand-logo" src="assets/logo.svg" alt="Lingo logo" width="32" height="32">
+            <div class="brand-text">
+              <h1 class="brand-title">Lingo</h1>
+              <p class="brand-subtitle">AI-powered translation</p>
+            </div>
+          </div>
+          <div class="header-right">
+            <span class="status-pill ob-glass-soft" id="homeStatusPill" aria-live="polite">
+              <span class="ob-status-dot ready" id="homeStatusDot"></span>
+              <span id="homeStatusText">Ready to translate</span>
+            </span>
+            <button type="button" class="ob-circle-btn" id="headerSettingsBtn" aria-label="Open Settings" title="Settings">
+              <span class="ic-slot" data-icon="settings"></span>
+            </button>
+          </div>
+        </header>
 
-        <div class="lang-well" title="Automatic input detection to selected output language">
-          <span class="lang-half src static">
-            <small id="sourceModeBadge">Auto</small>
-          </span>
-          <span class="lang-arrow" aria-hidden="true">→</span>
-          <span class="lang-half dst" id="languagePill" title="Output language (click to change)">
-            <small id="targetLangBadge">EN</small>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            <select id="targetLanguage" aria-label="Output language"></select>
-          </span>
-          <small id="languageBadge" class="sr-only">Auto → EN</small>
-        </div>
+        <!-- Contextual Alert Banner (shown only on real key/permission/capture/update states) -->
+        <section class="alert-banner ob-glass" id="homeAlertBanner" role="status" aria-live="polite" hidden>
+          <div class="alert-icon" id="homeAlertIcon"><span class="ic-slot" data-icon="alertTriangle"></span></div>
+          <div class="alert-copy">
+            <b id="homeAlertTitle">Setup needed</b>
+            <p id="homeAlertBody"></p>
+          </div>
+          <div class="alert-actions">
+            <button type="button" class="alert-cta ob-primary" id="homeAlertAction">Fix</button>
+            <button type="button" class="alert-dismiss" id="homeAlertDismiss" aria-label="Dismiss alert">
+              <span class="ic-slot" data-icon="x"></span>
+            </button>
+          </div>
+        </section>
 
-        <div class="exact-cluster">
-          <button id="exactPrepToggle" class="exact-toggle-pill on" type="button" role="switch" aria-checked="true" title="Toggle background Exact audio download (2m → 5m → 10m)">
-            <span>Exact</span>
-            <span class="exact-toggle-switch" aria-hidden="true"><i></i></span>
+        <!-- Language Direction Bar -->
+        <div class="lang-row" aria-label="Translation languages">
+          <button type="button" class="lang-pill ob-pill-glass" id="sourceLangBtn" title="Source language is detected automatically from tab audio">
+            <span class="ic-slot muted-ic" data-icon="globe"></span>
+            <span class="lang-label" id="sourceLangLabel">Auto-detect</span>
+            <span class="ic-slot chev-ic" data-icon="chevronDown"></span>
           </button>
-          <div class="exact-info-wrap">
-            <button id="exactInfoBtn" class="exact-info-btn sk-key" type="button" aria-label="How Exact mode works" aria-describedby="exactInfoPop">i</button>
-            <div id="exactInfoPop" class="exact-info-pop sk-panel" role="tooltip">
-              <b>Exact Captions</b>
-              <ul>
-                <li>🚀 Live captions start with zero wait</li>
-                <li>🎧 Extracts audio-only in 2m → 5m → 10m chunks</li>
-                <li>🎯 Hands off cleanly once 60s buffer is ready</li>
-                <li>💾 Saves up to 1,000 tracks for instant replay</li>
-              </ul>
-              <span class="exact-info-cta">Click <b>i</b> for full guide</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Tactile Raised Hardware Start/Stop Key (stays orange while active/stopping, even on hover) -->
-      <button id="toggleButton" class="primary-button sk-sheen" type="button" disabled>
-        <span class="sk-sweep" aria-hidden="true"></span>
-        <span class="action-icon" id="actionIconWrap" aria-hidden="true">
-          <svg id="actionIconPlay" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M7.5 5.25a1 1 0 0 1 1.5-.86l11 6.75a1 1 0 0 1 0 1.72l-11 6.75a1 1 0 0 1-1.5-.86V5.25Z"/></svg>
-          <svg id="actionIconStop" viewBox="0 0 24 24" fill="currentColor" width="15" height="15" hidden><rect x="5" y="5" width="14" height="14" rx="3"/></svg>
-        </span>
-        <span class="action-text"><b>Start</b><small id="actionHint">Translate this tab</small></span>
-      </button>
-
-      <!-- Single Non-Stacking Notice Slot -->
-      <section id="setupNotice" class="notice compact-notice" hidden>
-        <div class="notice-copy"><b>Setup required</b><p id="setupMessage">Add your Gemini key in Settings.</p></div>
-        <button id="setupButton" class="sk-key" type="button">Settings</button>
-      </section>
-      <div id="errorMessage" class="error-message" role="alert" hidden></div>
-      <section id="exactUnlockNotice" class="notice compact-notice exact-unlock" role="status" aria-live="polite" hidden>
-        <div class="notice-copy">
-          <b id="exactUnlockTitle">Unlock background audio</b>
-          <p id="exactUnlockMessage">Live captions run now; add your Groq key for third-party audio download.</p>
-        </div>
-        <div class="notice-actions">
-          <button id="exactUnlockButton" class="sk-key" type="button">Settings</button>
-          <button id="dismissExactUnlock" type="button" class="quiet">Dismiss</button>
-        </div>
-      </section>
-      <section id="updateNotice" class="notice compact-notice" role="status" aria-live="polite" hidden>
-        <div class="notice-copy"><b id="updateTitle"></b><p id="updateMessage"></p></div>
-        <div class="notice-actions">
-          <button id="updateButton" class="sk-key" type="button" hidden></button>
-          <a id="whatsNewLink" href="https://github.com/mohitmeenahi/lingo" target="_blank" rel="noreferrer" hidden>What's new</a>
-          <button id="dismissUpdate" type="button" class="quiet">Dismiss</button>
-        </div>
-      </section>
-      <div id="downloadReady" class="success-message" hidden>Four files were saved to Downloads.</div>
-
-      <!-- 01. Output Mix & Precision Timing Bay -->
-      <section class="rack-bay sk-panel" data-bevel id="mixCard">
-        <div class="rack-head">
-          <span class="sk-legend">Output &amp; sync</span>
-          <div class="rack-head-right">
-            <span class="counter-badge sk-well tabular-nums" id="outputCount">2 on</span>
-          </div>
-        </div>
-
-        <div id="outputChips" class="channel-bank" aria-live="polite"></div>
-        <div class="voice-feedback" id="voiceCardError" role="status" aria-live="polite" hidden></div>
-
-        <div class="milled-divider"></div>
-
-        <div class="sync-stack">
-          <div class="row sync-row">
-            <div class="sync-label-group">
-              <label for="autoSync">AI auto-sync</label>
-              <span id="autoSyncBadge" class="ai-drift-badge sk-well" title="AI controls timing alignment automatically; locks manual timing slider">Active</span>
-            </div>
-            <input type="checkbox" id="autoSync" class="sk-switch" checked title="When ON, AI controls caption timing automatically and holds manual Timing">
-          </div>
-          <div class="row timing-row" id="delayMsRow">
-            <label for="delayMs">Timing</label>
-            <input type="range" id="delayMs" min="-5000" max="5000" step="250" value="-750" title="Timing offset (-5s early to +5s late) · double-click to reset to -0.75s">
-            <span class="val tabular-nums" id="delayMsVal">-0.75s</span>
-            <button type="button" id="resetDelayBtn" class="mini-reset-key sk-key" title="Reset timing to -0.75s" aria-label="Reset timing to -0.75s">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="11" height="11" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- 02. Inline Scrollable Caption Style Deck (Horizontal Right-Swipe + Live Moving Captions) -->
-      <section class="rack-bay sk-panel" data-bevel id="styleCard">
-        <div class="rack-head">
-          <span class="sk-legend">Caption style</span>
-          <div class="rack-head-right">
-            <span class="status-readout-sm" id="presetStatus">Normal</span>
-            <span class="swipe-cue" aria-hidden="true">Swipe →</span>
-          </div>
-        </div>
-        <div class="presets sk-well" id="presetGrid" aria-label="Caption style presets (scroll horizontally)"></div>
-      </section>
-
-      <!-- 03. Inline Scrollable 16:9 Video Position Monitor -->
-      <section class="rack-bay sk-panel" data-bevel id="stageCard">
-        <div class="rack-head">
-          <span class="sk-legend">Position</span>
-          <div class="stage-mini-tools">
-            <button type="button" class="mini-key sk-key" id="demoBtn">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="10" height="10" aria-hidden="true"><path d="M7.5 5.25a1 1 0 0 1 1.5-.86l11 6.75a1 1 0 0 1 0 1.72l-11 6.75a1 1 0 0 1-1.5-.86V5.25Z"/></svg>
-              <span>Preview</span>
-            </button>
-            <button type="button" class="mini-key sk-key" id="resetPos">Reset spot</button>
-          </div>
-        </div>
-        <div class="monitor-bezel sk-well">
-          <div class="stage scene-day" id="stage" aria-label="Caption position">
-            <div class="scene" aria-hidden="true"><i class="s-orb s1"></i><i class="s-orb s2"></i><i class="s-orb s3"></i></div>
-            <video class="stage-video" id="previewVideo" autoplay muted loop playsinline preload="auto" src="assets/preview.mp4" data-src="assets/preview.mp4" aria-hidden="true"></video>
-            <div class="chrome"><div class="play"></div><div class="time tabular-nums" id="previewTime">0:00 / 1:00</div><div class="hd">HD</div><div class="bar"><i></i></div></div>
-            <div class="guide v" style="left:33.333%"></div><div class="guide v" style="left:50%"></div><div class="guide v" style="left:66.667%"></div>
-            <div class="guide h" style="top:33.333%"></div><div class="guide h" style="top:50%"></div><div class="guide h" style="top:66.667%"></div>
-            <div class="box" id="previewBox" tabindex="0" aria-label="Drag caption or use arrow keys">
-              <p id="previewSource">Original line appears here</p>
-              <p id="previewText">Output line appears here</p>
-            </div>
-            <div class="posLabel" id="posLabel"></div>
-          </div>
-        </div>
-        <div class="warn" id="warn"></div>
-        <div class="row placement-row"><label for="position">Placement</label>
-          <span class="select-wrap grow">
-            <select id="position">
-              <option value="auto-video">Below video (auto)</option>
-              <option value="video-relative">My spot (inside video)</option>
-              <option value="bottom-center">Bottom center</option>
-              <option value="bottom-left">Bottom left</option>
-              <option value="bottom-right">Bottom right</option>
-              <option value="top-center">Top center</option>
-              <option value="top-left">Top left</option>
-              <option value="top-right">Top right</option>
-              <option value="custom">Dragged spot (screen)</option>
-            </select>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          <span class="lang-dir-icon" aria-hidden="true" title="Translates into">
+            <span class="ic-slot" data-icon="arrowRight"></span>
           </span>
+          <button type="button" class="lang-pill ob-pill-glass" id="targetLangBtn" aria-haspopup="dialog" title="Select target language">
+            <span class="ic-slot muted-ic" data-icon="languages"></span>
+            <span class="lang-label" id="targetLangLabel">English</span>
+            <span class="ic-slot chev-ic" data-icon="chevronDown"></span>
+          </button>
+        </div>
+
+        <!-- Primary Action CTA -->
+        <button type="button" class="cta-primary ob-primary" id="primaryActionBtn">
+          <span class="cta-icon" id="primaryActionIcon"><span class="ic-slot" data-icon="play"></span></span>
+          <span class="cta-label" id="primaryActionLabel">Translate this video</span>
+        </button>
+
+        <!-- Exact Mode Card -->
+        <section class="exact-card ob-glass" aria-label="Exact Mode">
+          <div class="ob-icon-badge exact-badge"><span class="ic-slot" data-icon="zap"></span></div>
+          <div class="exact-copy">
+            <div class="exact-title-line">
+              <b>Exact Mode</b>
+              <div class="tooltip-wrap" id="exactTooltipWrap">
+                <button type="button" class="info-btn" id="exactInfoBtn" aria-label="About Exact Mode" aria-describedby="exactTooltip" title="How Exact Mode works">
+                  <span class="ic-slot" data-icon="info"></span>
+                </button>
+                <div class="ob-tooltip ob-glass" id="exactTooltip" role="tooltip">
+                  <b>Exact Mode</b>
+                  <p>Builds timed subtitles in the background while live captions continue.</p>
+                  <button type="button" class="tooltip-link" id="exactGuideLinkBtn">Open full guide</button>
+                </div>
+              </div>
+            </div>
+            <p class="exact-sub">Builds precise subtitles in the background</p>
+          </div>
+          <button type="button" class="ob-switch" id="homeExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode">
+            <span class="ob-switch-thumb" aria-hidden="true"></span>
+          </button>
+        </section>
+
+        <!-- Playback 2x2 Control Grid -->
+        <section class="playback-section" aria-label="Playback outputs">
+          <div class="section-head">
+            <span class="ic-slot section-ic" data-icon="waveform"></span>
+            <h2>Playback</h2>
+          </div>
+
+          <div class="playback-grid ob-glass">
+            <!-- Top-left: Original audio -->
+            <div class="play-cell">
+              <div class="play-cell-top">
+                <span class="play-label-wrap">
+                  <span class="ic-slot cell-ic" data-icon="volume2"></span>
+                  <span>Original audio</span>
+                </span>
+                <button type="button" class="ob-switch" id="mixOriginalAudio" role="switch" aria-checked="true" aria-label="Original audio">
+                  <span class="ob-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Top-right: AI dubbing + always-accessible voice picker -->
+            <div class="play-cell">
+              <div class="play-cell-top">
+                <span class="play-label-wrap">
+                  <span class="ic-slot cell-ic" data-icon="sparkles"></span>
+                  <span>AI dubbing</span>
+                </span>
+                <button type="button" class="ob-switch" id="mixDubAudio" role="switch" aria-checked="false" aria-label="AI dubbing">
+                  <span class="ob-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+              <div class="play-voice-row">
+                <button type="button" class="voice-chip ob-pill-glass" id="homeVoiceBtn" aria-haspopup="dialog" title="Select AI voice">
+                  <span class="voice-chip-text" id="homeVoiceLabel">Kore</span>
+                  <span class="ic-slot chev-ic" data-icon="chevronDown"></span>
+                </button>
+                <button type="button" class="ob-circle-btn voice-sample-btn" id="homeVoiceSampleBtn" aria-label="Play voice sample" title="Play voice sample">
+                  <span class="ic-slot" id="homeVoiceSampleIcon" data-icon="play"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Bottom-left: Original captions -->
+            <div class="play-cell">
+              <div class="play-cell-top">
+                <span class="play-label-wrap">
+                  <span class="ic-slot cell-ic" data-icon="captions"></span>
+                  <span>Original captions</span>
+                </span>
+                <button type="button" class="ob-switch" id="mixOriginalCaptions" role="switch" aria-checked="false" aria-label="Original captions">
+                  <span class="ob-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Bottom-right: Translated captions -->
+            <div class="play-cell">
+              <div class="play-cell-top">
+                <span class="play-label-wrap">
+                  <span class="ic-slot cell-ic" data-icon="languages"></span>
+                  <span>Translated captions</span>
+                </span>
+                <button type="button" class="ob-switch" id="mixTranslatedCaptions" role="switch" aria-checked="true" aria-label="Translated captions">
+                  <span class="ob-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="voice-inline-msg" id="homeVoiceMsg" role="status" aria-live="polite" hidden></div>
+          <div class="outputs-summary">
+            <span class="outputs-dot" aria-hidden="true"></span>
+            <span id="outputsActiveText" class="tabular-nums">2 of 4 outputs active</span>
+          </div>
+        </section>
+
+        <!-- Dual Quick Navigation Shortcuts -->
+        <section class="shortcuts-row" aria-label="Quick tools">
+          <button type="button" class="shortcut-card ob-glass ob-card-interactive" id="shortcutStudioBtn">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="layers"></span></span>
+            <span class="shortcut-copy">
+              <b>Caption Studio</b>
+              <small>Style, position &amp; fonts</small>
+            </span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+          <button type="button" class="shortcut-card ob-glass ob-card-interactive" id="shortcutSessionBtn">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="barChart"></span></span>
+            <span class="shortcut-copy">
+              <b>Live Session</b>
+              <small>Progress, sources, cache</small>
+            </span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+        </section>
+
+        <!-- Caption Look Quick Presets (Clean / Cinema / Anime) -->
+        <section class="look-section ob-glass" aria-label="Caption Look presets">
+          <div class="look-head">
+            <div class="section-head">
+              <span class="ic-slot section-ic" data-icon="palette"></span>
+              <h2>Caption Look</h2>
+            </div>
+            <button type="button" class="see-all-btn" id="seeAllLooksBtn">
+              <span>See all</span>
+              <span class="ic-slot" data-icon="arrowRight"></span>
+            </button>
+          </div>
+          <div class="look-cards" id="homeLookGrid"></div>
+        </section>
+
+        <!-- Compact Privacy Footer -->
+        <footer class="popup-footer">
+          <span>Local keys · Audio processed only when active</span>
+          <button type="button" class="footer-privacy-link" id="footerPrivacyBtn">Privacy</button>
+        </footer>
+      </section>
+
+      <!-- ================= ROUTE: SESSION ================= -->
+      <section class="route-view" id="viewSession" aria-label="Live Session" hidden>
+        <header class="subpage-header">
+          <div class="subpage-title-group">
+            <img class="brand-logo sm" src="assets/logo.svg" alt="" width="24" height="24">
+            <div>
+              <h2>Live Session</h2>
+              <p class="subpage-sub" id="sesHeaderPhase">Idle</p>
+            </div>
+          </div>
+          <div class="subpage-actions">
+            <button type="button" class="mini-glass-btn ob-pill-glass" id="sesSavedTabBtn" title="Saved cached tracks">
+              <span class="ic-slot" data-icon="database"></span>
+              <span id="sesSavedCountBadge" class="tabular-nums">0 / 1000</span>
+            </button>
+            <button type="button" class="ob-circle-btn" id="sesOpenFullBtn" title="Open full dashboard tab" aria-label="Open full session tab">
+              <span class="ic-slot" data-icon="externalLink"></span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Sub-view segmented pill: Telemetry vs Saved Cache -->
+        <div class="subtabs ob-glass-soft" role="tablist" aria-label="Session tabs">
+          <button type="button" class="subtab-btn active" id="sesTabLive" role="tab" aria-selected="true">Live telemetry</button>
+          <button type="button" class="subtab-btn" id="sesTabSaved" role="tab" aria-selected="false">Saved captions</button>
+        </div>
+
+        <div id="sesLivePane">
+          <section class="alert-banner ob-glass" id="sesAlertBanner" hidden>
+            <div class="alert-icon"><span class="ic-slot" data-icon="alertTriangle"></span></div>
+            <div class="alert-copy">
+              <b id="sesAlertTitle">Action needed</b>
+              <p id="sesAlertBody"></p>
+            </div>
+            <div class="alert-actions">
+              <button type="button" class="alert-cta ob-primary" id="sesAlertBtn">Fix</button>
+            </div>
+          </section>
+
+          <!-- Video Info Card -->
+          <div class="ses-video-card ob-glass" id="sesVideoCard">
+            <img class="ses-thumb" src="assets/look-clean.jpg" alt="">
+            <div class="ses-video-meta">
+              <b id="sesVideoTitle">No active video session</b>
+              <small id="sesVideoSource">Start translation on any video tab to see live progress</small>
+            </div>
+            <span class="phase-badge ob-glass-soft" id="sesPhaseBadge">Idle</span>
+          </div>
+
+          <!-- Coverage Progress Card -->
+          <div class="ses-progress-card ob-glass">
+            <div class="ses-ring-wrap">
+              <svg class="ses-ring" viewBox="0 0 64 64" aria-hidden="true">
+                <circle class="ses-ring-bg" cx="32" cy="32" r="27"/>
+                <circle class="ses-ring-fg" id="sesRingCircle" cx="32" cy="32" r="27"/>
+              </svg>
+              <span class="ses-ring-pct tabular-nums" id="sesPctText">0%</span>
+            </div>
+            <div class="ses-progress-info">
+              <div class="ses-prog-head">
+                <b id="sesProgHeading">Waiting to start</b>
+                <span class="exact-mini-tag" id="sesExactTag">Exact ON</span>
+              </div>
+              <p id="sesProgSub">Coverage builds ahead of your playhead</p>
+              <div class="ses-linear-bar"><i id="sesLinearFill"></i></div>
+              <div class="ses-metrics-line tabular-nums">
+                <span id="sesCoverageVal">0:00</span>
+                <span id="sesChunksVal">Chunks: —</span>
+                <span class="lead-accent" id="sesLeadVal">Lead: —</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Stats 4-Tile Strip -->
+          <div class="ses-stats-strip">
+            <div class="ses-stat ob-glass-soft"><small>Winning source</small><b id="sesWinnerVal">—</b></div>
+            <div class="ses-stat ob-glass-soft"><small>Cues ready</small><b id="sesCuesVal" class="tabular-nums">0</b></div>
+          </div>
+
+          <!-- Quick Output Controls (synced with Home) -->
+          <div class="ses-quick-outputs">
+            <button type="button" class="ses-chip ob-glass-soft" id="sesOutOrigAudio">Orig Audio<span>ON</span></button>
+            <button type="button" class="ses-chip ob-glass-soft" id="sesOutDubAudio">Dubbing<span>OFF</span></button>
+            <button type="button" class="ses-chip ob-glass-soft" id="sesOutOrigCap">Orig CC<span>OFF</span></button>
+            <button type="button" class="ses-chip ob-glass-soft" id="sesOutTransCap">Output CC<span>ON</span></button>
+          </div>
+
+          <!-- Action Controls (Retry / Download SRT / Copy Redacted Log) -->
+          <div class="ses-actions-bar">
+            <button type="button" class="ses-act-btn ob-pill-glass" id="sesRetryBtn">
+              <span class="ic-slot" data-icon="refresh"></span><span>Retry Exact</span>
+            </button>
+            <button type="button" class="ses-act-btn ob-primary" id="sesDownloadSrtBtn" hidden>
+              <span class="ic-slot" data-icon="download"></span><span>Download SRT</span>
+            </button>
+            <button type="button" class="ses-act-btn ob-pill-glass" id="sesCopyLogBtn">
+              <span class="ic-slot" data-icon="copy"></span><span>Copy log</span>
+            </button>
+          </div>
+
+          <!-- Inline Sync & Timing Card -->
+          <div class="ses-sync-card ob-glass">
+            <div class="ses-sync-top">
+              <div class="row-title-sm"><span class="ic-slot" data-icon="clock"></span><b>Sync &amp; Timing</b></div>
+              <div class="sync-controls-right">
+                <span class="sync-state-tag" id="sesSyncTag">Aligned</span>
+                <button type="button" class="ob-switch" id="sesAutoSyncSwitch" role="switch" aria-checked="true" aria-label="AI Auto-sync">
+                  <span class="ob-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+            <div class="slider-line">
+              <span class="slider-lbl">Offset</span>
+              <input type="range" class="ob-range" id="sesDelaySlider" min="-5000" max="5000" step="250" value="-750" aria-label="Manual timing offset">
+              <span class="slider-val tabular-nums" id="sesDelayVal">AI Lock</span>
+              <button type="button" class="mini-icon-btn" id="sesResetDelayBtn" aria-label="Reset timing to -0.75s" title="Reset to -0.75s">
+                <span class="ic-slot" data-icon="rotateCcw"></span>
+              </button>
+            </div>
+            <p class="helper-note" id="sesSyncNote">AI auto-sync controls alignment; turn off for manual offset (-5s early to +5s late).</p>
+          </div>
+
+          <!-- Chunk Primer Timeline (2m -> 5m -> 10m) -->
+          <section class="ob-glass ses-section" id="sesChunksSection">
+            <div class="ses-sec-head">
+              <b>Chunk Timeline (2m → 5m → 10m)</b>
+              <span id="sesChunksSummary" class="muted-meta tabular-nums">Idle</span>
+            </div>
+            <div class="chunk-list" id="sesChunkList">
+              <div class="empty-inline">Chunks populate once Exact extraction starts.</div>
+            </div>
+          </section>
+
+          <!-- Source Race Diagnostics (20 sources collapsible) -->
+          <details class="ob-glass ses-section" id="sesRaceDetails">
+            <summary class="ses-sec-head">
+              <b>Source Diagnostics</b>
+              <span id="sesRaceSummary" class="muted-meta">Ready</span>
+            </summary>
+            <div class="diag-line muted-meta" id="sesDiagLine"></div>
+            <ul class="source-race-list" id="sesSourceList"></ul>
+            <details class="skipped-sub" id="sesSkippedWrap" hidden>
+              <summary id="sesSkippedCount">Unavailable sources</summary>
+              <ul class="source-race-list" id="sesSkippedList"></ul>
+            </details>
+          </details>
+        </div>
+
+        <!-- Saved Caption Files Pane -->
+        <div id="sesSavedPane" hidden>
+          <div class="saved-header-bar ob-glass-soft">
+            <div class="saved-quota">
+              <b id="sesCacheQuotaText" class="tabular-nums">0 / 1,000 tracks</b>
+              <small id="sesCacheBytesText">0 B used locally</small>
+            </div>
+            <button type="button" class="danger-link-btn" id="sesClearAllCacheBtn">Clear all</button>
+          </div>
+          <div class="search-field ob-glass-soft">
+            <span class="ic-slot" data-icon="search"></span>
+            <input type="search" id="sesCacheSearch" placeholder="Search saved caption tracks…" aria-label="Search saved caption tracks">
+          </div>
+          <div class="saved-list" id="sesSavedList"></div>
         </div>
       </section>
 
-      <!-- 04. Collapsible Typography Rack -->
-      <section class="rack-bay sk-panel" data-bevel>
-        <details id="typographyDetails">
-          <summary>
-            <span class="sk-legend">Typography &amp; fine-tuning</span>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-          </summary>
-          <div class="adv-reset-row">
-            <span class="hint-sm">Font, outline, shadow &amp; padding</span>
-            <button type="button" id="resetAll" class="mini-key sk-key">Reset style</button>
+      <!-- ================= ROUTE: VISUAL CAPTIONS STUDIO ================= -->
+      <section class="route-view" id="viewStudio" aria-label="Visual Captions Studio" hidden>
+        <header class="subpage-header">
+          <button type="button" class="ob-circle-btn" id="studioBackBtn" aria-label="Back" title="Back">
+            <span class="ic-slot" data-icon="arrowLeft"></span>
+          </button>
+          <div class="subpage-title-center">
+            <h2>Captions Studio</h2>
           </div>
-          <div class="row"><label for="textSize">Caption size</label><input type="range" id="textSize" min="12" max="40" step="1" value="19"><span class="val tabular-nums" id="textSizeVal"></span></div>
-          <div class="row"><label for="autoScale">Auto-size with video</label><input type="checkbox" id="autoScale" class="sk-switch" checked></div>
-          <div class="row"><label for="textColor">Text color</label><input type="color" id="textColor" value="#ffffff"></div>
-          <div class="swatches" id="swatches"></div>
-          <div class="row"><label for="outline">Outline</label>
-            <span class="select-wrap">
-              <select id="outline">
+          <button type="button" class="mini-glass-btn ob-pill-glass" id="studioResetBtn">
+            <span class="ic-slot" data-icon="rotateCcw"></span><span>Reset</span>
+          </button>
+        </header>
+
+        <!-- Studio Sub-Tabs -->
+        <div class="studio-tabs ob-glass-soft" role="tablist" aria-label="Caption Studio sections">
+          <button type="button" class="studio-tab active" data-studio-tab="look" role="tab" aria-selected="true">Look</button>
+          <button type="button" class="studio-tab" data-studio-tab="position" role="tab" aria-selected="false">Position</button>
+          <button type="button" class="studio-tab" data-studio-tab="text" role="tab" aria-selected="false">Text</button>
+          <button type="button" class="studio-tab" data-studio-tab="advanced" role="tab" aria-selected="false">Advanced</button>
+        </div>
+
+        <!-- Sticky Compact 16:9 Live Preview Monitor -->
+        <div class="studio-monitor-card ob-glass">
+          <div class="studio-stage" id="studioStage" aria-label="16:9 Caption position preview">
+            <video class="studio-video" id="studioVideo" src="assets/preview.mp4" poster="assets/look-clean.jpg" muted loop playsinline preload="metadata" aria-hidden="true"></video>
+            <div class="stage-guide v" style="left:33.333%"></div>
+            <div class="stage-guide v" style="left:50%"></div>
+            <div class="stage-guide v" style="left:66.667%"></div>
+            <div class="stage-guide h" style="top:33.333%"></div>
+            <div class="stage-guide h" style="top:50%"></div>
+            <div class="stage-guide h" style="top:66.667%"></div>
+            <div class="studio-caption-box" id="studioCaptionBox" tabindex="0" aria-label="Drag caption position or use arrow keys">
+              <p id="studioPreviewSource" class="cap-line source">Original line appears here</p>
+              <p id="studioPreviewTarget" class="cap-line target">This is how your subtitles will look!</p>
+            </div>
+            <div class="stage-controls-bar">
+              <button type="button" class="stage-mini-btn" id="studioVideoPlayToggle" aria-label="Pause or play preview video">
+                <span class="ic-slot" data-icon="play"></span>
+              </button>
+              <span class="stage-time tabular-nums" id="studioVideoTime">0:00 / 0:09</span>
+              <span class="stage-coords tabular-nums" id="studioCoordsLabel">Bottom · Center</span>
+            </div>
+          </div>
+          <div class="studio-stage-actions">
+            <button type="button" class="mini-glass-btn ob-pill-glass" id="studioTestLinesBtn">
+              <span class="ic-slot" data-icon="play"></span><span>Sample cycle</span>
+            </button>
+            <button type="button" class="mini-glass-btn ob-pill-glass" id="studioResetPosBtn">
+              <span class="ic-slot" data-icon="crosshair"></span><span>Reset spot</span>
+            </button>
+          </div>
+          <div class="inline-warn" id="studioContrastWarn" hidden></div>
+        </div>
+
+        <!-- Studio Panel: LOOK (20 presets gallery) -->
+        <div class="studio-pane" id="studioPaneLook">
+          <div class="presets-gallery" id="studioPresetGrid"></div>
+        </div>
+
+        <!-- Studio Panel: POSITION -->
+        <div class="studio-pane" id="studioPanePosition" hidden>
+          <div class="ob-glass studio-card">
+            <div class="control-row">
+              <label for="stPositionMode">Placement preset</label>
+              <select class="ob-select" id="stPositionMode">
+                <option value="auto-video">Below video (auto)</option>
+                <option value="video-relative">My spot (custom)</option>
+                <option value="bottom-center">Bottom center</option>
+                <option value="bottom-left">Bottom left</option>
+                <option value="bottom-right">Bottom right</option>
+                <option value="top-center">Top center</option>
+                <option value="top-left">Top left</option>
+                <option value="top-right">Top right</option>
+                <option value="custom">Dragged spot (screen)</option>
+              </select>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stWidth">Caption width</label>
+              <input type="range" class="ob-range" id="stWidth" min="300" max="1600" step="50" value="1000">
+              <span class="val tabular-nums" id="stWidthVal">1000px</span>
+              <button type="button" class="mini-reset" data-reset-key="width" title="Reset width" aria-label="Reset caption width"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stBottom">Bottom offset</label>
+              <input type="range" class="ob-range" id="stBottom" min="0" max="300" step="5" value="40">
+              <span class="val tabular-nums" id="stBottomVal">40px</span>
+              <button type="button" class="mini-reset" data-reset-key="bottom" title="Reset offset" aria-label="Reset bottom offset"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <p class="helper-note">Drag caption inside preview stage or use Arrow keys (Shift for larger steps, Home to center).</p>
+          </div>
+        </div>
+
+        <!-- Studio Panel: TEXT -->
+        <div class="studio-pane" id="studioPaneText" hidden>
+          <div class="ob-glass studio-card">
+            <div class="control-row">
+              <label for="stFontFamily">Font family</label>
+              <select class="ob-select" id="stFontFamily">
+                <option value="system">System</option>
+                <option value="bold">Bold sans</option>
+                <option value="serif">Serif</option>
+                <option value="rounded">Rounded</option>
+                <option value="mono">Monospace</option>
+                <option value="trebuchet">Trebuchet</option>
+              </select>
+              <button type="button" class="mini-reset" data-reset-key="fontFamily" aria-label="Reset font"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stTextSize">Caption size</label>
+              <input type="range" class="ob-range" id="stTextSize" min="12" max="40" step="1" value="19">
+              <span class="val tabular-nums" id="stTextSizeVal">19px</span>
+              <button type="button" class="mini-reset" data-reset-key="textSize" aria-label="Reset size"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="stAutoScale">Auto-size with video</label>
+              <button type="button" class="ob-switch" id="stAutoScale" role="switch" aria-checked="true" aria-label="Auto-size with video"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stFontWeight">Weight</label>
+              <input type="range" class="ob-range" id="stFontWeight" min="400" max="800" step="100" value="600">
+              <span class="val tabular-nums" id="stFontWeightVal">Semibold</span>
+              <button type="button" class="mini-reset" data-reset-key="fontWeight" aria-label="Reset weight"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stLineHeight">Line height</label>
+              <input type="range" class="ob-range" id="stLineHeight" min="1.1" max="1.8" step="0.05" value="1.35">
+              <span class="val tabular-nums" id="stLineHeightVal">1.35</span>
+              <button type="button" class="mini-reset" data-reset-key="lineHeight" aria-label="Reset line height"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row">
+              <label>Alignment</label>
+              <div class="align-group" id="stAlignGroup">
+                <button type="button" class="align-btn" data-align="left" aria-label="Align left"><span class="ic-slot" data-icon="alignLeft"></span></button>
+                <button type="button" class="align-btn" data-align="center" aria-label="Align center"><span class="ic-slot" data-icon="alignCenter"></span></button>
+                <button type="button" class="align-btn" data-align="right" aria-label="Align right"><span class="ic-slot" data-icon="alignRight"></span></button>
+              </div>
+              <button type="button" class="mini-reset" data-reset-key="align" aria-label="Reset alignment"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="stTextColor">Text color</label>
+              <div class="swatch-strip" id="stSwatches"></div>
+              <input type="color" class="color-well" id="stTextColor" value="#ffffff" aria-label="Custom text color">
+              <button type="button" class="mini-reset" data-reset-key="textColor" aria-label="Reset color"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stTextOpacity">Text opacity</label>
+              <input type="range" class="ob-range" id="stTextOpacity" min="50" max="100" step="5" value="100">
+              <span class="val tabular-nums" id="stTextOpacityVal">100%</span>
+              <button type="button" class="mini-reset" data-reset-key="textOpacity" aria-label="Reset opacity"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="stOutline">Outline style</label>
+              <select class="ob-select" id="stOutline">
                 <option value="none">None</option>
                 <option value="shadow">Shadow only</option>
-                <option value="light" selected>Light outline</option>
+                <option value="light">Light outline</option>
                 <option value="strong">Strong outline</option>
                 <option value="raised">Raised</option>
                 <option value="depressed">Depressed</option>
               </select>
-              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </span>
+              <input type="color" class="color-well" id="stOutlineColor" value="#000000" aria-label="Outline color">
+              <button type="button" class="mini-reset" data-reset-key="outline" aria-label="Reset outline"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stBgOpacity">Background</label>
+              <input type="range" class="ob-range" id="stBgOpacity" min="0" max="80" step="5" value="0">
+              <span class="val tabular-nums" id="stBgOpacityVal">0%</span>
+              <input type="color" class="color-well" id="stBgColor" value="#000000" aria-label="Background color">
+              <button type="button" class="mini-reset" data-reset-key="bgOpacity" aria-label="Reset background"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stBgPadding">Padding</label>
+              <input type="range" class="ob-range" id="stBgPadding" min="0" max="30" step="2" value="12">
+              <span class="val tabular-nums" id="stBgPaddingVal">12px</span>
+              <button type="button" class="mini-reset" data-reset-key="bgPadding" aria-label="Reset padding"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stBgRadius">Corner radius</label>
+              <input type="range" class="ob-range" id="stBgRadius" min="0" max="20" step="2" value="6">
+              <span class="val tabular-nums" id="stBgRadiusVal">6px</span>
+              <button type="button" class="mini-reset" data-reset-key="bgRadius" aria-label="Reset radius"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
           </div>
-          <div class="row"><label for="bgOpacity">Background</label><input type="range" id="bgOpacity" min="0" max="80" step="5" value="0"><span class="val tabular-nums" id="bgOpacityVal"></span></div>
-          <div class="row"><label for="holdMs">Caption hold</label><input type="range" id="holdMs" min="2" max="30" step="1" value="6"><span class="val tabular-nums" id="holdMsVal"></span></div>
-          <div class="row" id="rowSourceSize" hidden><label for="sourceSize">Original size</label><input type="range" id="sourceSize" min="10" max="32" step="1" value="15"><span class="val tabular-nums" id="sourceSizeVal"></span></div>
-          <div class="row" id="rowSourceOpacity" hidden><label for="sourceOpacity">Original opacity</label><input type="range" id="sourceOpacity" min="40" max="100" step="4" value="88"><span class="val tabular-nums" id="sourceOpacityVal"></span></div>
-          <div class="row" id="rowSourceOrder" hidden><label for="sourceOrder">Original placement</label>
-            <span class="select-wrap"><select id="sourceOrder"><option value="source-top">Above output</option><option value="source-bottom">Below output</option></select>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        </div>
+
+        <!-- Studio Panel: ADVANCED -->
+        <div class="studio-pane" id="studioPaneAdvanced" hidden>
+          <div class="ob-glass studio-card">
+            <div class="control-row slider-row">
+              <label for="stHoldSeconds">Caption hold</label>
+              <input type="range" class="ob-range" id="stHoldSeconds" min="2" max="30" step="1" value="6">
+              <span class="val tabular-nums" id="stHoldSecondsVal">6s</span>
+              <button type="button" class="mini-reset" data-reset-key="holdMs" aria-label="Reset caption hold"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="stUppercase">Uppercase</label>
+              <button type="button" class="ob-switch" id="stUppercase" role="switch" aria-checked="false" aria-label="Uppercase"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="stFade">Fade effect</label>
+              <button type="button" class="ob-switch" id="stFade" role="switch" aria-checked="false" aria-label="Fade effect"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="stAutoEmoji">Auto emoji</label>
+              <button type="button" class="ob-switch" id="stAutoEmoji" role="switch" aria-checked="false" aria-label="Auto emoji"><span class="ob-switch-thumb"></span></button>
+            </div>
           </div>
-          <div class="row"><label for="textOpacity">Text opacity</label><input type="range" id="textOpacity" min="50" max="100" step="5" value="100"><span class="val tabular-nums" id="textOpacityVal"></span></div>
-          <div class="row"><label for="outlineColor">Outline color</label><input type="color" id="outlineColor" value="#000000"></div>
-          <div class="row"><label for="bgColor">Background color</label><input type="color" id="bgColor" value="#000000"></div>
-          <div class="row"><label for="fontWeight">Font weight</label><input type="range" id="fontWeight" min="400" max="800" step="100" value="600"><span class="val tabular-nums" id="fontWeightVal"></span></div>
-          <div class="row"><label for="lineHeight">Line height</label><input type="range" id="lineHeight" min="1.1" max="1.8" step="0.05" value="1.35"><span class="val tabular-nums" id="lineHeightVal"></span></div>
-          <div class="row"><label for="fontFamily">Font</label>
-            <span class="select-wrap"><select id="fontFamily">
-              <option value="system">System</option>
-              <option value="bold">Bold sans</option>
-              <option value="serif">Serif</option>
-              <option value="rounded">Rounded</option>
-              <option value="mono">Monospace</option>
-              <option value="trebuchet">Trebuchet</option>
-            </select>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+
+          <div class="ob-glass studio-card" id="stOriginalSection">
+            <div class="ses-sec-head">
+              <b>Original Line Styling</b>
+              <span class="muted-meta" id="stOriginalActiveNote">When Original captions ON</span>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stSourceSize">Original size</label>
+              <input type="range" class="ob-range" id="stSourceSize" min="10" max="32" step="1" value="15">
+              <span class="val tabular-nums" id="stSourceSizeVal">15px</span>
+              <button type="button" class="mini-reset" data-reset-key="sourceSize" aria-label="Reset original size"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row slider-row">
+              <label for="stSourceOpacity">Original opacity</label>
+              <input type="range" class="ob-range" id="stSourceOpacity" min="40" max="100" step="4" value="88">
+              <span class="val tabular-nums" id="stSourceOpacityVal">88%</span>
+              <button type="button" class="mini-reset" data-reset-key="sourceOpacity" aria-label="Reset original opacity"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="stSourceOrder">Original placement</label>
+              <select class="ob-select" id="stSourceOrder">
+                <option value="source-top">Above translated</option>
+                <option value="source-bottom">Below translated</option>
+              </select>
+              <button type="button" class="mini-reset" data-reset-key="sourceOrder" aria-label="Reset placement"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
           </div>
-          <div class="row"><label for="align">Alignment</label>
-            <span class="select-wrap"><select id="align"><option value="center">Center</option><option value="left">Left</option><option value="right">Right</option></select>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        </div>
+      </section>
+
+      <!-- ================= ROUTE: SETTINGS ================= -->
+      <section class="route-view" id="viewSettings" aria-label="Settings" hidden>
+        <header class="subpage-header" id="settingsHeader">
+          <button type="button" class="ob-circle-btn" id="settingsSubBackBtn" aria-label="Back to Settings" hidden>
+            <span class="ic-slot" data-icon="arrowLeft"></span>
+          </button>
+          <div class="subpage-title-group" id="settingsHeaderBrand">
+            <img class="brand-logo sm" src="assets/logo.svg" alt="" width="24" height="24">
+            <div>
+              <h2 id="settingsHeaderTitle">Settings</h2>
+              <p class="subpage-sub" id="settingsHeaderSub">Customize translation, dubbing, captions &amp; keys</p>
+            </div>
           </div>
-          <div class="row"><label for="width">Caption width</label><input type="range" id="width" min="300" max="1600" step="50" value="1000"><span class="val tabular-nums" id="widthVal"></span></div>
-          <div class="row"><label for="bottom">Bottom offset</label><input type="range" id="bottom" min="0" max="300" step="5" value="40"><span class="val tabular-nums" id="bottomVal"></span></div>
-          <div class="row"><label for="bgPadding">Background padding</label><input type="range" id="bgPadding" min="0" max="30" step="2" value="12"><span class="val tabular-nums" id="bgPaddingVal"></span></div>
-          <div class="row"><label for="bgRadius">Corner radius</label><input type="range" id="bgRadius" min="0" max="20" step="2" value="6"><span class="val tabular-nums" id="bgRadiusVal"></span></div>
-          <div class="row"><label for="uppercase">Uppercase</label><input type="checkbox" id="uppercase" class="sk-switch"></div>
-          <div class="row"><label for="fade">Fade effect</label><input type="checkbox" id="fade" class="sk-switch"></div>
-          <div class="row"><label for="autoEmoji">Auto emoji</label><input type="checkbox" id="autoEmoji" class="sk-switch"></div>
-        </details>
+          <button type="button" class="ob-circle-btn" id="settingsOpenFullTabBtn" title="Open full settings page" aria-label="Open full settings page">
+            <span class="ic-slot" data-icon="externalLink"></span>
+          </button>
+        </header>
+
+        <div class="voice-inline-msg" id="settingsStatusMsg" role="status" aria-live="polite" hidden></div>
+
+        <!-- SETTINGS ROOT LIST (Matches 03-settings.png) -->
+        <div id="settingsRootList" class="settings-list">
+          <div class="set-row ob-glass">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="zap"></span></span>
+            <div class="set-copy"><b>Exact Mode</b><small>Background audio extraction</small></div>
+            <button type="button" class="ob-switch" id="setExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode"><span class="ob-switch-thumb"></span></button>
+            <button type="button" class="set-chev-btn" id="setOpenExactGuideBtn" aria-label="Open Exact Mode guide"><span class="ic-slot" data-icon="chevronRight"></span></button>
+          </div>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowLanguages">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="globe"></span></span>
+            <div class="set-copy"><b>Languages</b><small>Auto-detect → Target translation language</small></div>
+            <span class="set-pill" id="setLangSummaryPill">English</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowGemini">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="sparkles"></span></span>
+            <div class="set-copy"><b>Gemini API</b><small>Real-time translation &amp; TTS voices</small></div>
+            <span class="set-pill" id="setGeminiPill">Required</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowGroq">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="key"></span></span>
+            <div class="set-copy"><b>Groq API</b><small>Whisper &amp; Orpheus voices</small></div>
+            <span class="set-pill" id="setGroqPill">Optional</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowAudio">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="volume2"></span></span>
+            <div class="set-copy"><b>Audio &amp; Dubbing</b><small>Mix volumes, smart ducking &amp; AI voice</small></div>
+            <span class="set-pill" id="setAudioPill">Kore</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowStudio">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="layers"></span></span>
+            <div class="set-copy"><b>Visual Captions Studio</b><small>Look presets, font, color, position</small></div>
+            <span class="set-pill" id="setStudioPill">Default</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowSync">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="waveform"></span></span>
+            <div class="set-copy"><b>Sync &amp; Timing</b><small>AI auto-sync and manual offset</small></div>
+            <span class="set-pill" id="setSyncPill">Auto-sync</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowCaptionsEngine">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="captions"></span></span>
+            <div class="set-copy"><b>Captions &amp; Engine</b><small>Display style, line count &amp; recording</small></div>
+            <span class="set-pill" id="setEnginePill">3 lines</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowSessionCache">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="barChart"></span></span>
+            <div class="set-copy"><b>Live Session &amp; Cache</b><small>Progress, source diagnostics &amp; saved SRTs</small></div>
+            <span class="set-pill" id="setCachePill">0 tracks</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowCompanion">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="terminal"></span></span>
+            <div class="set-copy"><b>Companion Tools</b><small>Optional local yt-dlp + ffmpeg helper</small></div>
+            <span class="set-pill" id="setCompanionPill">Optional</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowPrivacy">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="shieldCheck"></span></span>
+            <div class="set-copy"><b>Privacy &amp; Permissions</b><small>Local storage, consent &amp; site access</small></div>
+            <span class="set-pill good" id="setPrivacyPill">Local</span>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+
+          <button type="button" class="set-row ob-glass danger-row" id="setRowResetAll">
+            <span class="ob-icon-badge"><span class="ic-slot" data-icon="rotateCcw"></span></span>
+            <div class="set-copy"><b>Reset all settings</b><small>Restore defaults (choose what to keep)</small></div>
+            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
+          </button>
+        </div>
+
+        <!-- SETTINGS SUBPAGE: API PROVIDERS (Gemini / Groq tabs) -->
+        <div id="setSubApi" class="settings-subpage" hidden>
+          <div class="subtabs ob-glass-soft" role="tablist">
+            <button type="button" class="subtab-btn active" id="apiTabGemini" role="tab" aria-selected="true">Gemini API</button>
+            <button type="button" class="subtab-btn" id="apiTabGroq" role="tab" aria-selected="false">Groq API</button>
+          </div>
+
+          <!-- Gemini Panel -->
+          <div class="ob-glass studio-card" id="apiPaneGemini">
+            <div class="ses-sec-head">
+              <b>Google Gemini API Key</b>
+              <span class="set-pill" id="gemKeyStateBadge">Required</span>
+            </div>
+            <p class="helper-note">Powers live speech translation and Gemini TTS voices.</p>
+            <div class="key-input-group ob-glass-soft">
+              <input type="password" id="gemKeyInput" autocomplete="off" spellcheck="false" placeholder="Paste Gemini key (AIza...)" aria-label="Gemini API key">
+              <button type="button" class="eye-btn" id="gemRevealBtn" aria-label="Reveal Gemini key"><span class="ic-slot" data-icon="eye"></span></button>
+            </div>
+            <div class="btn-pair">
+              <button type="button" class="ob-primary compact-cta" id="gemSaveBtn">Save key</button>
+              <button type="button" class="ob-pill-glass compact-sec" id="gemClearBtn">Clear</button>
+            </div>
+            <div class="control-row">
+              <label for="gemRememberSwitch">Remember key on this device</label>
+              <button type="button" class="ob-switch" id="gemRememberSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="gemConsentSwitch">Allow tab audio to Google Gemini</label>
+              <button type="button" class="ob-switch" id="gemConsentSwitch" role="switch" aria-checked="false"><span class="ob-switch-thumb"></span></button>
+            </div>
+          </div>
+
+          <!-- Groq Panel -->
+          <div class="ob-glass studio-card" id="apiPaneGroq" hidden>
+            <div class="ses-sec-head">
+              <b>Groq Whisper &amp; Orpheus Key</b>
+              <span class="set-pill" id="groqKeyStateBadge">Optional</span>
+            </div>
+            <p class="helper-note">Unlocks Exact Mode audio transcription &amp; Orpheus human voices.</p>
+            <div class="key-input-group ob-glass-soft">
+              <input type="password" id="groqKeyInput" autocomplete="off" spellcheck="false" placeholder="Paste Groq key (gsk_...)" aria-label="Groq API key">
+              <button type="button" class="eye-btn" id="groqRevealBtn" aria-label="Reveal Groq key"><span class="ic-slot" data-icon="eye"></span></button>
+            </div>
+            <div class="btn-pair">
+              <button type="button" class="ob-primary compact-cta" id="groqSaveBtn">Save key</button>
+              <button type="button" class="ob-pill-glass compact-sec" id="groqClearBtn">Clear</button>
+            </div>
+            <div class="control-row">
+              <label for="groqRememberSwitch">Remember key on this device</label>
+              <button type="button" class="ob-switch" id="groqRememberSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="groqConsentSwitch">Allow audio chunks to Groq Whisper</label>
+              <button type="button" class="ob-switch" id="groqConsentSwitch" role="switch" aria-checked="false"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row">
+              <label>Groq &amp; site permissions</label>
+              <span class="set-pill" id="groqPermsBadge">Checking…</span>
+              <button type="button" class="mini-glass-btn ob-pill-glass" id="groqManagePermsBtn">Manage</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS SUBPAGE: AUDIO & DUBBING -->
+        <div id="setSubAudio" class="settings-subpage" hidden>
+          <div class="ob-glass studio-card">
+            <div class="control-row slider-row">
+              <label for="setOrigVol">Original volume</label>
+              <input type="range" class="ob-range" id="setOrigVol" min="0" max="1.5" step="0.05" value="1">
+              <span class="val tabular-nums" id="setOrigVolVal">100%</span>
+            </div>
+            <div class="control-row slider-row">
+              <label for="setDubVol">Dubbed volume</label>
+              <input type="range" class="ob-range" id="setDubVol" min="0" max="1.5" step="0.05" value="1">
+              <span class="val tabular-nums" id="setDubVolVal">100%</span>
+            </div>
+            <div class="control-row">
+              <label for="setAutoDuck">Smart original-audio ducking</label>
+              <button type="button" class="ob-switch" id="setAutoDuck" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row">
+              <label for="setVoiceModel">Voice AI engine</label>
+              <select class="ob-select" id="setVoiceModel">
+                <option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option>
+                <option value="groq-orpheus-v1">Groq Orpheus v1 (Human)</option>
+                <option value="gemini-2.5-flash-preview-tts">Gemini 2.5 Flash TTS</option>
+                <option value="gemini-3.8-live">Gemini 3.8 Live</option>
+                <option value="gemini-4-live">Gemini 4 Live</option>
+                <option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite</option>
+                <option value="gemini-2.5-pro-preview-tts">Gemini 2.5 Pro TTS</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <label>Voice persona</label>
+              <button type="button" class="voice-chip ob-pill-glass" id="setOpenVoiceModalBtn">
+                <span id="setVoicePersonaVal">Kore</span>
+                <span class="ic-slot chev-ic" data-icon="chevronDown"></span>
+              </button>
+              <button type="button" class="ob-circle-btn" id="setVoiceSampleBtn" aria-label="Play voice sample">
+                <span class="ic-slot" id="setVoiceSampleIcon" data-icon="play"></span>
+              </button>
+            </div>
+            <div class="control-row">
+              <label for="setRecordingSwitch">Save WAV + SRT on stop</label>
+              <button type="button" class="ob-switch" id="setRecordingSwitch" role="switch" aria-checked="false"><span class="ob-switch-thumb"></span></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS SUBPAGE: CAPTIONS & ENGINE -->
+        <div id="setSubCaptions" class="settings-subpage" hidden>
+          <div class="ob-glass studio-card">
+            <div class="control-row">
+              <label for="setSubMode">Display style</label>
+              <select class="ob-select" id="setSubMode">
+                <option value="scroll">Scrolling lines</option>
+                <option value="sentence">One sentence at a time</option>
+              </select>
+            </div>
+            <div class="control-row slider-row">
+              <label for="setSubLines">Lines shown</label>
+              <input type="range" class="ob-range" id="setSubLines" min="1" max="6" step="1" value="3">
+              <span class="val tabular-nums" id="setSubLinesVal">3</span>
+            </div>
+            <div class="control-row">
+              <label for="setSubExactSwitch">Background Exact extraction</label>
+              <button type="button" class="ob-switch" id="setSubExactSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS SUBPAGE: SYNC & TIMING -->
+        <div id="setSubSync" class="settings-subpage" hidden>
+          <div class="ob-glass studio-card">
+            <div class="control-row">
+              <div>
+                <b>AI auto-sync</b>
+                <small class="block-sub">Continuously aligns subtitles to speech</small>
+              </div>
+              <span class="set-pill" id="setSyncStatusPill">Active</span>
+              <button type="button" class="ob-switch" id="setAutoSyncSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <div class="control-row slider-row" id="setDelayRow">
+              <label for="setDelaySlider">Manual offset</label>
+              <input type="range" class="ob-range" id="setDelaySlider" min="-5000" max="5000" step="250" value="-750">
+              <span class="val tabular-nums" id="setDelayVal">AI Lock</span>
+              <button type="button" class="mini-reset" id="setResetDelayBtn" aria-label="Reset timing to -0.75s"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+            </div>
+            <p class="helper-note">Negative early shift works once buffered Exact captions are ready; live translation cannot predict unheard speech ahead of the speaker.</p>
+          </div>
+        </div>
+
+        <!-- SETTINGS SUBPAGE: COMPANION TOOLS -->
+        <div id="setSubCompanion" class="settings-subpage" hidden>
+          <div class="ob-glass studio-card">
+            <div class="ses-sec-head">
+              <b>Local Native Helper</b>
+              <span class="set-pill" id="compNativePill">Optional</span>
+            </div>
+            <p class="helper-note" id="compNativeDesc">Optional local yt-dlp + ffmpeg helper for audio-only fallback when direct browser streams are blocked.</p>
+            <div class="btn-pair">
+              <button type="button" class="ob-primary compact-cta" id="compEnableBtn">Enable helper</button>
+              <button type="button" class="ob-pill-glass compact-sec" id="compTestBtn">Test</button>
+              <button type="button" class="ob-pill-glass compact-sec" id="compCopyCmdBtn">Copy macOS cmd</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SETTINGS SUBPAGE: PRIVACY & PERMISSIONS -->
+        <div id="setSubPrivacy" class="settings-subpage" hidden>
+          <div class="ob-glass studio-card">
+            <div class="ses-sec-head"><b>Your Data Stays Local</b><span class="set-pill good">BYOK</span></div>
+            <ul class="privacy-bullets">
+              <li>API keys are stored in browser local/session storage on this device only.</li>
+              <li>Tab audio streams only to providers you explicitly enable in Settings.</li>
+              <li>Exact Mode strips video bytes per segment and keeps only timed subtitle JSON locally.</li>
+              <li>Up to 1,000 completed tracks stay cached locally inside IndexedDB until deleted.</li>
+            </ul>
+            <div class="btn-pair">
+              <button type="button" class="ob-pill-glass compact-sec" id="privPermsBtn">Manage permissions</button>
+              <button type="button" class="ob-pill-glass compact-sec" id="privClearCacheBtn">Clear caption cache</button>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
 
-    <!-- In-Popup Complete Settings View (Everything in One Console) -->
-    <section id="settingsView" class="subview" aria-label="Settings" hidden>
-      <div class="subview-head">
-        <button id="backFromSettings" class="back-pill sk-key" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-          <span>Back</span>
-        </button>
-        <b>All Settings</b>
-        <span class="subview-spacer" aria-hidden="true"></span>
-      </div>
-      <div id="inSettingsMsg" class="voice-feedback" role="status" aria-live="polite" hidden></div>
-
-      <!-- 01. API Keys & Access -->
-      <div class="rack-bay settings-card sk-panel" data-bevel>
-        <div class="rack-head"><span class="sk-legend">01 · Gemini Key</span><span class="status-readout-sm" id="inGeminiStatus"></span></div>
-        <div class="key-input-row">
-          <input id="inGeminiKey" class="sk-well" type="password" autocomplete="off" spellcheck="false" aria-label="Gemini API key" placeholder="AIza...">
-          <button id="inSaveGemini" class="mini-primary" type="button">Save</button>
-          <button id="inClearGemini" class="mini-ghost sk-key" type="button">Clear</button>
-        </div>
-        <div class="row"><label for="inRememberGemini">Remember on this device</label><input type="checkbox" id="inRememberGemini" class="sk-switch" checked></div>
-        <div class="row"><label for="inGeminiConsent">Allow tab audio to Google Gemini</label><input type="checkbox" id="inGeminiConsent" class="sk-switch"></div>
-      </div>
-
-      <div class="rack-bay settings-card sk-panel" data-bevel>
-        <div class="rack-head"><span class="sk-legend">02 · Groq Key &amp; Access</span><span class="status-readout-sm" id="inGroqStatus"></span></div>
-        <div class="key-input-row">
-          <input id="inGroqKey" class="sk-well" type="password" autocomplete="off" spellcheck="false" aria-label="Groq API key" placeholder="gsk_...">
-          <button id="inSaveGroq" class="mini-primary" type="button">Save</button>
-          <button id="inClearGroq" class="mini-ghost sk-key" type="button">Clear</button>
-        </div>
-        <div class="row"><label for="inRememberGroq">Remember on this device</label><input type="checkbox" id="inRememberGroq" class="sk-switch" checked></div>
-        <div class="row"><label for="inGroqConsent">Allow audio chunks to Groq Whisper</label><input type="checkbox" id="inGroqConsent" class="sk-switch"></div>
-        <div class="row">
-          <label>Site &amp; Groq access</label>
-          <span class="status-readout-sm" id="inSiteAccessStatus">All sites allowed</span>
-          <button id="inOpenExtPerms" class="mini-ghost sk-key" type="button" hidden>Manage</button>
-        </div>
-      </div>
-
-      <!-- 03. Audio Mix & Dubbing Model -->
-      <div class="rack-bay settings-card sk-panel" data-bevel>
-        <div class="rack-head"><span class="sk-legend">03 · Audio &amp; Dubbing</span></div>
-        <div class="row"><label for="inOriginalVol">Original volume</label><input type="range" id="inOriginalVol" min="0" max="1.5" step="0.05" value="1"><span class="val tabular-nums" id="inOriginalVolVal">100%</span></div>
-        <div class="row"><label for="inDubVol">Dubbed volume</label><input type="range" id="inDubVol" min="0" max="1.5" step="0.05" value="1"><span class="val tabular-nums" id="inDubVolVal">100%</span></div>
-        <div class="row"><label for="inAutoDuck">Smart original-audio ducking</label><input type="checkbox" id="inAutoDuck" class="sk-switch" checked></div>
-        <div class="row"><label for="inVoiceModel">Voice AI engine</label>
-          <span class="select-wrap grow"><select id="inVoiceModel">
-            <option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option>
-            <option value="groq-orpheus-v1">Groq Orpheus v1 (Human)</option>
-            <option value="gemini-2.5-flash-preview-tts">Gemini 2.5 Studio HD</option>
-            <option value="gemini-3.8-live">Gemini 3.8 Live</option>
-            <option value="gemini-4-live">Gemini 4 Live</option>
-            <option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite</option>
-            <option value="gemini-2.5-pro-preview-tts">Gemini 2.5 Pro Studio</option>
-          </select>
-          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
-        </div>
-        <div class="row"><label for="inVoiceName">Voice persona</label>
-          <div class="voice-inline-tools">
-            <span class="select-wrap grow"><select id="inVoiceName" aria-label="Dubbed voice persona"></select>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
-            <button id="inPreviewVoiceBtn" class="voice-play-btn" type="button" title="Listen to voice sample" aria-label="Listen to voice sample"><span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span></button>
-          </div>
-        </div>
-        <div class="row"><label for="inRecording">Save WAV + SRT on stop</label><input type="checkbox" id="inRecording" class="sk-switch"></div>
-      </div>
-
-      <!-- 04. Caption Behavior & Sync -->
-      <div class="rack-bay settings-card sk-panel" data-bevel>
-        <div class="rack-head"><span class="sk-legend">04 · Captions &amp; Engine</span></div>
-        <div class="row"><label for="inSubtitleMode">Display style</label>
-          <span class="select-wrap grow"><select id="inSubtitleMode">
-            <option value="scroll">Scrolling lines</option>
-            <option value="sentence">One sentence at a time</option>
-          </select>
-          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
-        </div>
-        <div class="row"><label for="inSubtitleLines">Lines shown</label><input type="range" id="inSubtitleLines" min="1" max="6" step="1" value="3"><span class="val tabular-nums" id="inSubtitleLinesVal">3</span></div>
-        <div class="row"><label for="inExactPrep">Background Exact extraction</label><input type="checkbox" id="inExactPrep" class="sk-switch" checked></div>
-      </div>
-
-      <!-- 05. Companion Helper & Defaults -->
-      <div class="rack-bay settings-card sk-panel" data-bevel>
-        <div class="rack-head"><span class="sk-legend">05 · Companion &amp; System</span><span class="status-readout-sm" id="inNativeBadge">Optional</span></div>
-        <p class="hint-sm" id="inNativeStatus">Optional local yt-dlp + ffmpeg audio-only helper for blocked streams.</p>
-        <div class="inline-btn-pair">
-          <button id="inGrantNative" class="mini-key sk-key" type="button">Enable helper</button>
-          <button id="inTestNative" class="mini-key sk-key" type="button">Test</button>
-          <button id="inCopyNativeCmd" class="mini-key sk-key" type="button">Copy macOS cmd</button>
-        </div>
-        <div class="milled-divider"></div>
-        <div class="adv-reset-row">
-          <span class="hint-sm">Restore factory defaults cleanly</span>
-          <button id="inResetAllSettings" class="mini-key sk-key danger-key" type="button">Reset all</button>
-        </div>
-        <p class="hint-sm">Lingo v2.0 · Zero servers · Captions &amp; cached tracks stay on this device.</p>
-      </div>
-    </section>
-
-    <!-- In-Popup Live Session Dashboard (No Separate Window Required) -->
-    <section id="sessionView" class="subview" aria-label="Session dashboard" hidden>
-      <div class="subview-head">
-        <button id="backFromSession" class="back-pill sk-key" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-          <span>Back</span>
-        </button>
-        <div class="session-head-mid">
-          <b>Session</b>
-          <span id="sLivePill" class="mini-status-tag sk-well"><i class="sk-led" id="sLiveDot"></i><span id="sLiveText">Idle</span></span>
-        </div>
-        <span class="subview-spacer" aria-hidden="true"></span>
-      </div>
-
-      <section id="sActionBanner" class="notice compact-notice" hidden>
-        <div class="notice-copy">
-          <b id="sActionTitle">Unlock background audio</b>
-          <p id="sActionText"></p>
-        </div>
-        <div class="notice-actions">
-          <button id="sActionBtn" class="sk-key" type="button">Allow &amp; Retry</button>
-        </div>
-      </section>
-
-      <div class="rack-bay sk-panel" data-bevel>
-        <div class="rack-head">
-          <span class="sk-legend">Current session</span>
-          <span id="sExactPhase" class="mini-phase sk-well">—</span>
-        </div>
-
-        <div id="sCurrentEmpty" class="empty-note">
-          No active session yet. Start Lingo on any video tab to watch 2m → 5m → 10m extraction and source failover live right here.
-        </div>
-
-        <div id="sCurrentBody" hidden>
-          <div id="sVideoTitle" class="s-video-title"></div>
-          <div class="s-progress sk-well" role="progressbar" aria-label="Exact preparation progress">
-            <i id="sProgressBar"></i>
-          </div>
-
-          <div class="s-stats-grid">
-            <div class="s-stat sk-well"><small>Status</small><b id="sStatStatus">—</b></div>
-            <div class="s-stat sk-well"><small>Source</small><b id="sStatSource">—</b></div>
-            <div class="s-stat sk-well"><small>Chunks</small><b id="sStatChunks">—</b></div>
-            <div class="s-stat sk-well"><small>Lead ahead</small><b id="sStatLead">—</b></div>
-            <div class="s-stat sk-well"><small>Coverage</small><b id="sStatCoverage">—</b></div>
-            <div class="s-stat sk-well"><small>Cues</small><b id="sStatCues">—</b></div>
-          </div>
-
-          <div id="sExactError" class="error-message" role="alert" hidden></div>
-
-          <div class="inline-btn-pair" style="margin-top:8px">
-            <button id="sRetryBtn" class="mini-key sk-key" type="button">Retry download</button>
-            <button id="sExportSrtBtn" class="mini-key sk-key" type="button" hidden>Download SRT</button>
-            <button id="sCopyDebugBtn" class="mini-key sk-key" type="button">Copy log</button>
-            <button id="sExportJsonBtn" class="mini-key sk-key" type="button">JSON</button>
-          </div>
-
-          <div id="sChunksPanel" class="s-sub-well sk-well" hidden>
-            <div class="rack-head" style="margin-bottom:6px">
-              <span class="sk-legend">Audio chunks</span>
-              <span id="sChunksMeta" class="hint-sm tabular-nums"></span>
-            </div>
-            <div id="sChunkGrid" class="s-chunk-grid"></div>
-          </div>
-
-          <div id="sDiagPanel" class="s-diag-line sk-well" hidden>
-            <span id="sDiagSummary" class="s-diag-text tabular-nums"></span>
-          </div>
-
-          <div class="s-attempts-wrap">
-            <div class="rack-head" style="margin-bottom:6px">
-              <span class="sk-legend">Source race</span>
-              <span id="sAttemptsSummary" class="hint-sm">—</span>
-            </div>
-            <ol id="sAttemptList" class="s-attempt-list"></ol>
-            <details id="sSkippedGroup" class="s-skipped" hidden>
-              <summary id="sSkippedSummary">Other absent sources</summary>
-              <ol id="sSkippedList" class="s-attempt-list"></ol>
-            </details>
-          </div>
-        </div>
-      </div>
-
-      <div class="rack-bay sk-panel" data-bevel>
-        <div class="rack-head">
-          <span class="sk-legend">Saved caption files</span>
-          <span id="sCacheSummary" class="status-readout-sm tabular-nums">0 files</span>
-        </div>
-        <div id="sCacheEmpty" class="empty-note">No saved files yet. Completed videos and 2-min live checkpoints appear here automatically.</div>
-        <ul id="sCacheList" class="s-cache-list"></ul>
-      </div>
-    </section>
-
-    <footer>
-      <span id="privacyText">Local keys · Audio processed only when active</span>
-      <div class="footer-links">
-        <a id="helpLink" href="https://github.com/mohitmeenahi/lingo#readme" target="_blank" rel="noreferrer">Guide</a>
-        <button id="footerOptionsBtn" class="footer-link-btn" type="button">Settings</button>
-      </div>
-    </footer>
+    <!-- ================= STICKY FLOATING OBSIDIAN GLASS DOCK ================= -->
+    <nav class="ob-dock ob-glass" id="bottomDock" aria-label="Primary navigation">
+      <span class="dock-indicator" id="dockIndicator" aria-hidden="true"></span>
+      <button type="button" class="dock-item active" data-route="home" id="dockHomeBtn" aria-current="page">
+        <span class="ic-slot dock-ic" data-icon="home"></span>
+        <span>Home</span>
+      </button>
+      <button type="button" class="dock-item" data-route="session" id="dockSessionBtn">
+        <span class="ic-slot dock-ic" data-icon="barChart"></span>
+        <span>Session</span>
+      </button>
+      <button type="button" class="dock-item" data-route="settings" id="dockSettingsBtn">
+        <span class="ic-slot dock-ic" data-icon="settings"></span>
+        <span>Settings</span>
+      </button>
+    </nav>
   </div>
-  <div class="toast sk-panel" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="undoBtn">Undo</button></div>
+
+  <!-- ================= MODAL OVERLAYS (Language Picker / Voice Picker / Confirm) ================= -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <!-- Language Picker Modal -->
+    <section class="ob-modal ob-glass" id="langModal" role="dialog" aria-modal="true" aria-labelledby="langModalTitle" hidden>
+      <div class="modal-head">
+        <h3 id="langModalTitle">Select Target Language</h3>
+        <button type="button" class="ob-circle-btn sm" data-close-modal aria-label="Close"><span class="ic-slot" data-icon="x"></span></button>
+      </div>
+      <div class="search-field ob-glass-soft">
+        <span class="ic-slot" data-icon="search"></span>
+        <input type="search" id="langSearchInput" placeholder="Search language or code…" aria-label="Search languages">
+      </div>
+      <div class="modal-list" id="langModalList" role="listbox" aria-label="Target languages"></div>
+    </section>
+
+    <!-- Voice Picker Modal -->
+    <section class="ob-modal ob-glass" id="voiceModal" role="dialog" aria-modal="true" aria-labelledby="voiceModalTitle" hidden>
+      <div class="modal-head">
+        <h3 id="voiceModalTitle">Select AI Voice</h3>
+        <button type="button" class="ob-circle-btn sm" data-close-modal aria-label="Close"><span class="ic-slot" data-icon="x"></span></button>
+      </div>
+      <div class="subtabs ob-glass-soft compact" id="voiceFilterTabs" role="tablist">
+        <button type="button" class="subtab-btn active" data-vfilter="all" role="tab" aria-selected="true">All</button>
+        <button type="button" class="subtab-btn" data-vfilter="orpheus" role="tab" aria-selected="false">Human (Groq)</button>
+        <button type="button" class="subtab-btn" data-vfilter="gemini" role="tab" aria-selected="false">Gemini HD</button>
+      </div>
+      <div class="modal-list" id="voiceModalList" role="listbox" aria-label="AI voices"></div>
+    </section>
+
+    <!-- Confirm Reset / Delete Dialog -->
+    <section class="ob-modal ob-glass confirm-modal" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" hidden>
+      <div class="modal-head">
+        <h3 id="confirmTitle">Confirm Action</h3>
+        <button type="button" class="ob-circle-btn sm" data-close-modal aria-label="Close"><span class="ic-slot" data-icon="x"></span></button>
+      </div>
+      <p class="confirm-body" id="confirmBody"></p>
+      <div class="confirm-options" id="confirmOptions" hidden>
+        <label class="check-line"><input type="checkbox" id="confirmAlsoCache"> Also clear saved caption cache</label>
+        <label class="check-line"><input type="checkbox" id="confirmAlsoKeys"> Also remove stored Gemini &amp; Groq keys</label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="ob-pill-glass compact-sec" data-close-modal>Cancel</button>
+        <button type="button" class="ob-primary compact-cta danger-cta" id="confirmProceedBtn">Confirm</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Undo / Feedback Toast -->
+  <div class="ob-toast ob-glass" id="popupToast" role="status" aria-live="polite" hidden>
+    <span id="popupToastText">Updated</span>
+    <button type="button" class="toast-undo-btn" id="popupToastUndo" hidden>Undo</button>
+  </div>
+
   <script src="exact-engine.js"></script>
   <script src="exact-failover.js"></script>
-  <script src="skeuomorphic.js"></script>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="icons/icon32.png" type="image/png">
-  <link rel="stylesheet" href="skeuomorphic.css">
+  <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="session.css">
   <title>Lingo · Session</title>
 </head>
-<body>
-  <header class="topbar sk-panel" data-bevel>
+<body class="ob-backdrop">
+  <header class="topbar ob-glass">
     <span class="brand">
-      <span class="brand-mark"><img src="assets/lingo-logo.png" alt=""></span>
+      <span class="brand-mark"><img src="assets/logo.svg" alt=""></span>
       <span><b>Lingo</b><small>Session dashboard</small></span>
     </span>
     <span class="top-actions">
@@ -21,7 +21,7 @@
         <span>Exact prep</span>
         <span class="exact-toggle-switch" aria-hidden="true"><i></i></span>
       </button>
-      <button id="retryExactButton" class="ghost-button accent sk-key" type="button"><span class="sk-sweep" aria-hidden="true" hidden></span>Retry download</button>
+      <button id="retryExactButton" class="ghost-button accent ob-pill-glass" type="button"><span class="sk-sweep" aria-hidden="true" hidden></span>Retry download</button>
       <button id="copyDebugButton" class="ghost-button" type="button">Copy debug log</button>
       <button id="exportDebugButton" class="ghost-button" type="button">Export JSON</button>
       <button id="refreshButton" class="ghost-button" type="button" title="Refresh status">
@@ -32,7 +32,7 @@
   </header>
 
   <main class="shell">
-    <section id="actionBanner" class="card sk-panel action-banner" hidden data-bevel>
+    <section id="actionBanner" class="card ob-glass action-banner" hidden>
       <div class="action-banner-body">
         <span class="action-badge">Action needed</span>
         <div>
@@ -47,7 +47,7 @@
       </div>
     </section>
 
-    <section class="card sk-panel" aria-labelledby="currentHeading" data-bevel>
+    <section class="card ob-glass" aria-labelledby="currentHeading">
       <div class="card-head">
         <h1 id="currentHeading">Current session</h1>
         <span id="exactPhase" class="phase">—</span>
@@ -111,7 +111,7 @@
       <p class="hint" id="liveHint"></p>
     </section>
 
-    <section class="card sk-panel" aria-labelledby="cacheHeading" data-bevel>
+    <section class="card ob-glass" aria-labelledby="cacheHeading">
       <div class="card-head">
         <h1 id="cacheHeading">Saved caption files</h1>
         <span id="cacheSummary" class="phase">—</span>
@@ -124,7 +124,6 @@
 
   <script src="exact-engine.js"></script>
   <script src="exact-failover.js"></script>
-  <script src="skeuomorphic.js"></script>
   <script src="session.js"></script>
 </body>
 </html>
