@@ -3,7 +3,7 @@
  * - Uses live route views cleanly (no ID-stripping cloneNode hacks that break CSS layout!)
  * - Silk Flow (~540ms): coordinated simultaneous cross-motion for Home <-> Session <-> Settings
  * - Container Transform (~560ms open / ~500ms close): live FLIP + radius morph for Studio / Library
- * - Floating Capsule (~500ms): continuous sliding glass pill across segmented tab bars
+ * - Floating Capsule (~340ms): single uninterrupted sliding glass pill across segmented tab bars
  * 100% interruptible mid-flight with zero orphan nodes or stuck visibility.
  */
 
@@ -11,7 +11,7 @@ const SILK_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const SILK_FLOW_MS = 540;
 const SILK_CONTAINER_OPEN_MS = 560;
 const SILK_CONTAINER_CLOSE_MS = 500;
-const SILK_CAPSULE_MS = 500;
+const SILK_CAPSULE_MS = 340;
 
 const DOCK_INDEX = {
   home: 0,
@@ -25,6 +25,7 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
   if (!activeBtn) return null;
 
   let capsule = tablistEl.querySelector(':scope > .floating-capsule');
+  const firstMount = !capsule;
   if (!capsule) {
     capsule = document.createElement('span');
     capsule.className = 'floating-capsule';
@@ -32,20 +33,46 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
     tablistEl.prepend(capsule);
   }
 
-  const left = activeBtn.offsetLeft || 0;
-  const top = activeBtn.offsetTop || 0;
-  const width = activeBtn.offsetWidth || 0;
-  const height = activeBtn.offsetHeight || 0;
-  if (width <= 0 || height <= 0) return capsule;
+  const tr = tablistEl.getBoundingClientRect?.();
+  const br = activeBtn.getBoundingClientRect?.();
+  const hasRects = tr && br && br.width > 0 && br.height > 0;
+  let left = activeBtn.offsetLeft || 0;
+  let top = activeBtn.offsetTop || 0;
+  let width = activeBtn.offsetWidth || 0;
+  let height = activeBtn.offsetHeight || 0;
+  if (hasRects) {
+    const cs = globalThis.getComputedStyle?.(tablistEl);
+    const bl = parseFloat(cs?.borderLeftWidth || '0') || 0;
+    const bt = parseFloat(cs?.borderTopWidth || '0') || 0;
+    left = br.left - tr.left - bl;
+    top = br.top - tr.top - bt;
+    width = br.width;
+    height = br.height;
+  }
+  if (width <= 0 || height <= 0) {
+    delete tablistEl.dataset.capsuleReady;
+    if (typeof globalThis.requestAnimationFrame === 'function' && !tablistEl._capsuleRetryRaf) {
+      tablistEl._capsuleRetryRaf = globalThis.requestAnimationFrame(() => {
+        tablistEl._capsuleRetryRaf = 0;
+        if (tablistEl.isConnected && activeBtn.offsetWidth > 0) {
+          syncFloatingCapsule(tablistEl, { immediate: true });
+        }
+      });
+    }
+    return capsule;
+  }
 
-  if (immediate) capsule.dataset.immediate = '1';
+  const shouldSnap = immediate || firstMount || capsule.dataset.positioned !== '1';
+  if (shouldSnap) capsule.dataset.immediate = '1';
   else delete capsule.dataset.immediate;
 
+  tablistEl.dataset.capsuleReady = '1';
   capsule.style.width = `${width}px`;
   capsule.style.height = `${height}px`;
   capsule.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+  capsule.dataset.positioned = '1';
 
-  if (immediate) {
+  if (shouldSnap) {
     void capsule.offsetWidth;
     delete capsule.dataset.immediate;
   }
@@ -430,7 +457,7 @@ export function createTransitionEngine({
     ], { duration: SILK_FLOW_MS, easing: SILK_EASE }));
   }
 
-  function transitionTabPane(paneEl, { tablistEl = null, outgoingPaneEl = null } = {}) {
+  function transitionTabPane(paneEl, { tablistEl = null } = {}) {
     if (tablistEl) syncFloatingCapsule(tablistEl, { immediate: false });
     if (!paneEl || typeof paneEl.animate !== 'function') return;
     ++navToken;
@@ -439,18 +466,10 @@ export function createTransitionEngine({
       return;
     }
 
-    if (outgoingPaneEl && outgoingPaneEl !== paneEl && typeof outgoingPaneEl.animate === 'function') {
-      // Smooth parallel subtle scale-fade on outgoing pane without blurring icons elsewhere
-      trackAnimation(paneEl.animate([
-        { opacity: 0, transform: 'scale(0.97)', filter: 'blur(2px)' },
-        { opacity: 1, transform: 'scale(1)', filter: 'blur(0px)' }
-      ], { duration: SILK_CAPSULE_MS, easing: SILK_EASE }));
-      return;
-    }
-
+    syncAllFloatingCapsules(paneEl, { immediate: true });
     trackAnimation(paneEl.animate([
-      { opacity: 0, transform: 'scale(0.97)', filter: 'blur(2px)' },
-      { opacity: 1, transform: 'scale(1)', filter: 'blur(0px)' }
+      { opacity: 0.35, transform: 'scale(0.988)' },
+      { opacity: 1, transform: 'scale(1)' }
     ], { duration: SILK_CAPSULE_MS, easing: SILK_EASE }));
   }
 

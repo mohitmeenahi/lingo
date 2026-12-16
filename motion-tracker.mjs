@@ -336,9 +336,10 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       nearSet.clear();
       for (const el of nextNear) nearSet.add(el);
 
-      // Layer E: Strict viewport-space Pearl Bloom on stable anchors
+      // Layer E: Strict viewport-space Pearl Bloom + localized icon choreography on stable anchors
       const icons = getVisibleIconAnchors();
       const nextPearl = new Map();
+      const labelHover = elTarget?.closest?.('.play-label-wrap');
       for (let i = 0; i < icons.length; i += 1) {
         const anchor = icons[i];
         const r = getRect(anchor);
@@ -348,8 +349,9 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
         const dx = pendingX - cx;
         const dy = pendingY - cy;
         const d2 = dx * dx + dy * dy;
-        if (d2 <= PEARL_RADIUS_SQ) {
-          const inf = Math.exp(-d2 / PEARL_SIGMA_SQ_2);
+        const directLabel = labelHover && anchor.closest?.('.play-label-wrap') === labelHover;
+        if (d2 <= PEARL_RADIUS_SQ || directLabel) {
+          const inf = directLabel ? Math.max(Math.exp(-d2 / PEARL_SIGMA_SQ_2), 0.72) : Math.exp(-d2 / PEARL_SIGMA_SQ_2);
           if (inf >= 0.06) {
             const val = inf.toFixed(3);
             nextPearl.set(anchor, val);
@@ -357,6 +359,8 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
               anchor.style.setProperty('--pearl', val);
               anchor.setAttribute('data-pearl-hot', '1');
             }
+            if (inf >= 0.28 || directLabel) anchor.setAttribute('data-icon-hot', '1');
+            else anchor.removeAttribute('data-icon-hot');
           }
         }
       }
@@ -364,6 +368,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
         if (!nextPearl.has(prev)) {
           prev.style.removeProperty('--pearl');
           prev.removeAttribute('data-pearl-hot');
+          prev.removeAttribute('data-icon-hot');
         }
       }
       pearlMap.clear();
@@ -417,6 +422,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
     for (const prev of pearlMap.keys()) {
       prev.style.removeProperty('--pearl');
       prev.removeAttribute('data-pearl-hot');
+      prev.removeAttribute('data-icon-hot');
     }
     pearlMap.clear();
     for (const s of activeSearchSet) s.removeAttribute('data-search-near');

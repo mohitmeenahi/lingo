@@ -486,7 +486,7 @@ function triggerExactBurst() {
     for (const badge of document.querySelectorAll('.exact-badge')) {
       badge.classList.remove('is-exact-burst');
     }
-  }, 1580);
+  }, 1620);
 }
 
 async function applyExactModeToggle(next, {userInitiated = false} = {}) {
@@ -916,12 +916,14 @@ function openVoicePicker() {
         t.classList.toggle('active', t === tab);
         t.setAttribute('aria-selected', String(t === tab));
       });
+      transitionEng?.syncFloatingCapsule($('#voiceFilterTabs'), {immediate: false});
       renderList();
     };
   });
 
   renderList();
   openBackdropModal('#voiceModal');
+  transitionEng?.syncFloatingCapsule($('#voiceFilterTabs'), {immediate: true});
   requestAnimationFrame(() => listEl.querySelector('.modal-option')?.focus());
 }
 

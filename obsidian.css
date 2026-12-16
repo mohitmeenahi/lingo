@@ -119,7 +119,7 @@
   --silk-text-ms: 340ms;
   --silk-flow-ms: 550ms;
   --silk-container-ms: 650ms;
-  --silk-capsule-ms: 500ms;
+  --silk-capsule-ms: 340ms;
   --silk-bloom-ms: 360ms;
   --silk-ripple-ms: 650ms;
   --silk-stretch-ms: 470ms;
@@ -708,18 +708,14 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
 
 /* ================= PROJECT SILK: 11 LOCKED INTERACTIONS ================= */
 
-/* 1. Ready to Translate: Gaussian spatial magnetic letter-lift */
+/* 1. Chromatic Flow: Stationary Gaussian cursor-responsive blue typography */
 .silk-char {
   display: inline;
-  transform: translate3d(0, var(--sy, 0px), 0);
-  transition: color 180ms var(--silk-ease), filter 180ms var(--silk-ease);
+  transition: color 180ms var(--silk-ease);
 }
 
 [data-silk-active="1"] > .silk-char:not(.silk-space) {
-  display: inline-block;
-  vertical-align: baseline;
-  will-change: transform;
-  filter: brightness(calc(1 + var(--sb, 0) * 0.16));
+  display: inline;
 }
 
 .silk-space {
@@ -727,8 +723,7 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
 }
 
 [data-silk-near="1"] {
-  filter: brightness(1.06);
-  transition: filter var(--silk-text-ms) var(--silk-ease);
+  transition: color 200ms var(--silk-ease);
 }
 
 /* 2. Pearl Bloom: Separated Sharp Foreground SVG + Diffused Behind-Icon Optical Halo */
@@ -754,21 +749,33 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;
   opacity: var(--pearl, 0);
-  transform: translate(-50%, -50%) scale(calc(0.62 + var(--pearl, 0) * 0.48));
+  transform: translate(-50%, -50%) scale(calc(0.65 + var(--pearl, 0) * 0.50));
   background: radial-gradient(
     circle,
-    rgba(255, 255, 255, 0.46) 0%,
-    rgba(205, 232, 255, 0.26) 42%,
-    rgba(148, 202, 255, 0.10) 68%,
-    transparent 82%
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(196, 228, 255, 0.34) 40%,
+    rgba(116, 192, 255, 0.14) 68%,
+    transparent 84%
   );
-  transition: opacity 150ms var(--silk-ease);
+  transition: opacity 150ms var(--silk-ease), transform 200ms var(--silk-ease);
+}
+
+.ic-slot[data-icon="sparkles"]::before {
+  width: 38px;
+  height: 38px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(222, 206, 255, 0.54) 34%,
+    rgba(130, 198, 255, 0.24) 64%,
+    transparent 84%
+  );
 }
 
 .brand-logo::before {
@@ -778,6 +785,10 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
 
 .ic-slot[data-pearl-hot="1"] > svg {
   color: #ffffff;
+}
+
+.info-btn .ic-slot[data-pearl-hot="1"] > svg {
+  color: #dbeafe;
 }
 
 .dock-item.active .dock-ic::before {
@@ -839,16 +850,24 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   position: absolute;
   left: 0;
   top: 0;
-  border-radius: inherit;
+  border-radius: 9px;
   pointer-events: none;
   z-index: 0;
-  background: linear-gradient(160deg, rgba(190, 224, 255, 0.22), rgba(77, 163, 255, 0.14));
-  border: 1px solid rgba(214, 236, 255, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 4px 14px rgba(10, 24, 52, 0.36);
+  background: var(--ob-primary);
+  border: 1px solid rgba(190, 226, 255, 0.44);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.32), 0 2px 10px rgba(8, 96, 255, 0.42);
   transition:
     transform var(--silk-capsule-ms) var(--silk-ease),
     width var(--silk-capsule-ms) var(--silk-ease),
     height var(--silk-capsule-ms) var(--silk-ease);
+  will-change: transform, width;
+}
+
+.subtabs[data-capsule-ready="1"] > .subtab-btn.active,
+.studio-tabs[data-capsule-ready="1"] > .studio-tab.active {
+  color: #ffffff;
+  background: transparent;
+  box-shadow: none;
 }
 
 .floating-capsule[data-immediate="1"] {
