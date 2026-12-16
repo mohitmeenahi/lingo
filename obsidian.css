@@ -110,22 +110,26 @@
   --lingo-hover: 165ms;
   --lingo-press: 85ms;
   --lingo-release: 180ms;
-  --lingo-icon: 250ms;
-  --lingo-text: 340ms;
-  --lingo-route: 550ms;
-  --lingo-shared: 650ms;
+  --lingo-icon: 320ms;
+  --lingo-icon-return: 420ms;
+  --lingo-text: 280ms;
+  --lingo-route: 520ms;
+  --lingo-shared: 580ms;
   --lingo-electric: 1550ms;
   --silk-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --silk-text-ms: 340ms;
-  --silk-flow-ms: 550ms;
-  --silk-container-ms: 650ms;
-  --silk-capsule-ms: 340ms;
-  --silk-bloom-ms: 360ms;
+  --silk-shared-ease: cubic-bezier(0.65, 0, 0.35, 1);
+  --silk-text-ms: 280ms;
+  --silk-flow-ms: 520ms;
+  --silk-container-ms: 580ms;
+  --silk-container-open-ms: 580ms;
+  --silk-container-close-ms: 540ms;
+  --silk-capsule-ms: 420ms;
+  --silk-bloom-ms: 320ms;
   --silk-ripple-ms: 650ms;
-  --silk-stretch-ms: 470ms;
+  --silk-stretch-ms: 380ms;
   --silk-search-ms: 400ms;
-  --silk-unfold-ms: 430ms;
-  --silk-reveal-ms: 450ms;
+  --silk-unfold-ms: 280ms;
+  --silk-reveal-ms: 240ms;
   --silk-electric-ms: 1550ms;
   --lingo-icon-scale: 1.16;
   --lingo-icon-scale-major: 1.22;
@@ -220,7 +224,7 @@ p {
   outline-offset: 2px;
 }
 
-/* Global Ambient Pointer Illumination Field (Layer A — zero DOM style cascade) */
+/* Global Ambient Pointer Illumination Field (Layer A — single shared light source) */
 .ambient-cursor-field {
   position: fixed;
   inset: 0;
@@ -228,16 +232,17 @@ p {
   pointer-events: none;
   opacity: 0;
   background: radial-gradient(
-    138px 138px at var(--global-px, 50%) var(--global-py, 50%),
-    rgba(130, 206, 255, 0.14) 0%,
-    rgba(96, 178, 255, 0.06) 44%,
+    144px 144px at var(--global-px, 50%) var(--global-py, 50%),
+    rgba(130, 206, 255, 0.17) 0%,
+    rgba(96, 178, 255, 0.08) 44%,
     transparent 76%
   );
-  transition: opacity 220ms var(--silk-ease);
+  transition: opacity 250ms var(--silk-ease);
 }
 
 .ambient-cursor-field[data-active="1"] {
   opacity: 1;
+  transition: opacity 180ms var(--silk-ease);
 }
 
 /* Liquid Glass Containers & Cursor-Following Reflection Surface (Layers B + D) */
@@ -726,7 +731,7 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   transition: color 200ms var(--silk-ease);
 }
 
-/* 2. Pearl Bloom: Separated Sharp Foreground SVG + Diffused Behind-Icon Optical Halo */
+/* 2. Icon Architecture: Ordinary icons use zero independent glow; ONLY AI Dubbing star blooms on proximity */
 .ic-slot,
 .nav-chevron,
 .chev-ic,
@@ -739,60 +744,37 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
 .brand-logo > svg {
   position: relative;
   z-index: 1;
-  transition: color 180ms var(--silk-ease);
+  transition: transform var(--lingo-icon-return) var(--silk-ease), color 180ms var(--silk-ease);
 }
 
-.ic-slot::before,
-.brand-logo::before,
-.look-card-check::before {
+.play-cell .ic-slot[data-icon="sparkles"]::before {
   content: "";
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 28px;
-  height: 28px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;
   opacity: var(--pearl, 0);
-  transform: translate(-50%, -50%) scale(calc(0.65 + var(--pearl, 0) * 0.50));
+  transform: translate(-50%, -50%) scale(calc(0.68 + var(--pearl, 0) * 0.48));
   background: radial-gradient(
     circle,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(196, 228, 255, 0.34) 40%,
-    rgba(116, 192, 255, 0.14) 68%,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(196, 218, 255, 0.56) 36%,
+    rgba(96, 178, 255, 0.24) 66%,
     transparent 84%
   );
-  transition: opacity 150ms var(--silk-ease), transform 200ms var(--silk-ease);
+  transition: opacity 320ms var(--silk-ease), transform 320ms var(--silk-ease);
 }
 
-.ic-slot[data-icon="sparkles"]::before {
-  width: 38px;
-  height: 38px;
-  background: radial-gradient(
-    circle,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(222, 206, 255, 0.54) 34%,
-    rgba(130, 198, 255, 0.24) 64%,
-    transparent 84%
-  );
+.play-cell .ic-slot[data-icon="sparkles"][data-pearl-hot="1"]::before {
+  transition: opacity 180ms var(--silk-ease), transform 180ms var(--silk-ease);
 }
 
-.brand-logo::before {
-  width: 44px;
-  height: 44px;
-}
-
-.ic-slot[data-pearl-hot="1"] > svg {
+.play-cell .ic-slot[data-icon="sparkles"][data-pearl-hot="1"] > svg {
   color: #ffffff;
-}
-
-.info-btn .ic-slot[data-pearl-hot="1"] > svg {
-  color: #dbeafe;
-}
-
-.dock-item.active .dock-ic::before {
-  opacity: calc(max(0.45, var(--pearl, 0)));
 }
 
 /* 3. Silk Flow, Container Transform & Floating Capsule */
@@ -824,9 +806,17 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   position: absolute;
   pointer-events: none;
   z-index: 12;
-  background: linear-gradient(155deg, rgba(164, 204, 255, 0.14), rgba(14, 22, 38, 0.42));
-  border: 1px solid rgba(206, 228, 255, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 12px 32px rgba(3, 8, 20, 0.45);
+  background: linear-gradient(155deg, rgba(164, 204, 255, 0.18), rgba(14, 24, 44, 0.88));
+  border: 1px solid rgba(180, 218, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 12px 32px rgba(3, 8, 20, 0.52);
+  will-change: transform, opacity;
+}
+
+.silk-container-proxy.is-reverse-proxy {
+  z-index: 14;
+  background: linear-gradient(160deg, rgba(16, 28, 52, 0.98), rgba(8, 15, 30, 0.99));
+  border: 1px solid rgba(156, 208, 255, 0.44);
+  box-shadow: inset 0 1px 1px rgba(215, 236, 255, 0.28), 0 18px 42px rgba(2, 6, 18, 0.72);
 }
 
 .silk-tab-outgoing {
@@ -853,14 +843,28 @@ input[type="range"].ob-range:disabled::-webkit-slider-thumb {
   border-radius: 9px;
   pointer-events: none;
   z-index: 0;
-  background: var(--ob-primary);
-  border: 1px solid rgba(190, 226, 255, 0.44);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.32), 0 2px 10px rgba(8, 96, 255, 0.42);
   transition:
     transform var(--silk-capsule-ms) var(--silk-ease),
     width var(--silk-capsule-ms) var(--silk-ease),
     height var(--silk-capsule-ms) var(--silk-ease);
   will-change: transform, width;
+}
+
+.floating-capsule-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  transform-origin: center;
+  background: var(--ob-primary);
+  border: 1px solid rgba(190, 226, 255, 0.44);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.32), 0 2px 10px rgba(8, 96, 255, 0.42);
+}
+
+.subtabs[data-capsule-ready="1"] > .subtab-btn,
+.studio-tabs[data-capsule-ready="1"] > .studio-tab {
+  background: transparent;
+  box-shadow: none;
 }
 
 .subtabs[data-capsule-ready="1"] > .subtab-btn.active,
@@ -953,10 +957,6 @@ button.align-btn {
 .search-field:focus-within {
   border-color: rgba(208, 232, 255, 0.44);
   box-shadow: 0 0 0 3px rgba(175, 218, 255, 0.14), 0 0 18px rgba(160, 205, 255, 0.22);
-}
-
-.search-field:focus-within .ic-slot::before {
-  opacity: 0.92;
 }
 
 .search-field:focus-within .ic-slot > svg {

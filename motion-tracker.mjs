@@ -5,7 +5,7 @@
  *  - Layer B: Localized Glass Surface Specular (--pointer-x / --pointer-y, data-pointer-hot="1")
  *  - Layer C: Smooth Interpolated Preset Image Parallax (.look-card -> --pan-x / --pan-y, exponential lerp)
  *  - Layer D: Bounded 24px Surface Neighbor Proximity (data-near="1")
- *  - Layer E: Stable-Anchor Pearl Bloom (--pearl 0..1 within 46px viewport distance -> CSS behind-icon halo)
+ *  - Layer E: Stable-Anchor Proximity + AI Dubbing Starlight Bloom (--pearl ONLY on AI Dubbing sparkles, data-icon-hot="1" for crisp icon motion)
  *  - Layer F: Illuminated Search proximity (data-search-near="1" within 42px)
  * Automatically pauses when idle/settled/hidden or under prefers-reduced-motion.
  */
@@ -59,7 +59,7 @@ const SURFACE_SELECTOR = [
   '.ses-video-card',
   '.ses-progress-card',
   '.ses-stat',
-  '.ses-sync-card',
+  '.ses-offset-card',
   '.ses-section',
   '.saved-header-bar',
   '.saved-item',
@@ -86,9 +86,10 @@ const SURFACE_SELECTOR = [
 ].join(',');
 
 const SURFACE_PROXIMITY_PX = 24;
-const PEARL_RADIUS_PX = 46;
+const ICON_PROXIMITY_PX = 38;
+const PEARL_RADIUS_PX = 54;
 const PEARL_RADIUS_SQ = PEARL_RADIUS_PX * PEARL_RADIUS_PX;
-const PEARL_SIGMA_SQ_2 = 2 * 24 * 24;
+const PEARL_SIGMA_SQ_2 = 2 * 28 * 28;
 const SEARCH_RADIUS_SQ = 42 * 42;
 const PAN_TIME_CONSTANT_MS = 78;
 const PAN_SETTLE_EPS = 0.004;
@@ -336,10 +337,11 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       nearSet.clear();
       for (const el of nextNear) nearSet.add(el);
 
-      // Layer E: Strict viewport-space Pearl Bloom + localized icon choreography on stable anchors
+      // Layer E: Stable-anchor icon proximity motion + AI Dubbing Starlight Bloom exception
       const icons = getVisibleIconAnchors();
       const nextPearl = new Map();
       const labelHover = elTarget?.closest?.('.play-label-wrap');
+      const iconHoverRadiusSq = ICON_PROXIMITY_PX * ICON_PROXIMITY_PX;
       for (let i = 0; i < icons.length; i += 1) {
         const anchor = icons[i];
         const r = getRect(anchor);
@@ -350,16 +352,19 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
         const dy = pendingY - cy;
         const d2 = dx * dx + dy * dy;
         const directLabel = labelHover && anchor.closest?.('.play-label-wrap') === labelHover;
-        if (d2 <= PEARL_RADIUS_SQ || directLabel) {
-          const inf = directLabel ? Math.max(Math.exp(-d2 / PEARL_SIGMA_SQ_2), 0.72) : Math.exp(-d2 / PEARL_SIGMA_SQ_2);
-          if (inf >= 0.06) {
-            const val = inf.toFixed(3);
+        const isDubStar = Boolean(anchor.dataset?.icon === 'sparkles' && anchor.closest?.('.play-cell'));
+        const maxSq = isDubStar ? PEARL_RADIUS_SQ : iconHoverRadiusSq;
+        if (d2 <= maxSq || directLabel) {
+          const inf = directLabel ? Math.max(Math.exp(-d2 / PEARL_SIGMA_SQ_2), 0.78) : Math.exp(-d2 / PEARL_SIGMA_SQ_2);
+          const hot = directLabel || d2 <= iconHoverRadiusSq;
+          const val = isDubStar ? inf.toFixed(3) : (hot ? '1' : '0');
+          if (isDubStar || hot) {
             nextPearl.set(anchor, val);
-            if (pearlMap.get(anchor) !== val) {
+            if (isDubStar && pearlMap.get(anchor) !== val) {
               anchor.style.setProperty('--pearl', val);
               anchor.setAttribute('data-pearl-hot', '1');
             }
-            if (inf >= 0.28 || directLabel) anchor.setAttribute('data-icon-hot', '1');
+            if (hot) anchor.setAttribute('data-icon-hot', '1');
             else anchor.removeAttribute('data-icon-hot');
           }
         }

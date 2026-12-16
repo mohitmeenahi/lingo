@@ -314,26 +314,16 @@
             </button>
           </div>
 
-          <!-- Inline Sync & Timing Card -->
-          <div class="ses-sync-card ob-glass">
-            <div class="ses-sync-top">
-              <div class="row-title-sm"><span class="ic-slot" data-icon="clock"></span><b>Sync &amp; Timing</b></div>
-              <div class="sync-controls-right">
-                <span class="sync-state-tag" id="sesSyncTag">Aligned</span>
-                <button type="button" class="ob-switch" id="sesAutoSyncSwitch" role="switch" aria-checked="true" aria-label="AI Auto-sync">
-                  <span class="ob-switch-thumb" aria-hidden="true"></span>
-                </button>
-              </div>
-            </div>
+          <!-- Standalone Manual Offset Control -->
+          <div class="ses-offset-card ob-glass-soft" id="sesOffsetCard">
             <div class="slider-line">
-              <span class="slider-lbl">Offset</span>
+              <span class="slider-lbl">Manual offset</span>
               <input type="range" class="ob-range" id="sesDelaySlider" min="-5000" max="5000" step="250" value="-750" aria-label="Manual timing offset">
-              <span class="slider-val tabular-nums" id="sesDelayVal">AI Lock</span>
+              <span class="slider-val tabular-nums" id="sesDelayVal">-0.75s</span>
               <button type="button" class="mini-icon-btn" id="sesResetDelayBtn" aria-label="Reset timing to -0.75s" title="Reset to -0.75s">
                 <span class="ic-slot" data-icon="rotateCcw"></span>
               </button>
             </div>
-            <p class="helper-note" id="sesSyncNote">AI auto-sync controls alignment; turn off for manual offset (-5s early to +5s late).</p>
           </div>
 
           <!-- Chunk Primer Timeline (2m -> 5m -> 10m) -->
@@ -681,13 +671,6 @@
             <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
           </button>
 
-          <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowSync">
-            <span class="ob-icon-badge"><span class="ic-slot" data-icon="waveform"></span></span>
-            <div class="set-copy"><b>Sync &amp; Timing</b><small>AI auto-sync and manual offset</small></div>
-            <span class="set-pill" id="setSyncPill">Auto-sync</span>
-            <span class="ic-slot chev-ic" data-icon="chevronRight"></span>
-          </button>
-
           <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowCaptionsEngine">
             <span class="ob-icon-badge"><span class="ic-slot" data-icon="captions"></span></span>
             <div class="set-copy"><b>Captions &amp; Engine</b><small>Display style, line count &amp; recording</small></div>
@@ -855,27 +838,12 @@
               <label for="setSubExactSwitch">Background Exact extraction</label>
               <button type="button" class="ob-switch exact-switch" id="setSubExactSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
             </div>
-          </div>
-        </div>
-
-        <!-- SETTINGS SUBPAGE: SYNC & TIMING -->
-        <div id="setSubSync" class="settings-subpage" hidden>
-          <div class="ob-glass studio-card">
-            <div class="control-row">
-              <div>
-                <b>AI auto-sync</b>
-                <small class="block-sub">Continuously aligns subtitles to speech</small>
-              </div>
-              <span class="set-pill" id="setSyncStatusPill">Active</span>
-              <button type="button" class="ob-switch" id="setAutoSyncSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
-            </div>
             <div class="control-row slider-row" id="setDelayRow">
               <label for="setDelaySlider">Manual offset</label>
               <input type="range" class="ob-range" id="setDelaySlider" min="-5000" max="5000" step="250" value="-750">
-              <span class="val tabular-nums" id="setDelayVal">AI Lock</span>
+              <span class="val tabular-nums" id="setDelayVal">-0.75s</span>
               <button type="button" class="mini-reset" id="setResetDelayBtn" aria-label="Reset timing to -0.75s"><span class="ic-slot" data-icon="rotateCcw"></span></button>
             </div>
-            <p class="helper-note">Negative early shift works once buffered Exact captions are ready; live translation cannot predict unheard speech ahead of the speaker.</p>
           </div>
         </div>
 

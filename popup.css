@@ -93,7 +93,7 @@ body {
   display: block;
   overflow: visible;
   transform-origin: center;
-  transition: transform var(--lingo-icon) var(--ease-out), color 160ms var(--silk-ease);
+  transition: transform var(--lingo-icon-return, 420ms) var(--silk-ease), color 180ms var(--silk-ease);
 }
 
 /* ---------- HOME HEADER & PRISM IGNITION BRANDING ---------- */
@@ -1335,7 +1335,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   color: var(--ob-muted);
-  transition: background-color var(--lingo-hover) var(--lingo-motion-ease), color var(--lingo-hover) var(--lingo-motion-ease), transform var(--lingo-release) var(--lingo-motion-ease);
+  transition: color var(--lingo-hover) var(--silk-ease), transform var(--lingo-press) var(--silk-ease);
 }
 
 .subtab-btn::after,
@@ -1686,7 +1686,12 @@ body {
   height: 13px;
 }
 
-.ses-sync-card,
+.ses-offset-card {
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 12px;
+}
+
 .ses-section {
   min-width: 0;
   padding: 11px 12px;
@@ -1695,7 +1700,6 @@ body {
   gap: 8px;
 }
 
-.ses-sync-top,
 .ses-sec-head {
   display: flex;
   align-items: center;
@@ -1715,26 +1719,6 @@ body {
   color: var(--ob-cyan);
 }
 
-.sync-controls-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sync-state-tag {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  background: rgba(67, 229, 160, 0.16);
-  color: var(--ob-green);
-}
-
-.sync-state-tag.off {
-  background: rgba(160, 186, 224, 0.16);
-  color: var(--ob-muted);
-}
-
 .slider-line {
   display: flex;
   align-items: center;
@@ -1747,8 +1731,14 @@ body {
   flex: none;
 }
 
+.slider-line .ob-range {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .slider-val {
   min-width: 48px;
+  flex: none;
   text-align: right;
   font-size: 11.5px;
   font-weight: 600;
@@ -1758,6 +1748,7 @@ body {
 .mini-reset {
   width: 26px;
   height: 26px;
+  flex: none;
   border-radius: 7px;
   display: inline-grid;
   place-items: center;
@@ -1987,7 +1978,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   color: var(--ob-muted);
-  transition: background-color var(--lingo-hover) var(--lingo-motion-ease), color var(--lingo-hover) var(--lingo-motion-ease), transform var(--lingo-release) var(--lingo-motion-ease);
+  transition: color var(--lingo-hover) var(--silk-ease), transform var(--lingo-press) var(--silk-ease);
 }
 
 .studio-tab.active {
@@ -2585,7 +2576,7 @@ body {
 .ses-video-card,
 .ses-progress-card,
 .ses-stat,
-.ses-sync-card,
+.ses-offset-card,
 .ses-section,
 .saved-header-bar,
 .saved-item,
@@ -2609,7 +2600,7 @@ body {
 .ses-video-card::after,
 .ses-progress-card::after,
 .ses-stat::after,
-.ses-sync-card::after,
+.ses-offset-card::after,
 .ses-section::after,
 .saved-header-bar::after,
 .saved-item::after,
@@ -2646,7 +2637,7 @@ body {
 .ses-video-card[data-pointer-hot="1"]::after,
 .ses-progress-card[data-pointer-hot="1"]::after,
 .ses-stat[data-pointer-hot="1"]::after,
-.ses-sync-card[data-pointer-hot="1"]::after,
+.ses-offset-card[data-pointer-hot="1"]::after,
 .ses-section[data-pointer-hot="1"]::after,
 .saved-header-bar[data-pointer-hot="1"]::after,
 .saved-item[data-pointer-hot="1"]::after,
@@ -2706,10 +2697,10 @@ body {
 /* ---------- PHASE 3 & 4: HYPER-REACTIVE SEMANTIC SVG CHOREOGRAPHY ---------- */
 .ic-slot svg * {
   transition:
-    transform var(--lingo-icon) var(--ease-out),
-    opacity var(--lingo-icon) var(--ease-out),
-    color var(--lingo-hover) var(--ease-out),
-    stroke var(--lingo-hover) var(--ease-out);
+    transform var(--lingo-icon-return, 420ms) var(--silk-ease),
+    opacity var(--lingo-icon) var(--silk-ease),
+    color var(--lingo-hover) var(--silk-ease),
+    stroke var(--lingo-hover) var(--silk-ease);
 }
 
 .ic-globe-meridians,
@@ -2793,12 +2784,7 @@ body.is-playback-running #dockSessionBtn [data-icon="barChart"] .ic-bar-3 {
   animation: lingo-eq-dance 1050ms var(--ease-in-out) 340ms infinite;
 }
 
-body.is-playback-running .play-cell.is-on [data-icon="sparkles"] .ic-spark-main {
-  color: var(--accent-dubbing);
-  animation: lingo-spark-breath 1800ms var(--ease-in-out) infinite;
-}
-
-/* Playback Audio Mute / Active State Semantic Reflection */
+/* Playback Audio Mute / Active State Semantic Reflection (zero permanent glow) */
 .play-cell.is-muted [data-icon="volume2"] .ic-wave-inner,
 .play-cell.is-muted [data-icon="volume2"] .ic-wave-outer {
   opacity: 0.24;
@@ -2807,11 +2793,6 @@ body.is-playback-running .play-cell.is-on [data-icon="sparkles"] .ic-spark-main 
 
 .play-cell.is-on [data-icon="sparkles"] .ic-spark-main {
   color: var(--accent-dubbing);
-}
-
-.play-cell.is-on [data-icon="sparkles"]::before {
-  opacity: calc(max(0.62, var(--pearl, 0)));
-  transform: translate(-50%, -50%) scale(calc(0.95 + var(--pearl, 0) * 0.25));
 }
 
 .ses-act-btn.is-syncing [data-icon="refresh"] svg {
@@ -2934,17 +2915,7 @@ body.is-playback-running .play-cell.is-on [data-icon="sparkles"] .ic-spark-main 
   .playback-section:hover .section-ic .ic-eq-5,
   .set-row:hover [data-icon="waveform"] .ic-eq-5 { transform: scaleY(0.76); transition-delay: 120ms; }
 
-  /* Original Audio: cone + acoustic wave outward expansion + cyan optical backing */
-  [data-icon="volume2"][data-icon-hot="1"]::before,
-  .play-label-wrap:hover [data-icon="volume2"]::before {
-    background: radial-gradient(
-      circle,
-      rgba(220, 248, 255, 0.72) 0%,
-      rgba(103, 217, 255, 0.42) 45%,
-      transparent 82%
-    );
-  }
-
+  /* Original Audio: cone + staggered sound waves (zero independent glow) */
   [data-icon="volume2"][data-icon-hot="1"] .ic-speaker-cone,
   .play-label-wrap:hover [data-icon="volume2"] .ic-speaker-cone,
   .set-row:hover [data-icon="volume2"] .ic-speaker-cone {
@@ -2967,19 +2938,18 @@ body.is-playback-running .play-cell.is-on [data-icon="sparkles"] .ic-spark-main 
     color: #d7eeff;
   }
 
-  /* AI Dubbing Signature Starlight: strong Pearl White + Lavender Bloom + starburst */
-  [data-icon="sparkles"][data-icon-hot="1"]::before,
-  .play-label-wrap:hover [data-icon="sparkles"]::before,
-  #setRowGemini:hover [data-icon="sparkles"]::before {
+  /* AI Dubbing Signature Starlight: ONLY Home sparkles gets proximity-triggered Pearl White + Blue bloom */
+  .play-cell [data-icon="sparkles"][data-icon-hot="1"]::before,
+  .play-label-wrap:hover [data-icon="sparkles"]::before {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1.18);
+    transform: translate(-50%, -50%) scale(1.16);
   }
 
   [data-icon="sparkles"][data-icon-hot="1"] .ic-spark-main,
   .play-label-wrap:hover [data-icon="sparkles"] .ic-spark-main,
   #setRowGemini:hover [data-icon="sparkles"] .ic-spark-main {
     color: #ffffff;
-    animation: lingo-starlight-burst 480ms var(--ease-out) forwards;
+    animation: lingo-starlight-burst 480ms var(--silk-ease) forwards;
   }
 
   [data-icon="sparkles"][data-icon-hot="1"] .ic-spark-sub,
@@ -3177,14 +3147,14 @@ body.is-playback-running .play-cell.is-on [data-icon="sparkles"] .ic-spark-main 
     color: var(--accent-captions-trans);
   }
 
-  .ses-sync-card:hover [data-icon="clock"] .ic-clock-hand,
-  [data-icon="clock"][data-icon-hot="1"] .ic-clock-hand {
+  [data-icon="clock"][data-icon-hot="1"] .ic-clock-hand,
+  button:hover [data-icon="clock"] .ic-clock-hand {
     transform: rotate(32deg);
     color: var(--accent-sync);
   }
 
-  .ses-sync-card:hover [data-icon="clock"] svg,
-  [data-icon="clock"][data-icon-hot="1"] svg {
+  [data-icon="clock"][data-icon-hot="1"] svg,
+  button:hover [data-icon="clock"] svg {
     transform: scale(var(--lingo-icon-scale));
   }
 
@@ -3218,6 +3188,11 @@ body.is-playback-running .play-cell.is-on [data-icon="sparkles"] .ic-spark-main 
   button:not(:disabled):hover [data-icon="rotateCcw"] svg,
   .set-row:hover [data-icon="rotateCcw"] svg {
     transform: rotate(-36deg) scale(1.12);
+    color: var(--accent-text);
+  }
+
+  .danger-row:hover [data-icon="rotateCcw"] svg,
+  .danger-btn:hover [data-icon="rotateCcw"] svg {
     color: var(--accent-danger);
   }
 
@@ -4112,21 +4087,12 @@ input[type="checkbox"] {
     box-shadow: 0 0 0 3px rgba(255, 209, 102, 0.28), 0 1px 4px rgba(3, 7, 16, 0.65);
   }
 
-  .ses-sync-card .ob-switch:not(:disabled):hover {
-    border-color: rgba(103, 216, 255, 0.85);
-  }
-
   #setSubPrivacy .ob-switch:not(:disabled):hover {
     border-color: rgba(110, 231, 183, 0.85);
   }
 }
 
 /* AI Dubbing activation burst class synced with Starlight Sparkle S02 (silent) */
-.play-cell.is-dub-burst [data-icon="sparkles"]::before {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1.26);
-}
-
 .play-cell.is-dub-burst [data-icon="sparkles"] .ic-spark-main {
   color: var(--acc-starlight);
   animation: lingo-starlight-burst 480ms var(--ease-enter) forwards;

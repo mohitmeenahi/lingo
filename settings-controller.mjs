@@ -32,8 +32,7 @@ const SUBPAGE_META = {
   root: {title: 'Settings', sub: 'Customize translation, dubbing, captions & keys'},
   api: {title: 'API Providers', sub: 'Local keys & explicit audio consent'},
   audio: {title: 'Audio & Dubbing', sub: 'Channel volume, ducking & AI speaker'},
-  captions: {title: 'Captions & Engine', sub: 'Display mode, line count & extraction'},
-  sync: {title: 'Sync & Timing', sub: 'AI alignment & manual offset'},
+  captions: {title: 'Captions & Engine', sub: 'Display mode, line count & offset'},
   companion: {title: 'Companion Tools', sub: 'Optional local yt-dlp + ffmpeg helper'},
   privacy: {title: 'Privacy & Permissions', sub: 'Local storage & site permissions'}
 };
@@ -76,7 +75,6 @@ export function createSettingsController({
       api: document.getElementById('setSubApi'),
       audio: document.getElementById('setSubAudio'),
       captions: document.getElementById('setSubCaptions'),
-      sync: document.getElementById('setSubSync'),
       companion: document.getElementById('setSubCompanion'),
       privacy: document.getElementById('setSubPrivacy')
     }
@@ -129,7 +127,7 @@ export function createSettingsController({
       const tabBtn = document.getElementById('apiTabGemini');
       onTabTransition?.(isGem ? gemPane : groqPane, {
         tablistEl: tabBtn?.parentElement || null,
-        outgoingPaneEl: isGem ? groqPane : gemPane
+        direction: isGem ? -1 : 1
       });
     }
     onRefreshMotion?.();
@@ -171,10 +169,6 @@ export function createSettingsController({
 
     const studioPill = document.getElementById('setStudioPill');
     if (studioPill) studioPill.textContent = s.captionPreset === 'normal' ? 'Clean' : (s.captionPreset || 'Custom');
-
-    const syncPill = document.getElementById('setSyncPill');
-    const autoOn = cs.autoSync !== false;
-    if (syncPill) syncPill.textContent = autoOn ? 'Auto-sync' : fmtDelay(cs.delayMs ?? -750);
 
     const enginePill = document.getElementById('setEnginePill');
     if (enginePill) enginePill.textContent = `${s.subtitleLines ?? 3} lines`;
@@ -238,23 +232,18 @@ export function createSettingsController({
       if (lv) lv.textContent = String(s.subtitleLines ?? 3);
     }
 
-    // Sync & Timing subpage
-    const syncStatusPill = document.getElementById('setSyncStatusPill');
-    if (syncStatusPill) {
-      syncStatusPill.textContent = autoOn ? 'Active' : 'Off';
-      syncStatusPill.className = `set-pill ${autoOn ? 'good' : ''}`;
-    }
-    onSetSwitch(document.getElementById('setAutoSyncSwitch'), autoOn);
+    // Manual timing offset inside Captions & Engine
     const delaySlider = document.getElementById('setDelaySlider');
     const resetDelayBtn = document.getElementById('setResetDelayBtn');
     const delayVal = document.getElementById('setDelayVal');
+    const offsetMs = cs.delayMs ?? -750;
     if (delaySlider) {
-      delaySlider.value = String(cs.delayMs ?? -750);
-      delaySlider.disabled = autoOn;
+      delaySlider.value = String(offsetMs);
+      delaySlider.disabled = false;
       setRangeFill(delaySlider);
     }
-    if (resetDelayBtn) resetDelayBtn.disabled = autoOn;
-    if (delayVal) delayVal.textContent = autoOn ? 'AI Lock' : fmtDelay(cs.delayMs ?? -750);
+    if (resetDelayBtn) resetDelayBtn.disabled = false;
+    if (delayVal) delayVal.textContent = fmtDelay(offsetMs);
 
     // Permissions summary
     void refreshPermissionsUI();
@@ -307,7 +296,6 @@ export function createSettingsController({
     document.getElementById('setRowGroq')?.addEventListener('click', () => openSubpage('api', {apiTab: 'groq'}));
     document.getElementById('setRowAudio')?.addEventListener('click', () => openSubpage('audio'));
     document.getElementById('setRowStudio')?.addEventListener('click', () => onNavigateStudio?.('look'));
-    document.getElementById('setRowSync')?.addEventListener('click', () => openSubpage('sync'));
     document.getElementById('setRowCaptionsEngine')?.addEventListener('click', () => openSubpage('captions'));
     document.getElementById('setRowSessionCache')?.addEventListener('click', () => onNavigateSession?.('saved'));
     document.getElementById('setRowCompanion')?.addEventListener('click', () => openSubpage('companion'));
@@ -461,12 +449,7 @@ export function createSettingsController({
       render();
     });
 
-    // Sync & Timing subpage
-    document.getElementById('setAutoSyncSwitch')?.addEventListener('click', () => {
-      const next = !(getSettings().captionStyle.autoSync !== false);
-      mutateSettings((s) => { s.captionStyle.autoSync = next; }, {immediate: true});
-      onSyncAllViews?.();
-    });
+    // Manual offset inside Captions & Engine
     document.getElementById('setDelaySlider')?.addEventListener('input', (e) => {
       const v = Number(e.target.value);
       setRangeFill(e.target);

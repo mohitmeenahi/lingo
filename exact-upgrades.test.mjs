@@ -874,8 +874,7 @@ test('timing supports -5s early, AI auto-sync normalizes, and IndexedDB cache ca
   assert.equal(exactEngine.MAX_CACHE_FILES, 1000);
 
   const popupHtml = readFileSync(new URL('./popup.html', import.meta.url), 'utf8');
-  assert.match(popupHtml, /id="sesAutoSyncSwitch"/);
-  assert.match(popupHtml, /id="setAutoSyncSwitch"/);
+  assert.equal(/id="(?:sesAutoSyncSwitch|setAutoSyncSwitch|setRowSync|setSubSync)"/.test(popupHtml), false);
   assert.match(popupHtml, /id="sesDelaySlider" min="-5000" max="5000"/);
   assert.match(popupHtml, /id="setDelaySlider" min="-5000" max="5000"/);
   assert.doesNotMatch(popupHtml, new RegExp('id="' + 'mode' + 'Segmented"'));

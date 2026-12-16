@@ -1,15 +1,12 @@
 # Lingo — Project Silk System (`SILK_SYSTEM.md`)
 
-Project Silk unifies Lingo Obsidian Liquid Glass motion, optics, navigation, and single-sound restraint:
+Project Silk coordinates optical lighting, icon movement, navigation continuity, and quiet clarity across Obsidian Liquid Glass:
 
+- **Single Shared Light Source**: `#ambientCursorField` provides shared cursor-responsive illumination (`motion-tracker.mjs`, `obsidian.css`). Ordinary icons carry zero independent `::before` halos or permanent active glow; only Home's AI Dubbing star (`.play-cell [data-icon="sparkles"]`) blooms on pointer approach (`54px`) and fades to `0` on exit.
 - **Navigation (`transition-engine.mjs`)**:
-  - `Silk Flow` (`550ms`) handles `Home <-> Session <-> Settings` without bright flash sweeps.
-  - `Container Transform` (`650ms` token / `560ms` open / `500ms` reverse) handles `Home <-> Studio`, `Home <-> Library`, and `See All` gallery expansions with reversible collapse.
-  - `Floating Capsule` (`340ms`, `var(--ob-primary)`, single indicator enforced via `[data-capsule-ready="1"]`, subpixel rect positioning) tracks active segmented tabs across `#viewSession`, `#viewStudio`, `#viewLibrary`, `#setSubApi`, and `#voiceFilterTabs`.
-- **Interactive Controls (`silk-controls.mjs`)**:
-  - `Liquid Ripple`, `Liquid Stretch`, `Liquid Thumb`, `Silk Unfold`, and `Silk Reveal`.
-- **Proximity, Restored Icon Motion & Typography (`motion-tracker.mjs`, `typography-engine.mjs`)**:
-  - `motion-tracker.mjs`: Layer A ambient spotlight (`138px`), Layer B/C glass surface specular + `-0.47/+0.47` preset image parallax, Layer D `24px` neighbor border lift, Layer E `46px` Pearl Bloom + `data-icon-hot="1"` (`inf >= 0.28`) triggering restored semantic icon choreography in `popup.css`, Layer F `42px` Illuminated Search.
-  - `typography-engine.mjs`: Stationary Gaussian blue `Chromatic Flow` (`PROXIMITY_RADIUS_PX = 42`, `SIGMA_PX = 24`).
-- **Sound Policy (`sound-manager.mjs`)**:
-  - Strictly `assets/exact-mode-ignition.mp3` on user-initiated `Exact Mode` `OFF -> ON`, paired with the `1550ms` 4-phase Electric Blue branching lightning discharge. Complete silence everywhere else.
+  - `Silk Flow` (`520ms`): `Home <-> Session <-> Settings`.
+  - `Container Transform` (`580ms` open / `540ms` reverse close): `Home <-> Studio`, `Settings <-> Studio`, and `Home <-> Library` with `top left` proxy anchoring and uniform interior withdrawal.
+  - `Floating Capsule` (`420ms`): Single persistent `.floating-capsule` + `.floating-capsule-fill` (`±6px`, `320ms` directional content cross-motion) across `#viewSession`, `#viewStudio`, `#viewLibrary`, `#setSubApi`, and `#voiceFilterTabs`.
+- **Stationary Typography (`typography-engine.mjs`)**: Cursor-responsive blue `Chromatic Flow` (`180ms` response / `280ms` recovery target, `0px` movement).
+- **Interface Simplification**: Sync & Timing UI section and auto-sync switches removed from Live Session and Settings; standalone compact `Manual offset` (`-5s..+5s`, `-0.75s` default/reset) remains active in Live Session (`.ses-offset-card`) and Settings -> Captions & Engine while preserving underlying sync engine logic.
+- **Sound Policy (`sound-manager.mjs`)**: `assets/exact-mode-ignition.mp3` plays solely on explicit `Exact Mode` `OFF -> ON`; all other UI interactions remain silent.

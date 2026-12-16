@@ -170,7 +170,7 @@ export function createLibraryController({
     if (animate && prevTab !== nextTab) {
       onTabTransition?.(panes[nextTab], {
         tablistEl: $('libMainTabs'),
-        outgoingPaneEl: panes[prevTab] || null
+        direction: nextIdx >= prevIdx ? 1 : -1
       });
     }
     void renderCurrentTab().then(() => onRefreshMotion?.());

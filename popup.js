@@ -567,6 +567,10 @@ function navigateTo(route, {
     sharedTriggerEl = isGallery
       ? ($('#homeLookGrid') || $('#seeAllLooksBtn'))
       : (document.getElementById(lastStudioTriggerId) || $('#shortcutStudioBtn'));
+  } else if (route === 'studio' && fromRoute === 'settings') {
+    sharedTriggerEl = $('#setRowStudio');
+  } else if (fromRoute === 'studio' && route === 'settings') {
+    sharedTriggerEl = $('#setRowStudio');
   } else if (route === 'library' && fromRoute === 'home') {
     sharedTriggerEl = $('#shortcutLibraryBtn');
   } else if (fromRoute === 'library' && route === 'home') {

@@ -128,12 +128,9 @@ export function createSessionController({
     skippedWrap: document.getElementById('sesSkippedWrap'),
     skippedCount: document.getElementById('sesSkippedCount'),
     skippedList: document.getElementById('sesSkippedList'),
-    syncTag: document.getElementById('sesSyncTag'),
-    autoSyncSwitch: document.getElementById('sesAutoSyncSwitch'),
     delaySlider: document.getElementById('sesDelaySlider'),
     delayVal: document.getElementById('sesDelayVal'),
     resetDelayBtn: document.getElementById('sesResetDelayBtn'),
-    syncNote: document.getElementById('sesSyncNote'),
     quotaText: document.getElementById('sesCacheQuotaText'),
     bytesText: document.getElementById('sesCacheBytesText'),
     cacheSearch: document.getElementById('sesCacheSearch'),
@@ -153,7 +150,7 @@ export function createSessionController({
     if (animate && prevTab !== tab) {
       onTabTransition?.(isLive ? els.livePane : els.savedPane, {
         tablistEl: els.tabLive?.parentElement || null,
-        outgoingPaneEl: isLive ? els.savedPane : els.livePane
+        direction: isLive ? -1 : 1
       });
     }
     onRefreshMotion?.();
@@ -180,25 +177,15 @@ export function createSessionController({
   function syncTimingControls() {
     const s = getSettings();
     const cs = s.captionStyle || {};
-    const autoOn = cs.autoSync !== false;
-    onSetSwitch(els.autoSyncSwitch, autoOn);
-    if (els.syncTag) {
-      els.syncTag.textContent = autoOn ? 'Aligned' : 'Off';
-      els.syncTag.classList.toggle('off', !autoOn);
-    }
+    const offsetMs = cs.delayMs ?? -750;
     if (els.delaySlider) {
-      els.delaySlider.value = String(cs.delayMs ?? -750);
-      els.delaySlider.disabled = autoOn;
+      els.delaySlider.value = String(offsetMs);
+      els.delaySlider.disabled = false;
       setRangeFill(els.delaySlider);
     }
-    if (els.resetDelayBtn) els.resetDelayBtn.disabled = autoOn;
+    if (els.resetDelayBtn) els.resetDelayBtn.disabled = false;
     if (els.delayVal) {
-      els.delayVal.textContent = autoOn ? 'AI Lock' : fmtDelay(cs.delayMs ?? -750);
-    }
-    if (els.syncNote) {
-      els.syncNote.textContent = autoOn
-        ? 'AI auto-sync controls alignment; turn off to shift manually (-5s early to +5s late).'
-        : 'Manual offset active. Negative early timing works once buffered Exact captions are ready.';
+      els.delayVal.textContent = fmtDelay(offsetMs);
     }
   }
 
@@ -534,16 +521,6 @@ export function createSessionController({
       onSyncAllViews?.();
     });
   }
-
-  els.autoSyncSwitch?.addEventListener('click', () => {
-    let nextAuto = true;
-    mutateSettings((s) => {
-      nextAuto = !(s.captionStyle.autoSync !== false);
-      s.captionStyle.autoSync = nextAuto;
-    }, {immediate: true});
-    syncTimingControls();
-    onSyncAllViews?.();
-  });
 
   els.delaySlider?.addEventListener('input', () => {
     const v = Number(els.delaySlider.value);

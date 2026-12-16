@@ -1,17 +1,18 @@
 /**
  * transition-engine.mjs — Project Silk Route, Shared-Element & Tab Transition Coordinator.
- * - Uses live route views cleanly (no ID-stripping cloneNode hacks that break CSS layout!)
- * - Silk Flow (~540ms): coordinated simultaneous cross-motion for Home <-> Session <-> Settings
- * - Container Transform (~560ms open / ~500ms close): live FLIP + radius morph for Studio / Library
- * - Floating Capsule (~340ms): single uninterrupted sliding glass pill across segmented tab bars
+ * - Silk Flow (~520ms): coordinated simultaneous cross-motion for Home <-> Session <-> Settings
+ * - Container Transform (~580ms open / ~540ms close): spatially continuous expansion & reverse contraction
+ * - Floating Capsule (~420ms): single uninterrupted Liquid Glass pill across segmented tab bars
  * 100% interruptible mid-flight with zero orphan nodes or stuck visibility.
  */
 
 const SILK_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
-const SILK_FLOW_MS = 540;
-const SILK_CONTAINER_OPEN_MS = 560;
-const SILK_CONTAINER_CLOSE_MS = 500;
-const SILK_CAPSULE_MS = 340;
+const SILK_SHARED_EASE = 'cubic-bezier(0.65, 0, 0.35, 1)';
+const SILK_FLOW_MS = 520;
+const SILK_CONTAINER_OPEN_MS = 580;
+const SILK_CONTAINER_CLOSE_MS = 540;
+const SILK_CAPSULE_MS = 420;
+const SILK_TAB_CONTENT_MS = 320;
 
 const DOCK_INDEX = {
   home: 0,
@@ -30,7 +31,16 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
     capsule = document.createElement('span');
     capsule.className = 'floating-capsule';
     capsule.setAttribute('aria-hidden', 'true');
+    const fill = document.createElement('span');
+    fill.className = 'floating-capsule-fill';
+    fill.setAttribute('aria-hidden', 'true');
+    capsule.appendChild(fill);
     tablistEl.prepend(capsule);
+  } else if (!capsule.querySelector('.floating-capsule-fill')) {
+    const fill = document.createElement('span');
+    fill.className = 'floating-capsule-fill';
+    fill.setAttribute('aria-hidden', 'true');
+    capsule.appendChild(fill);
   }
 
   const tr = tablistEl.getBoundingClientRect?.();
@@ -66,11 +76,29 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
   if (shouldSnap) capsule.dataset.immediate = '1';
   else delete capsule.dataset.immediate;
 
+  const prevLeft = Number.parseFloat(capsule.dataset.targetLeft ?? '');
+  const travel = Number.isFinite(prevLeft) ? Math.abs(left - prevLeft) : 0;
+
   tablistEl.dataset.capsuleReady = '1';
   capsule.style.width = `${width}px`;
   capsule.style.height = `${height}px`;
   capsule.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+  capsule.dataset.targetLeft = String(left);
   capsule.dataset.positioned = '1';
+
+  const fillEl = capsule.querySelector('.floating-capsule-fill');
+  if (!shouldSnap && travel > 8 && typeof fillEl?.animate === 'function' && !globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+    try {
+      capsule._fillAnim?.cancel();
+      capsule._fillAnim = fillEl.animate([
+        { transform: 'scaleX(1)' },
+        { transform: 'scaleX(1.045)', offset: 0.36 },
+        { transform: 'scaleX(1)' }
+      ], { duration: SILK_CAPSULE_MS, easing: SILK_EASE });
+    } catch {}
+  } else if (shouldSnap) {
+    try { capsule._fillAnim?.cancel(); } catch {}
+  }
 
   if (shouldSnap) {
     void capsule.offsetWidth;
@@ -178,8 +206,9 @@ export function createTransitionEngine({
   } = {}) {
     if (!shellEl || !fromRect || !toRect) return;
     const proxy = document.createElement('div');
-    proxy.className = 'silk-container-proxy';
+    proxy.className = reverse ? 'silk-container-proxy is-reverse-proxy' : 'silk-container-proxy';
     proxy.setAttribute('aria-hidden', 'true');
+    proxy.style.transformOrigin = 'top left';
 
     const base = reverse ? fromRect : toRect;
     const end = reverse ? toRect : fromRect;
@@ -191,7 +220,7 @@ export function createTransitionEngine({
     const dx = end.left - base.left;
     const dy = end.top - base.top;
     const sx = Math.max(0.22, Math.min(1.5, end.width / Math.max(1, base.width)));
-    const sy = Math.max(0.14, Math.min(1.5, end.height / Math.max(1, base.height)));
+    const sy = Math.max(0.10, Math.min(1.5, end.height / Math.max(1, base.height)));
 
     const startTransform = reverse
       ? 'translate3d(0, 0, 0) scale(1, 1)'
@@ -204,18 +233,18 @@ export function createTransitionEngine({
     activeOverlays.push(proxy);
 
     if (typeof proxy.animate !== 'function') return;
-    const anim = proxy.animate([
-      {
-        transform: startTransform,
-        borderRadius: reverse ? toRadius : fromRadius,
-        opacity: reverse ? 0.65 : 0.88
-      },
-      {
-        transform: endTransform,
-        borderRadius: reverse ? fromRadius : toRadius,
-        opacity: 0
-      }
-    ], { duration, easing: SILK_EASE });
+    const frames = reverse
+      ? [
+          { transform: startTransform, borderRadius: toRadius, opacity: 0.96, offset: 0 },
+          { transform: endTransform, borderRadius: fromRadius, opacity: 0.86, offset: 0.74 },
+          { transform: endTransform, borderRadius: fromRadius, opacity: 0, offset: 1 }
+        ]
+      : [
+          { transform: startTransform, borderRadius: fromRadius, opacity: 0.92, offset: 0 },
+          { transform: endTransform, borderRadius: toRadius, opacity: 0.45, offset: 0.65 },
+          { transform: endTransform, borderRadius: toRadius, opacity: 0, offset: 1 }
+        ];
+    const anim = proxy.animate(frames, { duration, easing: reverse ? SILK_SHARED_EASE : SILK_EASE });
 
     trackAnimation(anim);
     anim.finished.then(() => {
@@ -303,7 +332,7 @@ export function createTransitionEngine({
       });
     };
 
-    // Container Transform Forward (Home -> Studio / Library / See All)
+    // Container Transform Forward (Home/Settings -> Studio / Library / See All, 580ms)
     if (isForwardShared && forwardSourceRect && shellRect && scrollerRect) {
       const destRect = clampRect(toEl.getBoundingClientRect(), shellRect);
       const cleanupExit = prepareExitingView(fromEl, prevScrollOffset, viewportH, toEl, token);
@@ -311,7 +340,7 @@ export function createTransitionEngine({
         const outAnim = fromEl.animate([
           { opacity: 1, transform: 'scale(1)' },
           { opacity: 0, transform: 'scale(0.96)' }
-        ], { duration: SILK_CONTAINER_OPEN_MS, easing: SILK_EASE });
+        ], { duration: 420, easing: SILK_EASE });
         trackAnimation(outAnim);
         outAnim.finished.then(() => {
           if (navToken === token) hideFromProperly(cleanupExit);
@@ -329,14 +358,10 @@ export function createTransitionEngine({
       });
 
       toEl.classList?.add('is-entering-route');
-      if (toEl.style) toEl.style.transformOrigin = 'top left';
-      const dx = forwardSourceRect.left - destRect.left;
-      const dy = forwardSourceRect.top - destRect.top;
-      const sx = Math.max(0.42, Math.min(0.95, forwardSourceRect.width / Math.max(1, destRect.width)));
-      const sy = Math.max(0.24, Math.min(0.94, forwardSourceRect.height / Math.max(1, destRect.height)));
+      if (toEl.style) toEl.style.transformOrigin = 'top center';
       const inAnim = toEl.animate([
-        { opacity: 0, transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})` },
-        { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1, 1)' }
+        { opacity: 0, transform: 'translate3d(0, 8px, 0) scale(0.95)' },
+        { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' }
       ], { duration: SILK_CONTAINER_OPEN_MS, easing: SILK_EASE });
       trackAnimation(inAnim);
       inAnim.finished.then(() => {
@@ -349,7 +374,7 @@ export function createTransitionEngine({
       return;
     }
 
-    // Container Transform Reverse (Studio / Library -> Home)
+    // Container Transform Reverse (Studio / Library -> Home / Settings, 540ms)
     if (isReverseShared && shellRect && scrollerRect && sharedTriggerEl) {
       const cardRectRaw = sharedTriggerEl.getBoundingClientRect();
       const cardVisibleInViewport = cardRectRaw.width > 0
@@ -360,15 +385,8 @@ export function createTransitionEngine({
       if (cardVisibleInViewport) {
         const destCardRect = clampRect(cardRectRaw, shellRect);
         const startRect = clampRect(scrollerRect, shellRect);
-        const computedRadius = globalThis.getComputedStyle?.(sharedTriggerEl)?.borderRadius || '16px';
+        const computedRadius = globalThis.getComputedStyle?.(sharedTriggerEl)?.borderRadius || '14px';
         const cleanupExit = prepareExitingView(fromEl, prevScrollOffset, viewportH, toEl, token);
-        fromEl.classList?.add('is-reverse-container');
-
-        if (fromEl.style) fromEl.style.transformOrigin = 'top left';
-        const dx = destCardRect.left - (startRect.left + 13);
-        const dy = destCardRect.top - (startRect.top + 10);
-        const sx = Math.max(0.28, Math.min(0.95, destCardRect.width / Math.max(1, startRect.width - 26)));
-        const sy = Math.max(0.14, Math.min(0.94, destCardRect.height / Math.max(1, startRect.height - 20)));
 
         spawnContainerProxy(startRect, destCardRect, {
           duration: SILK_CONTAINER_CLOSE_MS,
@@ -378,19 +396,14 @@ export function createTransitionEngine({
           token
         });
 
+        // Fast smooth content withdrawal (0..200ms) while opaque proxy collapses seamlessly to card
         if (typeof fromEl.animate === 'function') {
-          const outGeomAnim = fromEl.animate([
-            { transform: 'translate3d(0, 0, 0) scale(1, 1)', borderRadius: '16px' },
-            { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`, borderRadius: computedRadius }
-          ], { duration: SILK_CONTAINER_CLOSE_MS, easing: SILK_EASE });
-          const outFadeAnim = fromEl.animate([
-            { opacity: 1, offset: 0 },
-            { opacity: 0.96, offset: 0.55 },
-            { opacity: 0, offset: 1 }
-          ], { duration: SILK_CONTAINER_CLOSE_MS, easing: 'linear' });
-          trackAnimation(outGeomAnim);
-          trackAnimation(outFadeAnim);
-          outGeomAnim.finished.then(() => {
+          const outWithdraw = fromEl.animate([
+            { opacity: 1, transform: 'scale(1)' },
+            { opacity: 0, transform: 'scale(0.965)' }
+          ], { duration: 200, easing: SILK_EASE });
+          trackAnimation(outWithdraw);
+          outWithdraw.finished.then(() => {
             if (navToken === token) hideFromProperly(cleanupExit);
           }, () => cleanupExit());
         } else {
@@ -399,7 +412,7 @@ export function createTransitionEngine({
 
         toEl.classList?.add('is-entering-route');
         const inAnim = toEl.animate([
-          { opacity: 0.42, transform: 'scale(0.96)' },
+          { opacity: 0.45, transform: 'scale(0.975)' },
           { opacity: 1, transform: 'scale(1)' }
         ], { duration: SILK_CONTAINER_CLOSE_MS, easing: SILK_EASE });
         trackAnimation(inAnim);
@@ -457,7 +470,7 @@ export function createTransitionEngine({
     ], { duration: SILK_FLOW_MS, easing: SILK_EASE }));
   }
 
-  function transitionTabPane(paneEl, { tablistEl = null } = {}) {
+  function transitionTabPane(paneEl, { tablistEl = null, direction = 1 } = {}) {
     if (tablistEl) syncFloatingCapsule(tablistEl, { immediate: false });
     if (!paneEl || typeof paneEl.animate !== 'function') return;
     ++navToken;
@@ -467,10 +480,11 @@ export function createTransitionEngine({
     }
 
     syncAllFloatingCapsules(paneEl, { immediate: true });
+    const shiftX = direction >= 0 ? 6 : -6;
     trackAnimation(paneEl.animate([
-      { opacity: 0.35, transform: 'scale(0.988)' },
-      { opacity: 1, transform: 'scale(1)' }
-    ], { duration: SILK_CAPSULE_MS, easing: SILK_EASE }));
+      { opacity: 0, transform: `translate3d(${shiftX}px, 0, 0)` },
+      { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+    ], { duration: SILK_TAB_CONTENT_MS, easing: SILK_EASE }));
   }
 
   function pulseHeaderReveal(headerEl) {

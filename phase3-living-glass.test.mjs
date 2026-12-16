@@ -20,22 +20,24 @@ test('Project Silk tokens, 11 locked CSS hooks, and Exact Mode 1550ms discharge'
   const popupHtml = read('popup.html');
 
   assert.match(obCss, /--silk-ease:\s*cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/);
-  assert.match(obCss, /--silk-flow-ms:\s*550ms/);
-  assert.match(obCss, /--silk-container-ms:\s*650ms/);
-  assert.match(obCss, /--silk-capsule-ms:\s*340ms/);
+  assert.match(obCss, /--silk-flow-ms:\s*520ms/);
+  assert.match(obCss, /--silk-container-ms:\s*580ms/);
+  assert.match(obCss, /--silk-container-close-ms:\s*540ms/);
+  assert.match(obCss, /--silk-capsule-ms:\s*420ms/);
   assert.match(obCss, /--silk-electric-ms:\s*1550ms/);
-  assert.match(obCss, /--lingo-shared:\s*650ms/);
+  assert.match(obCss, /--lingo-shared:\s*580ms/);
   assert.match(obCss, /--lingo-electric:\s*1550ms/);
 
-  // 11 locked interaction CSS hooks + stationary Chromatic Flow + single-pill Floating Capsule
+  // Optical harmony: single cursor light, AI dubbing starlight exception, Liquid Glass capsule, reverse proxy
   for (const selector of [
     '.ambient-cursor-field',
     '.ob-switch-pill',
     '.silk-char',
     '[data-silk-active="1"]',
-    '.ic-slot::before',
-    '.ic-slot[data-icon="sparkles"]::before',
+    '.play-cell .ic-slot[data-icon="sparkles"]::before',
+    '.is-reverse-proxy',
     '.floating-capsule',
+    '.floating-capsule-fill',
     '.subtabs[data-capsule-ready="1"] > .subtab-btn.active',
     '.studio-tabs[data-capsule-ready="1"] > .studio-tab.active',
     '.liquid-ripple-ring',
@@ -46,6 +48,9 @@ test('Project Silk tokens, 11 locked CSS hooks, and Exact Mode 1550ms discharge'
   ]) {
     assert.ok(obCss.includes(selector), `Missing Project Silk selector: ${selector}`);
   }
+  assert.equal(/\.ic-slot::before\b/.test(obCss), false, 'Ordinary icons must have zero ::before glow');
+  assert.equal(/\.dock-item\.active\s+\.dock-ic::before/.test(obCss), false, 'Bottom dock must not glow permanently');
+  assert.equal(/\.play-cell\.is-on\s+\[data-icon="sparkles"\]::before/.test(popupCss), false, 'AI dubbing must not glow permanently when enabled');
   assert.match(popupCss, /\.look-card\[data-pan-active="1"\]\s+\.look-card-bg/);
 
   // Typography must remain strictly stationary (zero curY / translate3d on silk-char)

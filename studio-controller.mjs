@@ -700,7 +700,7 @@ export function createStudioController({
     if (animate && prevTab !== tabName) {
       onTabTransition?.(panes[tabName], {
         tablistEl: document.querySelector('#viewStudio .studio-tabs'),
-        outgoingPaneEl: panes[prevTab] || null
+        direction: nextIdx >= prevIdx ? 1 : -1
       });
     }
     onRefreshMotion?.();
