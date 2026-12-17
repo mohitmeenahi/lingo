@@ -7,22 +7,22 @@
   <link rel="icon" href="icons/icon32.png" type="image/png">
   <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="session.css">
-  <title>Lingo · Session</title>
+  <title>CaptionFlow · Session</title>
 </head>
 <body class="ob-backdrop">
   <div class="ambient-cursor-field" id="ambientCursorField" aria-hidden="true"></div>
   <header class="topbar ob-glass">
     <span class="brand">
-      <span class="brand-mark"><img src="assets/logo.svg" alt=""></span>
-      <span><b>Lingo</b><small>Session dashboard</small></span>
+      <span class="brand-mark"><img src="assets/logo.svg" alt="CaptionFlow logo"></span>
+      <span><b>CaptionFlow</b><small>Session dashboard</small></span>
     </span>
     <span class="top-actions">
       <span id="livePill" class="pill"><i class="dot"></i><span id="livePillText">Checking…</span></span>
-      <button id="sessionExactToggle" class="exact-toggle-pill" type="button" role="switch" aria-checked="false" title="Toggle background Exact chunk preparation (2m → 5m → 10m)">
-        <span>Exact prep</span>
+      <button id="sessionExactToggle" class="exact-toggle-pill" type="button" role="switch" aria-checked="false" title="Toggle Precision Mode (enhanced accuracy &amp; synchronization)">
+        <span>Precision Mode</span>
         <span class="exact-toggle-switch" aria-hidden="true"><i></i></span>
       </button>
-      <button id="retryExactButton" class="ghost-button accent ob-pill-glass" type="button"><span class="sk-sweep" aria-hidden="true" hidden></span>Retry download</button>
+      <button id="retryExactButton" class="ghost-button accent ob-pill-glass" type="button"><span class="sk-sweep" aria-hidden="true" hidden></span>Retry Precision</button>
       <button id="copyDebugButton" class="ghost-button" type="button">Copy debug log</button>
       <button id="exportDebugButton" class="ghost-button" type="button">Export JSON</button>
       <button id="refreshButton" class="ghost-button" type="button" title="Refresh status">
@@ -54,13 +54,13 @@
         <span id="exactPhase" class="phase">—</span>
       </div>
       <div id="currentEmpty" class="empty">
-        <span id="currentEmptyText">No active session. Open a video and press Start in Lingo — live captions run immediately while exact captions and 2-minute checkpoints prepare here.</span>
-        <button id="emptyEnableExactBtn" class="ghost-button accent" type="button" hidden>Turn Exact prep ON</button>
+        <span id="currentEmptyText">No active session. Open a video and press Start in CaptionFlow — live captions, subtitle discovery, and Precision synchronization run automatically.</span>
+        <button id="emptyEnableExactBtn" class="ghost-button accent" type="button" hidden>Turn Precision Mode ON</button>
       </div>
       <div id="currentBody" hidden>
         <h2 id="videoTitle" class="video-title"></h2>
         <a id="videoUrl" class="video-url" target="_blank" rel="noreferrer"></a>
-        <div class="progress" role="progressbar" aria-label="Exact preparation progress">
+        <div class="progress" role="progressbar" aria-label="Precision preparation progress">
           <i id="progressBar"></i>
         </div>
         <div class="stats">

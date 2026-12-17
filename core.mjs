@@ -343,7 +343,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     posTop: null,
     width: 1000,
     bottom: 40,
-    delayMs: -750
+    delayMode: 'auto',
+    delayMs: 0
   }),
   captionPreset: 'normal',
   subtitleMode: 'scroll',
@@ -352,6 +353,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   syncVoiceName: 'Kore',
   syncVoiceModel: DEFAULT_VOICE_MODEL,
   exactPrepEnabled: true,
+  audioProcessingEnabled: true,
+  sourceSelectionMode: 'smart-auto',
+  sourceAdvanced: Object.freeze({
+    allowExternalSubtitles: true,
+    allowMuxedExtraction: true,
+    allowNativeHelper: true
+  }),
   uiSoundsEnabled: true
 });
 
@@ -454,7 +462,21 @@ export function normalizeCaptionStyle(input = {}) {
     posTop: normalizeNullable(source.posTop, 0, 10000),
     width: clampNumber(source.width, 300, 1600, defaults.width),
     bottom: clampNumber(source.bottom, 0, 400, defaults.bottom),
-    delayMs: clampNumber(source.delayMs, -5000, 5000, defaults.delayMs)
+    delayMode: ['auto', 'manual', 'locked'].includes(source.delayMode)
+      ? source.delayMode
+      : ((source.delayMs !== undefined && source.delayMs !== -750 && Number.isFinite(Number(source.delayMs)) && Number(source.delayMs) !== 0)
+        ? 'manual'
+        : defaults.delayMode),
+    delayMs: (() => {
+      const mode = ['auto', 'manual', 'locked'].includes(source.delayMode)
+        ? source.delayMode
+        : ((source.delayMs !== undefined && source.delayMs !== -750 && Number.isFinite(Number(source.delayMs)) && Number(source.delayMs) !== 0)
+          ? 'manual'
+          : defaults.delayMode);
+      if (mode === 'auto' || mode === 'locked') return 0;
+      const clamped = clampNumber(source.delayMs, -3000, 3000, 0);
+      return Math.round(clamped / 50) * 50;
+    })()
   };
 }
 
@@ -530,6 +552,23 @@ export function normalizeSettings(input = {}) {
     exactPrepEnabled: input.exactPrepEnabled === undefined || input.exactPrepEnabled === null
       ? DEFAULT_SETTINGS.exactPrepEnabled
       : Boolean(input.exactPrepEnabled),
+    audioProcessingEnabled: input.audioProcessingEnabled === undefined || input.audioProcessingEnabled === null
+      ? DEFAULT_SETTINGS.audioProcessingEnabled
+      : Boolean(input.audioProcessingEnabled),
+    sourceSelectionMode: ['smart-auto', 'speed', 'accuracy', 'manual'].includes(input.sourceSelectionMode)
+      ? input.sourceSelectionMode
+      : DEFAULT_SETTINGS.sourceSelectionMode,
+    sourceAdvanced: {
+      allowExternalSubtitles: input.sourceAdvanced?.allowExternalSubtitles === undefined
+        ? DEFAULT_SETTINGS.sourceAdvanced.allowExternalSubtitles
+        : Boolean(input.sourceAdvanced.allowExternalSubtitles),
+      allowMuxedExtraction: input.sourceAdvanced?.allowMuxedExtraction === undefined
+        ? DEFAULT_SETTINGS.sourceAdvanced.allowMuxedExtraction
+        : Boolean(input.sourceAdvanced.allowMuxedExtraction),
+      allowNativeHelper: input.sourceAdvanced?.allowNativeHelper === undefined
+        ? DEFAULT_SETTINGS.sourceAdvanced.allowNativeHelper
+        : Boolean(input.sourceAdvanced.allowNativeHelper)
+    },
     uiSoundsEnabled: input.uiSoundsEnabled === undefined || input.uiSoundsEnabled === null
       ? DEFAULT_SETTINGS.uiSoundsEnabled
       : Boolean(input.uiSoundsEnabled)
@@ -537,6 +576,7 @@ export function normalizeSettings(input = {}) {
 }
 
 export function usesGroqAudio(settings) {
+  if (settings?.audioProcessingEnabled === false) return false;
   return Boolean(settings?.exactPrepEnabled);
 }
 

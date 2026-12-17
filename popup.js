@@ -52,6 +52,7 @@ const COPY = {
   ready: 'Ready to translate',
   connecting: 'Connecting…',
   connected: 'Active · Live',
+  offlineCached: 'Active · Offline Vault',
   error: 'Error',
   api_key_missing: 'Add your Gemini API key in Settings.',
   api_key_invalid: 'The saved Gemini API key is invalid.',
@@ -101,6 +102,7 @@ let dubBurstTimer = null;
 let langDirShiftTimer = null;
 let exactToggleBusy = false;
 let lastStudioTriggerId = 'shortcutStudioBtn';
+let modalCloseToken = 0;
 
 function playUiSound(key, {userInitiated = true} = {}) {
   return soundMgr?.play(key, {
@@ -307,14 +309,14 @@ function renderHomeContextualAlert() {
     allowDismiss = false;
   } else if (groqErr && exactUnlockDismissed !== groqErr) {
     sig = `groq:${groqErr}`;
-    title = groqErr === 'groq_permission_missing' ? 'Site access restricted' : 'Unlock background Exact audio';
-    body = COPY[groqErr] || 'Configure Groq Whisper in Settings for Exact mode.';
+    title = groqErr === 'groq_permission_missing' ? 'Site access restricted' : 'Unlock background Precision audio';
+    body = COPY[groqErr] || 'Configure Groq Whisper in Settings for Precision audio.';
     cta = groqErr === 'groq_permission_missing' ? 'Manage' : 'Groq API';
     mode = groqErr === 'groq_permission_missing' ? 'perms' : 'groq';
   } else if (hasUpdate) {
     sig = `upd:${updateInfo.pending.version}`;
     title = `Update v${updateInfo.pending.version} ready`;
-    body = 'Apply the latest Lingo improvements when ready.';
+    body = 'Apply the latest CaptionFlow improvements when ready.';
     cta = 'Update';
     mode = 'update';
   }
@@ -346,7 +348,11 @@ function renderHome() {
     dot.className = `ob-status-dot ${st}${isActive ? ' active-pulse' : ''}`;
   }
   if (txt) {
-    const nextStatusText = isConnecting ? COPY.connecting : isActive ? (lastEngineError ? COPY.error : COPY.connected) : COPY.ready;
+    const nextStatusText = isConnecting
+      ? COPY.connecting
+      : isActive
+        ? (lastEngineError ? COPY.error : (engineStatus === 'offline-cached' ? COPY.offlineCached : COPY.connected))
+        : COPY.ready;
     if (txt.textContent !== nextStatusText) {
       txt.textContent = nextStatusText;
       if (txt.dataset.prevInit) triggerMetricBump($('#homeStatusBadge'));
@@ -381,15 +387,18 @@ function renderHome() {
     ctaBtn.disabled = blocked || isConnecting;
     ctaBtn.title = blocked ? (COPY[setupErrCode] || 'Configure Gemini API in Settings first') : '';
     ctaBtn.classList.toggle('is-stop', isActive);
+    const wantText = isConnecting ? 'Connecting…' : isActive ? 'Stop translating' : 'Translate this video';
+    const curNorm = String(ctaLbl.textContent || '').replace(/\u00a0/g, ' ').trim();
     if (isConnecting) {
       ctaIcon.innerHTML = iconMarkup('loader', 'icon-svg ob-spin');
-      ctaLbl.textContent = 'Connecting…';
     } else if (isActive) {
       ctaIcon.innerHTML = iconMarkup('square');
-      ctaLbl.textContent = 'Stop translating';
     } else {
       ctaIcon.innerHTML = iconMarkup('play');
-      ctaLbl.textContent = 'Translate this video';
+    }
+    if (curNorm !== wantText) {
+      ctaLbl.textContent = wantText;
+      silkCtrl?.refresh?.();
     }
   }
 
@@ -520,7 +529,7 @@ async function applyExactModeToggle(next, {userInitiated = false} = {}) {
     soundMgr?.stop();
     mutateSettings((s) => { s.exactPrepEnabled = prev; }, {immediate: true});
     syncAllViews();
-    showToast(err?.message ? `Could not update Exact Mode (${err.message})` : 'Could not update Exact Mode');
+    showToast(err?.message ? `Could not update Precision Mode (${err.message})` : 'Could not update Precision Mode');
     return false;
   } finally {
     exactToggleBusy = false;
@@ -587,6 +596,7 @@ function navigateTo(route, {
   }
 
   const updateShellAndLifecycle = () => {
+    if (!$('#modalBackdrop')?.hidden) closeModals({immediate: true});
     // Update bottom dock indicator (Home=0, Session=1, Settings=2; Studio/Library leave Home neutral)
     const dockIdx = route === 'session' ? 1 : route === 'settings' ? 2 : 0;
     const dock = $('#bottomDock');
@@ -597,6 +607,7 @@ function navigateTo(route, {
       if (on) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
+    transitionEng?.syncFloatingCapsule?.(dock, {immediate: document.body.classList.contains('no-hydration-anim')});
 
     if (route === 'studio') {
       studioCtrl?.setVisible(true);
@@ -648,40 +659,76 @@ function navigateTo(route, {
   }
 }
 
-/* ---------- Accessible Modals (Language / Voice / Confirm) ---------- */
-function openBackdropModal(modalId) {
+/* ---------- Accessible Modals & Dropdowns (Reverse Silk Unfold) ---------- */
+function openBackdropModal(modalId, {origin = 'top center'} = {}) {
+  modalCloseToken += 1;
   lastFocusedBeforeModal = document.activeElement;
-  $('#modalBackdrop').hidden = false;
+  const backdrop = $('#modalBackdrop');
+  if (backdrop) {
+    backdrop.classList.remove('is-folding');
+    backdrop.hidden = false;
+  }
   let activeModal = null;
   ['#langModal', '#voiceModal', '#confirmModal'].forEach((id) => {
     const el = $(id);
     if (el) {
       const show = id === modalId;
-      el.hidden = !show;
-      if (show) activeModal = el;
+      if (show) {
+        activeModal = el;
+      } else {
+        delete el.dataset.silkFolding;
+        el.hidden = true;
+      }
     }
   });
-  silkCtrl?.unfold(activeModal);
+  silkCtrl?.unfold(activeModal, {origin});
   silkCtrl?.refresh();
   motionCtrl?.refresh();
 }
 
-function closeModals() {
-  $('#modalBackdrop').hidden = true;
-  ['#langModal', '#voiceModal', '#confirmModal'].forEach((id) => {
-    const el = $(id);
-    if (el) el.hidden = true;
-  });
+function closeModals({immediate = false} = {}) {
+  const token = ++modalCloseToken;
+  const backdrop = $('#modalBackdrop');
+  const openModal = ['#langModal', '#voiceModal', '#confirmModal']
+    .map((id) => $(id))
+    .find((el) => el && !el.hidden);
+
   document.querySelectorAll('.lang-pill.is-open, .voice-chip.is-open').forEach((btn) => {
     btn.classList.remove('is-open');
     btn.setAttribute('aria-expanded', 'false');
   });
   activeConfirmCallback = null;
-  if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
-    lastFocusedBeforeModal.focus();
-  }
+  const focusBack = lastFocusedBeforeModal;
   lastFocusedBeforeModal = null;
-  motionCtrl?.refresh();
+  if (focusBack && typeof focusBack.focus === 'function') {
+    focusBack.focus();
+  }
+
+  const finalizeHide = () => {
+    if (token !== modalCloseToken) return;
+    if (backdrop) {
+      backdrop.classList.remove('is-folding');
+      backdrop.hidden = true;
+    }
+    ['#langModal', '#voiceModal', '#confirmModal'].forEach((id) => {
+      const el = $(id);
+      if (el) {
+        delete el.dataset.silkFolding;
+        el.hidden = true;
+      }
+    });
+    motionCtrl?.refresh();
+  };
+
+  if (immediate || !openModal || !silkCtrl?.fold) {
+    finalizeHide();
+    return;
+  }
+
+  if (backdrop) backdrop.classList.add('is-folding');
+  silkCtrl.fold(openModal, (completed) => {
+    if (completed !== false) finalizeHide();
+  });
 }
 
 function escapeHtmlText(value) {
@@ -770,7 +817,7 @@ function openLangPicker({mode = 'target', triggerEl = null} = {}) {
       noteEl.hidden = false;
       noteEl.textContent = currentMeta?.unsupportedReason
         ? currentMeta.unsupportedReason
-        : 'Auto-detect is default. Manual override locks speech hints & Exact cache for that language.';
+        : 'Auto-detect is default. Manual override locks speech hints & Precision cache for that language.';
     } else {
       noteEl.hidden = true;
       noteEl.textContent = '';
@@ -867,7 +914,7 @@ function openLangPicker({mode = 'target', triggerEl = null} = {}) {
   }
   wireListboxNavigation(searchEl, listEl);
   renderList();
-  openBackdropModal('#langModal');
+  openBackdropModal('#langModal', {origin: 'top center'});
   requestAnimationFrame(() => searchEl?.focus());
 }
 
@@ -926,7 +973,7 @@ function openVoicePicker() {
   });
 
   renderList();
-  openBackdropModal('#voiceModal');
+  openBackdropModal('#voiceModal', {origin: 'bottom center'});
   transitionEng?.syncFloatingCapsule($('#voiceFilterTabs'), {immediate: true});
   requestAnimationFrame(() => listEl.querySelector('.modal-option')?.focus());
 }
@@ -1178,7 +1225,7 @@ function bindHomeAndShell() {
       }
       syncAllViews();
       await sessionCtrl?.refreshCacheList();
-      showToast('Lingo restored to defaults');
+      showToast('CaptionFlow restored to defaults');
     },
     onSyncAllViews: syncAllViews,
     onToggleExactMode: (next, opts) => applyExactModeToggle(next, opts),
@@ -1189,8 +1236,13 @@ function bindHomeAndShell() {
   });
 
   syncAllViews();
+  transitionEng?.syncAllFloatingCapsules(document, {immediate: true});
   void sessionCtrl?.refreshCacheList();
   void libraryCtrl?.refreshBadge();
+
+  window.addEventListener('resize', () => {
+    transitionEng?.syncAllFloatingCapsules(document, {immediate: true});
+  }, {passive: true});
 
   // Remove initial hydration suppression after first clean paint so switches never animate on open
   requestAnimationFrame(() => {

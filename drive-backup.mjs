@@ -8,7 +8,7 @@
 
 export const DRIVE_SCOPE_VISIBLE = 'https://www.googleapis.com/auth/drive.file';
 export const DRIVE_SCOPE_APPDATA = 'https://www.googleapis.com/auth/drive.appdata';
-export const DRIVE_FOLDER_NAME = 'Lingo Backups';
+export const DRIVE_FOLDER_NAME = 'CaptionFlow Backups';
 export const DRIVE_STATE_KEY = 'driveBackupState';
 export const DRIVE_ALARM_NAME = 'lingo-drive-auto-backup';
 
@@ -282,7 +282,7 @@ export async function uploadZipToGoogleDrive({zipBytes, filename, trackCount, in
 
   const boundary = `lingo_zip_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   const metadata = JSON.stringify({
-    name: filename || `lingo-captions-backup-${new Date().toISOString().slice(0, 10)}.zip`,
+    name: filename || `captionflow-captions-backup-${new Date().toISOString().slice(0, 10)}.zip`,
     parents: [parentId],
     mimeType: 'application/zip'
   });

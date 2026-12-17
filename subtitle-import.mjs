@@ -1,7 +1,18 @@
 /**
- * subtitle-import.mjs — Hardened UTF-8 SRT / WebVTT / ASS / SSA subtitle parser,
- * validator, plain-text sanitizer, content-hash deduplicator, and SRT/VTT serializer.
+ * subtitle-import.mjs — Hardened UTF-8 / UTF-16 SRT / WebVTT / ASS / SSA / SBV /
+ * LRC / SAMI / MicroDVD / Timed-JSON subtitle parser, validator, plain-text
+ * sanitizer, content-hash deduplicator, and SRT/VTT serializer.
  */
+
+import {
+  decodeUnicodeSubtitleBytes,
+  parseSbvCues,
+  parseLrcCues,
+  parseSamiCues,
+  parseMicroDvdCues,
+  parseMpl2Cues,
+  parseTimedJsonCues
+} from './titan-sources.mjs';
 
 export const DEFAULT_MAX_SUBTITLE_BYTES = 10 * 1024 * 1024; // 10 MiB
 
@@ -61,7 +72,10 @@ export function decodeSubtitleBytes(bytes, {maxBytes = DEFAULT_MAX_SUBTITLE_BYTE
     err.maxBytes = maxBytes;
     throw err;
   }
-  // Reject binary / compressed payloads early (ZIP magic PK\x03\x04 or NUL bytes in text)
+  if (view.byteLength >= 2 && ((view[0] === 0xFF && view[1] === 0xFE) || (view[0] === 0xFE && view[1] === 0xFF))) {
+    return decodeUnicodeSubtitleBytes(view);
+  }
+  // Reject binary / compressed payloads early (ZIP magic PK\x03\x04 or NUL bytes in UTF-8 text)
   const probeLen = Math.min(view.byteLength, 4096);
   for (let i = 0; i < probeLen; i += 1) {
     if (view[i] === 0) throw new Error('subtitle_binary_rejected');
@@ -98,11 +112,28 @@ export function detectSubtitleFormat(text, filename = '') {
   if (ext === 'vtt' || ext === 'webvtt') return 'vtt';
   if (ext === 'ass' || ext === 'ssa') return ext;
   if (ext === 'srt') return 'srt';
+  if (ext === 'sbv') return 'sbv';
+  if (ext === 'lrc') return 'lrc';
+  if (ext === 'sami' || ext === 'smi') return 'sami';
+  if (ext === 'sub') return 'sub';
+  if (ext === 'mpl2') return 'mpl2';
+  if (ext === 'json' || ext === 'json3') return 'timed-json';
   if (/\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}\s+-->\s+\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}/.test(sample)) {
     return 'srt';
   }
   if (/\d{1,2}:\d{2}\.\d{1,3}\s+-->\s+\d{1,2}:\d{2}\.\d{1,3}/.test(sample)) {
     return 'vtt';
+  }
+  if (/^(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*,\s*(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*$/m.test(sample)) {
+    return 'sbv';
+  }
+  if (/<sami\b/i.test(sample) || /<sync\b[^>]*\bstart\s*=/i.test(sample)) return 'sami';
+  if (/^\{\d+\}\{\d+\}.+/m.test(sample)) return 'sub';
+  if (/^\[\d+\]\[\d+\].+/m.test(sample)) return 'mpl2';
+  if (/^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\].+/m.test(sample)) return 'lrc';
+  if ((sample.trimStart().startsWith('{') || sample.trimStart().startsWith('['))
+      && /"(?:segments|events|captions|startTime|tStartMs|start)"/.test(sample)) {
+    return 'timed-json';
   }
   return '';
 }
@@ -287,6 +318,12 @@ export async function parseSubtitleFile(rawInput, {
   let parsed;
   if (format === 'vtt') parsed = parseSrtOrVtt(text, true);
   else if (format === 'srt') parsed = parseSrtOrVtt(text, false);
+  else if (format === 'sbv') parsed = {cues: parseSbvCues(text).map((c) => ({start: c.start, end: c.end, text: c.source})), skippedBlocks: 0, warnings: []};
+  else if (format === 'lrc') parsed = {cues: parseLrcCues(text).map((c) => ({start: c.start, end: c.end, text: c.source})), skippedBlocks: 0, warnings: []};
+  else if (format === 'sami') parsed = {cues: parseSamiCues(text).map((c) => ({start: c.start, end: c.end, text: c.source})), skippedBlocks: 0, warnings: []};
+  else if (format === 'sub') parsed = {cues: parseMicroDvdCues(text).map((c) => ({start: c.start, end: c.end, text: c.source})), skippedBlocks: 0, warnings: []};
+  else if (format === 'mpl2') parsed = {cues: parseMpl2Cues(text).map((c) => ({start: c.start, end: c.end, text: c.source})), skippedBlocks: 0, warnings: []};
+  else if (format === 'timed-json') parsed = {cues: parseTimedJsonCues(text).map((c) => ({start: c.start, end: c.end, text: c.source})), skippedBlocks: 0, warnings: []};
   else parsed = parseAssOrSsa(text);
 
   if (!parsed.cues.length) {

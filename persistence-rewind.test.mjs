@@ -297,13 +297,13 @@ test('multi-interval coveredRanges merging stays finite (never Infinity) and sup
   assert.equal(out.changed, true);
 });
 
-test('renderer shift shows cues +0.75s early (delayMs: -750) while exportSRT() keeps exact unshifted timestamps', () => {
-  assert.equal(RENDER_LEAD_SECONDS, 0.75);
+test('renderer Auto default (0ms) and manual shift while exportSRT() keeps exact canonical timestamps', () => {
+  assert.equal(RENDER_LEAD_SECONDS, 0);
   const store = new CueStore([
     {id: 'q1', start: 10, end: 13.5, source: 'Original line', translated: 'Translated line', quality: 'exact'}
   ]);
 
-  // delayMs: -750 => renderer shift = +0.75s => cue at t=10.000 appears at t=9.250
+  // Manual early shift (+0.75s) moves lookup earlier; canonical SRT remains unshifted
   assert.equal(store.cueAt(9.20, {shift: 0.75}), null);
   assert.equal(store.cueAt(9.25, {shift: 0.75})?.id, 'q1');
 

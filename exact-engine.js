@@ -35,9 +35,9 @@
   const MAX_CACHE_FILES = 1000;
   const MAX_CACHE_BYTES = 150 * 1024 * 1024;
   const CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-  const SWITCH_LEAD_SECONDS = 60; // live -> Exact at >=60s contiguous lead
-  const EXIT_LEAD_SECONDS = 8;    // hysteresis: leave Exact only below this
-  const RENDER_LEAD_SECONDS = 0.75; // renderer-only early shift, never in SRT
+  const SWITCH_LEAD_SECONDS = 60; // live -> Precision at >=60s contiguous lead
+  const EXIT_LEAD_SECONDS = 8;    // hysteresis: leave Precision only below this
+  const RENDER_LEAD_SECONDS = 0;  // Auto Adaptive Calibration default (§137)
   const OVERLAP_SECONDS = 5;      // fetched overlap each side of a chunk core
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -349,12 +349,16 @@
     const translated = String(raw?.translated ?? raw?.text ?? '').replace(/\s+/gu, ' ').trim();
     if (!source && !translated) return null;
     const quality = raw?.quality === 'live' ? 'live' : 'exact';
-    return {
+    const cueOut = {
       id: String(raw?.id || fallbackId || `cue:${start.toFixed(3)}`),
       start: Math.round(start * 1000) / 1000,
       end: Math.round(end * 1000) / 1000,
       source, translated, quality
     };
+    if (raw?.provenance) cueOut.provenance = String(raw.provenance);
+    if (raw?.timingLocked) cueOut.timingLocked = true;
+    if (Number.isInteger(raw?.timelineEpoch)) cueOut.timelineEpoch = raw.timelineEpoch;
+    return cueOut;
   }
 
   function mergeFiniteRanges(ranges = [], gapTolerance = 1.5) {
@@ -600,7 +604,7 @@
 
   function srtFilename(title, targetLanguage = 'en') {
     const base = normalizeTitle(title).replace(/[^\p{L}\p{N}]+/gu, '-')
-      .replace(/^-+|-+$/g, '').slice(0, 80) || 'lingo-captions';
+      .replace(/^-+|-+$/g, '').slice(0, 80) || 'captionflow-captions';
     return `${base}.${targetLanguage}.srt`;
   }
 
@@ -667,30 +671,33 @@
     return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s}s`;
   }
 
-  function formatEarlyShift(delayMs = -750) {
-    const shiftSec = Math.round((-(num(delayMs, -750)) / 1000) * 100) / 100;
-    if (shiftSec > 0) return `${shiftSec}s early`;
-    if (shiftSec < 0) return `+${Math.abs(shiftSec)}s`;
-    return '0s';
+  function formatShiftLabel(delayMs = 0, delayMode = 'auto', timingLocked = false) {
+    if (timingLocked || delayMode === 'locked') return 'Locked';
+    if (delayMode === 'auto') return 'Auto';
+    const ms = Math.round(num(delayMs, 0));
+    if (ms === 0) return '0.00s';
+    const sec = (Math.abs(ms) / 1000).toFixed(2).replace(/\.?0+$/, '');
+    return ms > 0 ? `+${sec}s` : `-${sec}s`;
   }
 
   /**
-   * pillState({phase, lead, etaSeconds, complete, autoSyncActive, delayMs})
+   * pillState({phase, lead, etaSeconds, complete, autoSyncActive, delayMs, delayMode, timingLocked})
    * phase: 'idle'|'preparing'|'exact'|'synced-live'|'live-only'|'failed'|'cached'|'off'
    * -> {visible, text, tone:'exact'|'preparing'|'live'|'error', lead}
    */
   function pillState({ phase = 'idle', lead = 0, etaSeconds = NaN, complete = false,
-                       autoSyncActive = false, delayMs = -750 } = {}) {
-    const shiftLabel = formatEarlyShift(delayMs);
+                       autoSyncActive = false, delayMs = 0, delayMode = 'auto',
+                       timingLocked = false } = {}) {
+    const shiftLabel = formatShiftLabel(delayMs, delayMode, timingLocked);
     switch (phase) {
       case 'exact':
         return { visible: true, tone: 'exact', lead,
           text: complete
-            ? (autoSyncActive ? `Synced · ${shiftLabel}` : 'Exact ✓')
-            : `Exact ✓ ${formatLead(lead)} ahead` };
+            ? (timingLocked ? 'Precision ✓ locked' : autoSyncActive ? `Synced · ${shiftLabel}` : 'Precision ✓')
+            : `Precision ✓ ${formatLead(lead)} ahead` };
       case 'cached':
         return { visible: true, tone: 'exact', lead,
-          text: autoSyncActive ? 'Synced · Cached' : 'Exact ✓ cached' };
+          text: timingLocked ? 'Precision ✓ locked' : autoSyncActive ? 'Synced · Cached' : 'Precision ✓ cached' };
       case 'synced-live':
         return { visible: true, tone: 'exact', lead, text: `Synced · ${shiftLabel}` };
       case 'preparing': {
@@ -699,8 +706,8 @@
         }
         const eta = etaBucket(etaSeconds);
         return { visible: true, tone: 'preparing', lead,
-          text: lead > 0 ? `Exact… ${formatLead(lead)} ahead`
-            : `Preparing exact captions${eta ? ` ${eta}` : '…'}` };
+          text: lead > 0 ? `Precision… ${formatLead(lead)} ahead`
+            : `Preparing Precision captions${eta ? ` ${eta}` : '…'}` };
       }
       case 'live-only':
         if (autoSyncActive) {
@@ -711,7 +718,7 @@
         if (autoSyncActive) {
           return { visible: true, tone: 'exact', lead, text: `Synced · ${shiftLabel}` };
         }
-        return { visible: true, tone: 'error', lead: 0, text: 'Exact unavailable · Live' };
+        return { visible: true, tone: 'error', lead: 0, text: 'Precision unavailable · Live' };
       case 'off':
         return { visible: false, tone: 'live', lead: 0, text: '' };
       default:
@@ -902,9 +909,17 @@
         await this.#delete('meta', key);
         return null;
       }
+      if (meta.checksum) {
+        const expected = hash53(JSON.stringify(payload.cues || payload));
+        if (expected !== meta.checksum) {
+          await this.#delete('meta', key);
+          await this.#delete('payload', key);
+          return null;
+        }
+      }
       meta.lastAccess = this.now();
       await this.#put('meta', key, meta);
-      return { meta: { ...meta, status: 'complete' }, cues: CueStore.fromJSON(payload) };
+      return { meta: { ...meta, status: 'complete', integrityVerified: Boolean(meta.checksum) }, cues: CueStore.fromJSON(payload) };
     }
 
     #utf8Bytes(obj) {
@@ -932,12 +947,15 @@
       duration = 0,
       contentHash = '',
       createdAt = 0,
+      provenance = '',
+      timingLocked = false,
       cues,
       complete = false
     } = {}) {
       if (!complete) throw new Error('exact_cache_incomplete_refused');
       const store = cues instanceof CueStore ? cues : new CueStore(cues || []);
       const payload = store.toJSON();
+      const checksum = hash53(JSON.stringify(payload.cues || payload));
       const bytes = this.#utf8Bytes(payload);
       const t = this.now();
       const resolvedKind = kind || (model === 'imported' ? 'imported' : (model === 'exact' ? 'ai' : 'cached'));
@@ -951,6 +969,10 @@
         model,
         kind: resolvedKind,
         pinned: isProtected,
+        ...(provenance ? { provenance } : {}),
+        ...(timingLocked ? { timingLocked: true } : {}),
+        checksum,
+        persistenceState: 'integrity_verified',
         ...(role ? { role } : {}),
         ...(format ? { format } : {}),
         ...(title ? { title } : (fp?.title ? { title: fp.title } : {})),
@@ -1043,6 +1065,7 @@
       const bytes = this.#utf8Bytes({ coveredRanges: cleanRanges, cues: serializedCues });
       const t = this.now();
       const existing = await this.#get('partial', key).catch(() => null);
+      const checksum = hash53(JSON.stringify(serializedCues));
       const record = {
         key,
         fingerprint: fp,
@@ -1052,6 +1075,8 @@
         duration: Math.max(0, num(duration)),
         cueCount: serializedCues.length,
         bytes,
+        checksum,
+        persistenceState: 'committed',
         coveredRanges: cleanRanges,
         cues: serializedCues,
         createdAt: existing?.createdAt || t,
@@ -1078,12 +1103,16 @@
         await this.deletePartial(key);
         return null;
       }
+      if (record.checksum && hash53(JSON.stringify(record.cues || [])) !== record.checksum) {
+        await this.deletePartial(key);
+        return null;
+      }
       record.lastAccess = this.now();
       await this.#put('partial', key, record);
       const cleanRanges = mergeFiniteRanges(record.coveredRanges || []);
       const store = new CueStore(record.cues || [], cleanRanges);
       return {
-        meta: { ...record, cues: undefined, status: 'partial' },
+        meta: { ...record, cues: undefined, status: 'partial', integrityVerified: Boolean(record.checksum) },
         coveredRanges: cleanRanges,
         cues: store
       };

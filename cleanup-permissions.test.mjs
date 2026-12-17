@@ -135,16 +135,19 @@ test('manifest.json declares upfront host_permissions and zero runtime host perm
 test('core.mjs normalizeSettings, outputMix, updateOutputMix, usesGroqAudio, groqReadinessError, and clamping', async () => {
   const core = await import('./core.mjs');
 
-  // Defaults
+  // Defaults (TITAN 2.0 Adaptive Auto Calibration replaces fixed -0.75s)
   assert.equal(core.DEFAULT_SETTINGS.locale, 'en');
   assert.equal(core.DEFAULT_SETTINGS.targetLanguage, 'en');
   assert.equal(core.DEFAULT_SETTINGS.exactPrepEnabled, true);
-  assert.equal(core.DEFAULT_SETTINGS.captionStyle.delayMs, -750);
+  assert.equal(core.DEFAULT_SETTINGS.audioProcessingEnabled, true);
+  assert.equal(core.DEFAULT_SETTINGS.sourceSelectionMode, 'smart-auto');
+  assert.equal(core.DEFAULT_SETTINGS.captionStyle.delayMode, 'auto');
+  assert.equal(core.DEFAULT_SETTINGS.captionStyle.delayMs, 0);
   assert.equal(core.DEFAULT_SETTINGS.captionStyle.autoSync, true);
   assert.equal(core.DEFAULT_OUTPUT_MIX.sourceSubtitlesEnabled, false);
   assert.equal(core.DEFAULT_OUTPUT_MIX.translatedSubtitlesEnabled, true);
 
-  // normalizeSettings strips legacy keys, forces locale 'en', clamps delayMs [-5000, 5000]
+  // normalizeSettings strips legacy keys, forces locale 'en', clamps manual delayMs [-3000, 3000]
   const legacyKey1 = 'synchro' + 'nizedOutput';
   const legacyKey2 = 'sameTab' + 'Sync';
   const dirty = {
@@ -166,7 +169,7 @@ test('core.mjs normalizeSettings, outputMix, updateOutputMix, usesGroqAudio, gro
   const normLow = core.normalizeSettings(dirty);
   assert.equal(normLow.locale, 'en');
   assert.equal(normLow.targetLanguage, 'es');
-  assert.equal(normLow.captionStyle.delayMs, -5000);
+  assert.equal(normLow.captionStyle.delayMs, -3000);
   for (const k of [
     legacyKey1, 'playbackMode', legacyKey2, 'syncBufferSeconds',
     'syncLeadSeconds', 'syncCaptionEngine', 'syncSubtitleOffset',
@@ -174,8 +177,9 @@ test('core.mjs normalizeSettings, outputMix, updateOutputMix, usesGroqAudio, gro
   ]) {
     assert.equal(k in normLow, false, `legacy key not stripped: ${k}`);
   }
-  assert.equal(core.normalizeSettings({captionStyle: {delayMs: 9999}}).captionStyle.delayMs, 5000);
-  assert.equal(core.normalizeSettings({captionStyle: {delayMs: 'bad'}}).captionStyle.delayMs, -750);
+  assert.equal(core.normalizeSettings({captionStyle: {delayMs: 9999}}).captionStyle.delayMs, 3000);
+  assert.equal(core.normalizeSettings({captionStyle: {delayMs: 'bad'}}).captionStyle.delayMs, 0);
+  assert.equal(core.normalizeSettings({captionStyle: {delayMs: -750}}).captionStyle.delayMode, 'auto');
   assert.equal(core.detectSystemLocale(), 'en');
 
   // 1-arg outputMix & 2-arg updateOutputMix
@@ -189,8 +193,9 @@ test('core.mjs normalizeSettings, outputMix, updateOutputMix, usesGroqAudio, gro
   assert.equal(core.outputMix(patched).originalVolume, 1.5);
   assert.equal(core.outputMix(patched).dubVolume, 0);
 
-  // usesGroqAudio & groqReadinessError
-  assert.equal(core.usesGroqAudio({exactPrepEnabled: true}), true);
+  // usesGroqAudio & groqReadinessError (Audio Processing OFF overrides Precision ON)
+  assert.equal(core.usesGroqAudio({exactPrepEnabled: true, audioProcessingEnabled: true}), true);
+  assert.equal(core.usesGroqAudio({exactPrepEnabled: true, audioProcessingEnabled: false}), false);
   assert.equal(core.usesGroqAudio({exactPrepEnabled: false}), false);
   assert.equal(core.groqReadinessError({exactPrepEnabled: false}, {}), '');
   assert.equal(core.groqReadinessError({exactPrepEnabled: true}, {groq_api_key_set: false}), 'groq_key_missing');

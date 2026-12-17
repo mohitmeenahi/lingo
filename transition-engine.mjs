@@ -8,10 +8,12 @@
 
 const SILK_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const SILK_SHARED_EASE = 'cubic-bezier(0.65, 0, 0.35, 1)';
+const LIQUID_CAPSULE_EASE = 'cubic-bezier(0.45, 0, 0.22, 1)';
 const SILK_FLOW_MS = 520;
 const SILK_CONTAINER_OPEN_MS = 580;
 const SILK_CONTAINER_CLOSE_MS = 540;
 const SILK_CAPSULE_MS = 420;
+const LIQUID_CAPSULE_MS = 560;
 const SILK_TAB_CONTENT_MS = 320;
 
 const DOCK_INDEX = {
@@ -22,10 +24,12 @@ const DOCK_INDEX = {
 
 export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
   if (!tablistEl || typeof tablistEl.querySelector !== 'function') return null;
-  const activeBtn = tablistEl.querySelector('.studio-tab.active, .subtab-btn.active, [aria-selected="true"]');
+  const isLiquid = tablistEl.dataset?.liquidCapsule === '1';
+  const activeBtn = tablistEl.querySelector('.studio-tab.active, .subtab-btn.active, .dock-item.active, [aria-selected="true"], [aria-current="page"]')
+    || (tablistEl.id === 'bottomDock' ? tablistEl.querySelector('.dock-item[data-route="home"]') : null);
   if (!activeBtn) return null;
 
-  let capsule = tablistEl.querySelector(':scope > .floating-capsule');
+  let capsule = tablistEl.querySelector(':scope > .dock-indicator, :scope > .floating-capsule');
   const firstMount = !capsule;
   if (!capsule) {
     capsule = document.createElement('span');
@@ -72,7 +76,7 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
     return capsule;
   }
 
-  const shouldSnap = immediate || firstMount || capsule.dataset.positioned !== '1';
+  const shouldSnap = immediate || (firstMount && capsule.dataset.positioned !== '1') || capsule.dataset.positioned !== '1';
   if (shouldSnap) capsule.dataset.immediate = '1';
   else delete capsule.dataset.immediate;
 
@@ -90,11 +94,17 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
   if (!shouldSnap && travel > 8 && typeof fillEl?.animate === 'function' && !globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
     try {
       capsule._fillAnim?.cancel();
+      const stretchScale = isLiquid
+        ? (travel > width * 1.35 ? 1.12 : 1.09)
+        : 1.045;
       capsule._fillAnim = fillEl.animate([
         { transform: 'scaleX(1)' },
-        { transform: 'scaleX(1.045)', offset: 0.36 },
+        { transform: `scaleX(${stretchScale})`, offset: 0.36 },
         { transform: 'scaleX(1)' }
-      ], { duration: SILK_CAPSULE_MS, easing: SILK_EASE });
+      ], {
+        duration: isLiquid ? LIQUID_CAPSULE_MS : SILK_CAPSULE_MS,
+        easing: isLiquid ? LIQUID_CAPSULE_EASE : SILK_EASE
+      });
     } catch {}
   } else if (shouldSnap) {
     try { capsule._fillAnim?.cancel(); } catch {}
@@ -109,7 +119,7 @@ export function syncFloatingCapsule(tablistEl, { immediate = false } = {}) {
 
 export function syncAllFloatingCapsules(rootEl = globalThis.document, { immediate = false } = {}) {
   if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
-  rootEl.querySelectorAll('.studio-tabs, .subtabs').forEach((list) => syncFloatingCapsule(list, { immediate }));
+  rootEl.querySelectorAll('.studio-tabs, .subtabs, [data-liquid-capsule="1"]').forEach((list) => syncFloatingCapsule(list, { immediate }));
 }
 
 export function createTransitionEngine({

@@ -37,6 +37,8 @@ const EXCLUDE_SELECTOR = [
   '.race-row.skipped',
   '.race-row.skipped *',
   '.sync-state-tag.off',
+  '#primaryActionBtn:not(.is-stop) .cta-label',
+  '#primaryActionBtn:not(.is-stop) .cta-label *',
   '[contenteditable]'
 ].join(',');
 

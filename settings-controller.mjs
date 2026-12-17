@@ -19,6 +19,7 @@ import {
   requestNativeMessagingPermission,
   saveGeminiKey,
   saveGroqKey,
+  setAudioProcessing,
   setCredentialRemember,
   testNativeHelper,
   toggleExactPrep,
@@ -232,18 +233,46 @@ export function createSettingsController({
       if (lv) lv.textContent = String(s.subtitleLines ?? 3);
     }
 
-    // Manual timing offset inside Captions & Engine
+    // Manual timing offset & Source Intelligence inside Captions & Engine
     const delaySlider = document.getElementById('setDelaySlider');
     const resetDelayBtn = document.getElementById('setResetDelayBtn');
     const delayVal = document.getElementById('setDelayVal');
-    const offsetMs = cs.delayMs ?? -750;
+    const delayMode = cs.delayMode || (Number(cs.delayMs) ? 'manual' : 'auto');
+    const offsetMs = delayMode === 'auto' ? 0 : Math.max(-3000, Math.min(3000, Number(cs.delayMs) || 0));
     if (delaySlider) {
+      delaySlider.min = '-3000';
+      delaySlider.max = '3000';
+      delaySlider.step = '50';
       delaySlider.value = String(offsetMs);
       delaySlider.disabled = false;
       setRangeFill(delaySlider);
     }
     if (resetDelayBtn) resetDelayBtn.disabled = false;
-    if (delayVal) delayVal.textContent = fmtDelay(offsetMs);
+    if (delayVal) delayVal.textContent = fmtDelay(offsetMs, {delayMode});
+
+    const srcModeSel = document.getElementById('setSourceMode');
+    const srcMode = s.sourceSelectionMode || 'smart-auto';
+    if (srcModeSel) srcModeSel.value = srcMode;
+    const srcPill = document.getElementById('setSourceModePill');
+    if (srcPill) {
+      const lblMap = {'smart-auto': 'Smart Auto', speed: 'Fast', accuracy: 'Accuracy', manual: 'Manual'};
+      srcPill.textContent = lblMap[srcMode] || 'Smart Auto';
+    }
+    onSetSwitch(document.getElementById('setMasterAudioSwitch'), s.audioProcessingEnabled !== false);
+    const adv = s.sourceAdvanced || {};
+    const advEnabled = srcMode === 'manual';
+    for (const [elId, field] of [
+      ['setAdvExternalSubs', 'allowExternalSubtitles'],
+      ['setAdvMuxed', 'allowMuxedAudio'],
+      ['setAdvMse', 'allowMseCapture'],
+      ['setAdvNative', 'allowNativeHelper']
+    ]) {
+      const sw = document.getElementById(elId);
+      if (sw) {
+        onSetSwitch(sw, adv[field] !== false);
+        sw.disabled = !advEnabled;
+      }
+    }
 
     // Permissions summary
     void refreshPermissionsUI();
@@ -303,7 +332,7 @@ export function createSettingsController({
 
     document.getElementById('setRowResetAll')?.addEventListener('click', () => {
       onConfirm?.({
-        title: 'Reset Lingo settings?',
+        title: 'Reset CaptionFlow settings?',
         body: 'Restores language, playback, sync, and caption style to factory defaults.',
         showOptions: true,
         confirmText: 'Reset settings',
@@ -449,18 +478,60 @@ export function createSettingsController({
       render();
     });
 
-    // Manual offset inside Captions & Engine
+    // Manual offset & Source Intelligence inside Captions & Engine
     document.getElementById('setDelaySlider')?.addEventListener('input', (e) => {
-      const v = Number(e.target.value);
+      const v = Math.max(-3000, Math.min(3000, Number(e.target.value) || 0));
       setRangeFill(e.target);
-      if (document.getElementById('setDelayVal')) document.getElementById('setDelayVal').textContent = fmtDelay(v);
-      mutateSettings((s) => { s.captionStyle.delayMs = v; });
+      const delayMode = v === 0 ? 'auto' : 'manual';
+      if (document.getElementById('setDelayVal')) {
+        document.getElementById('setDelayVal').textContent = fmtDelay(v, {delayMode});
+      }
+      mutateSettings((s) => {
+        s.captionStyle.delayMode = delayMode;
+        s.captionStyle.delayMs = v;
+      });
       onSyncAllViews?.();
     });
     document.getElementById('setResetDelayBtn')?.addEventListener('click', () => {
-      mutateSettings((s) => { s.captionStyle.delayMs = -750; }, {immediate: true});
+      mutateSettings((s) => {
+        s.captionStyle.delayMode = 'auto';
+        s.captionStyle.delayMs = 0;
+      }, {immediate: true});
       onSyncAllViews?.();
     });
+
+    document.getElementById('setSourceMode')?.addEventListener('change', (e) => {
+      const mode = e.target.value;
+      mutateSettings((s) => { s.sourceSelectionMode = mode; }, {immediate: true});
+      if (mode === 'manual') {
+        const det = document.getElementById('setSourceAdvDetails');
+        if (det) det.open = true;
+      }
+      onSyncAllViews?.();
+    });
+
+    document.getElementById('setMasterAudioSwitch')?.addEventListener('click', async () => {
+      const next = !(getSettings().audioProcessingEnabled !== false);
+      mutateSettings((s) => { s.audioProcessingEnabled = next; }, {immediate: true});
+      await setAudioProcessing(next);
+      onSyncAllViews?.();
+      onShowToast?.(next ? 'Master Audio Processing enabled' : 'Audio processing disabled — subtitles & cache remain active');
+    });
+
+    for (const [elId, field] of [
+      ['setAdvExternalSubs', 'allowExternalSubtitles'],
+      ['setAdvMuxed', 'allowMuxedAudio'],
+      ['setAdvMse', 'allowMseCapture'],
+      ['setAdvNative', 'allowNativeHelper']
+    ]) {
+      document.getElementById(elId)?.addEventListener('click', () => {
+        const cur = getSettings().sourceAdvanced?.[field] !== false;
+        mutateSettings((s) => {
+          s.sourceAdvanced = {...(s.sourceAdvanced || {}), [field]: !cur};
+        }, {immediate: true});
+        render();
+      });
+    }
 
     // Companion tools
     document.getElementById('compEnableBtn')?.addEventListener('click', async () => {

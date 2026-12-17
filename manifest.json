@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_appName__",
-  "short_name": "Lingo",
+  "short_name": "CaptionFlow",
   "description": "__MSG_appDescription__",
   "version": "2.0.0",
   "default_locale": "en",

@@ -400,7 +400,7 @@ export async function exportLibraryToZipBytes(store, {
     zipBytes,
     manifest,
     trackCount: manifestTracks.length,
-    filename: `lingo-captions-backup-${new Date().toISOString().slice(0, 10)}.zip`
+    filename: `captionflow-captions-backup-${new Date().toISOString().slice(0, 10)}.zip`
   };
 }
 

@@ -10,6 +10,8 @@
  */
 
 const SILK_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const REVERSE_UNFOLD_EASE = 'cubic-bezier(0.55, 0, 0.3, 1)';
+const REVERSE_UNFOLD_MS = 340;
 const RIPPLE_SELECTOR = [
   'button.cta-primary',
   'button.ob-primary',
@@ -277,12 +279,16 @@ export function createSilkControls({
     }
   }
 
-  function unfold(el) {
+  function unfold(el, { origin = 'top center' } = {}) {
     if (!el) return;
     const prev = unfoldAnims.get(el);
     if (prev) {
       try { prev.cancel(); } catch {}
+      unfoldAnims.delete(el);
     }
+    delete el.dataset.silkFolding;
+    el.hidden = false;
+    if (origin) el.style.transformOrigin = origin;
     if (prefersReduced() || typeof el.animate !== 'function') return;
     const anim = el.animate([
       { opacity: 0, transform: 'translate3d(0, -6px, 0) scaleY(0.1)' },
@@ -296,45 +302,148 @@ export function createSilkControls({
     });
   }
 
-  function fold(el, onDone) {
+  function fold(el, onDone, { origin = '' } = {}) {
     if (!el) { onDone?.(); return; }
     const prev = unfoldAnims.get(el);
     if (prev) {
       try { prev.cancel(); } catch {}
+      unfoldAnims.delete(el);
     }
-    if (prefersReduced() || typeof el.animate !== 'function') {
-      el.hidden = true;
-      onDone?.();
+    if (el.hidden) {
+      delete el.dataset.silkFolding;
+      onDone?.(true);
       return;
     }
+    if (origin) el.style.transformOrigin = origin;
+    if (prefersReduced() || typeof el.animate !== 'function') {
+      delete el.dataset.silkFolding;
+      el.hidden = true;
+      onDone?.(true);
+      return;
+    }
+    el.dataset.silkFolding = '1';
     const anim = el.animate([
       { opacity: 1, transform: 'translate3d(0, 0, 0) scaleY(1)' },
-      { opacity: 0, transform: 'translate3d(0, -4px, 0) scaleY(0.1)' }
-    ], { duration: 260, easing: SILK_EASE });
+      { opacity: 0, transform: 'translate3d(0, -4px, 0) scaleY(0.06)' }
+    ], { duration: REVERSE_UNFOLD_MS, easing: REVERSE_UNFOLD_EASE, fill: 'forwards' });
     unfoldAnims.set(el, anim);
     anim.finished.then(() => {
       if (unfoldAnims.get(el) === anim) {
         unfoldAnims.delete(el);
+        delete el.dataset.silkFolding;
         el.hidden = true;
+        try { anim.cancel(); } catch {}
+        onDone?.(true);
+      } else {
+        onDone?.(false);
       }
-      onDone?.();
     }, () => {
-      if (unfoldAnims.get(el) === anim) unfoldAnims.delete(el);
-      onDone?.();
+      if (unfoldAnims.get(el) === anim) {
+        unfoldAnims.delete(el);
+        delete el.dataset.silkFolding;
+        onDone?.(false);
+      }
     });
+  }
+
+  // Crimson Magnetic Lift — strictly scoped to #primaryActionBtn (Translate This Video)
+  let crimsonGlyphs = [];
+  let crimsonBtn = null;
+
+  function resetCrimsonLift() {
+    if (crimsonBtn) crimsonBtn.removeAttribute('data-crimson-hot');
+    for (const item of crimsonGlyphs) {
+      item.el.style.transform = '';
+      item.el.style.color = '';
+    }
+  }
+
+  function hydrateCrimsonCta() {
+    const btn = root.getElementById?.('primaryActionBtn');
+    if (!btn) return;
+    crimsonBtn = btn;
+    const lbl = btn.querySelector('.cta-label');
+    if (!lbl) return;
+    if (!lbl.querySelector('.silk-char')) {
+      const text = lbl.textContent || '';
+      const frag = root.createDocumentFragment();
+      for (const ch of text) {
+        const sp = root.createElement('span');
+        sp.className = ch === ' ' ? 'silk-char silk-space' : 'silk-char';
+        sp.textContent = ch === ' ' ? '\u00a0' : ch;
+        frag.appendChild(sp);
+      }
+      lbl.textContent = '';
+      lbl.appendChild(frag);
+    }
+    crimsonGlyphs = [...lbl.querySelectorAll('.silk-char:not(.silk-space)')].map((el) => ({ el }));
+  }
+
+  function bindCrimsonCta() {
+    const btn = root.getElementById?.('primaryActionBtn');
+    if (!btn || btn.dataset.crimsonBound === '1') return;
+    btn.dataset.crimsonBound = '1';
+    const RADIUS_PX = 34;
+    const SIGMA_SQ_2 = 2 * 17 * 17;
+    const MAX_LIFT_PX = 4;
+
+    const applyAt = (clientX, clientY) => {
+      if (prefersReduced() || btn.disabled || btn.classList.contains('is-stop')) {
+        resetCrimsonLift();
+        return;
+      }
+      const br = btn.getBoundingClientRect();
+      btn.style.setProperty('--pointer-x', `${Math.round(clientX - br.left)}px`);
+      btn.style.setProperty('--pointer-y', `${Math.round(clientY - br.top)}px`);
+      btn.setAttribute('data-crimson-hot', '1');
+      const lbl = btn.querySelector('.cta-label');
+      if (lbl && !lbl.querySelector('.silk-char')) hydrateCrimsonCta();
+      for (const g of crimsonGlyphs) {
+        const r = g.el.getBoundingClientRect();
+        const cx = r.left + r.width * 0.5;
+        const cy = r.top + r.height * 0.5;
+        const dx = clientX - cx;
+        const dy = clientY - cy;
+        const d2 = dx * dx + dy * dy;
+        const w = d2 <= RADIUS_PX * RADIUS_PX ? Math.exp(-d2 / SIGMA_SQ_2) : 0;
+        if (w > 0.02) {
+          g.el.style.transform = `translateY(${(-w * MAX_LIFT_PX).toFixed(2)}px)`;
+          g.el.style.color = `rgb(255, ${Math.round(255 - w * 70)}, ${Math.round(255 - w * 62)})`;
+        } else {
+          g.el.style.transform = '';
+          g.el.style.color = '';
+        }
+      }
+    };
+
+    btn.addEventListener('pointermove', (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      applyAt(e.clientX, e.clientY);
+    }, { passive: true });
+    btn.addEventListener('pointerleave', resetCrimsonLift, { passive: true });
+    btn.addEventListener('blur', resetCrimsonLift, { passive: true });
+  }
+
+  const origRefresh = refresh;
+  function refreshAll() {
+    origRefresh();
+    hydrateCrimsonCta();
+    bindCrimsonCta();
   }
 
   root.addEventListener('pointerdown', onPointerDown, { passive: true });
   root.addEventListener('click', onClick, { passive: true });
   root.addEventListener('keydown', onKeyDown, { passive: true });
   initRevealObserver();
-  refresh();
+  refreshAll();
 
   return {
-    refresh,
+    refresh: refreshAll,
     unfold,
     fold,
+    resetCrimsonLift,
     destroy() {
+      resetCrimsonLift();
       root.removeEventListener('pointerdown', onPointerDown);
       root.removeEventListener('click', onClick);
       root.removeEventListener('keydown', onKeyDown);

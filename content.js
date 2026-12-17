@@ -27,7 +27,8 @@
     bgOpacity: 0,
     bgPadding: 12,
     bgRadius: 6,
-    delayMs: -750,
+    delayMode: 'auto',
+    delayMs: 0,
     bottom: 40,
     width: 1000,
     autoScale: true,
@@ -792,9 +793,45 @@
     etaSeconds: NaN, complete: false, source: '', timer: null, shownKey: '', lastT: null,
     lastPillSig: '', lastMovedAt: 0, lastMovedT: -1, lastCueChangedAt: 0,
     autoSyncShiftSec: 0, autoSyncDriftSec: 0, autoSyncActive: false,
+    timingLocked: false, provenance: '', adPlaying: false,
+    rVfcId: null, rVfcVideo: null,
     manualMode: false, manualKey: '', manualTitle: '', manualUrl: '', manualRole: 'translated',
     manualTargetVideoIndex: null
   };
+  function detectAdPlayback(video) {
+    if (!video) return false;
+    try {
+      const player = video.closest?.('.html5-video-player, [data-ad-playing], .video-js');
+      if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting') || player.getAttribute('data-ad-playing') === 'true')) {
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+  function scheduleExactFrame() {
+    if (!ExactEngine || !current.active || exact.phase === 'off') return;
+    const video = getActiveVideoFast();
+    if (video && typeof video.requestVideoFrameCallback === 'function' && !video.paused && !video.ended) {
+      if (exact.rVfcVideo === video && exact.rVfcId !== null) return;
+      if (exact.rVfcVideo && exact.rVfcId !== null && typeof exact.rVfcVideo.cancelVideoFrameCallback === 'function') {
+        try { exact.rVfcVideo.cancelVideoFrameCallback(exact.rVfcId); } catch {}
+      }
+      exact.rVfcVideo = video;
+      exact.rVfcId = video.requestVideoFrameCallback((_now, metadata) => {
+        exact.rVfcId = null;
+        if (!current.active || exact.phase === 'off') return;
+        const frameTime = Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime : undefined;
+        exactTick(frameTime);
+        scheduleExactFrame();
+      });
+    }
+    if (exact.timer === null) {
+      exact.timer = setInterval(() => {
+        exactTick();
+        scheduleExactFrame();
+      }, 250);
+    }
+  }
   const remotePlayhead = {
     time: 0, duration: 0, paused: true, rate: 1, wallAt: 0, received: false, frameUrl: ''
   };
@@ -884,15 +921,31 @@
       etaSeconds: exact.etaSeconds,
       complete: exact.complete,
       autoSyncActive: autoOn,
+      timingLocked: Boolean(exact.timingLocked),
+      delayMode: style.delayMode || 'auto',
       delayMs: style.delayMs
     });
   }
 
   function renderExactCue(t) {
-    const manualShift = -((Number(style.delayMs) || 0) / 1000);
-    const shift = style.autoSync
-      ? Math.max(-5, Math.min(5, manualShift + (exact.autoSyncDriftSec || 0)))
-      : Math.max(-5, Math.min(5, manualShift));
+    if (exact.adPlaying) {
+      if (exact.shownKey !== '__ad__') {
+        exact.shownKey = '__ad__';
+        renderLinesToDom([], { animateFade: false });
+      }
+      return;
+    }
+    const probeLockedCue = exact.store.cueAt(t, { shift: 0 });
+    const locked = Boolean(exact.timingLocked || probeLockedCue?.timingLocked);
+    let shift = 0;
+    if (!locked) {
+      const mode = style.delayMode || (Number(style.delayMs) !== 0 ? 'manual' : 'auto');
+      if (mode === 'manual') {
+        shift = Math.max(-3, Math.min(3, -((Number(style.delayMs) || 0) / 1000)));
+      } else if (style.autoSync || exact.autoSyncActive) {
+        shift = Math.max(-3, Math.min(3, Number(exact.autoSyncDriftSec) || 0));
+      }
+    }
     const cue = exact.store.cueAt(t, { shift });
     const key = cue
       ? `${cue.id}|${cue.start}|${cue.end}|${cue.source || ''}|${cue.translated || ''}|${current.sourceEnabled}|${current.translatedEnabled}|${style.sourceOrder}|${style.autoEmoji}`
@@ -911,11 +964,12 @@
     renderLinesToDom(lines, { animateFade: Boolean(lines.length) });
   }
 
-  function exactTick() {
+  function exactTick(frameMediaTime) {
     if (!ExactEngine || !current.active || exact.phase === 'off') return;
     const autoOn = Boolean(style.autoSync || exact.autoSyncActive);
     if (exact.phase === 'idle' && !autoOn && !exactPillState.visible) return;
     const video = getActiveVideoFast();
+    exact.adPlaying = detectAdPlayback(video);
     const head = currentExactPlayhead(video);
     if (!head.ok) {
       const pill = buildExactPill(exact.phase, 0);
@@ -926,7 +980,7 @@
       }
       return;
     }
-    const t = head.time;
+    const t = Number.isFinite(frameMediaTime) ? frameMediaTime : head.time;
     const now = performance.now();
     if (Math.abs(t - exact.lastMovedT) > 0.08) {
       exact.lastMovedT = t;
@@ -1022,16 +1076,23 @@
     if (Number.isFinite(Number(message.etaSeconds))) exact.etaSeconds = Number(message.etaSeconds);
     if (message.complete) exact.complete = true;
     if (message.source) exact.source = message.source;
+    if (message.provenance) exact.provenance = message.provenance;
+    if (message.timingLocked !== undefined) exact.timingLocked = Boolean(message.timingLocked);
     if (message.autoSyncActive !== undefined) exact.autoSyncActive = Boolean(message.autoSyncActive);
     if (exact.phase === 'failed' && !exact.coveredRanges.length) {
       exact.auto.reset();
       exact.shownKey = '';
     }
-    if (exact.timer === null) exact.timer = setInterval(exactTick, 100);
+    scheduleExactFrame();
     exactTick();
   }
 
   function exactReset() {
+    if (exact.rVfcVideo && exact.rVfcId !== null && typeof exact.rVfcVideo.cancelVideoFrameCallback === 'function') {
+      try { exact.rVfcVideo.cancelVideoFrameCallback(exact.rVfcId); } catch {}
+    }
+    exact.rVfcId = null;
+    exact.rVfcVideo = null;
     if (exact.timer !== null) { clearInterval(exact.timer); exact.timer = null; }
     const toast = shadow.querySelector('.lingo-toast');
     if (toast) {
@@ -1070,12 +1131,12 @@
       new Blob(['\ufeff', message.srt], { type: 'application/x-subrip' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = String(message.filename || 'lingo-captions.srt');
+    link.download = String(message.filename || 'captionflow-captions.srt');
     document.documentElement.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast('Exact SRT saved');
+    showToast('Precision SRT saved');
   }
 
   function showToast(text) {
@@ -1167,8 +1228,8 @@
       tracks.translated.push(message.translatedText, message.translatedSeq ?? null);
       if (timer === null) timer = setInterval(refresh, 250);
       if (pollTimer === null) pollTimer = setInterval(poll, 700);
-      if (ExactEngine && style.autoSync && exact.timer === null) {
-        exact.timer = setInterval(exactTick, 100);
+      if (ExactEngine && style.autoSync) {
+        scheduleExactFrame();
       }
     }
     refresh();
@@ -1198,7 +1259,7 @@
     }
     if (video && video._lingoWatched !== true) {
       video._lingoWatched = true;
-      const onPlayState = () => { queuePlace(); if (exactActive() || exact.manualMode) exactTick(); };
+      const onPlayState = () => { queuePlace(); scheduleExactFrame(); if (exactActive() || exact.manualMode) exactTick(); };
       const onSeekEvent = () => {
         if (exact.manualMode || exactActive()) {
           exact.shownKey = '';
@@ -1207,10 +1268,15 @@
         }
       };
       video.addEventListener('loadedmetadata', onPlayState, sig);
+      video.addEventListener('durationchange', onPlayState, sig);
       video.addEventListener('resize', queuePlace, sig);
       video.addEventListener('play', onPlayState, sig);
+      video.addEventListener('playing', onPlayState, sig);
       video.addEventListener('pause', onPlayState, sig);
+      video.addEventListener('waiting', onPlayState, sig);
       video.addEventListener('ratechange', onPlayState, sig);
+      video.addEventListener('timeupdate', () => { if (exactActive() || exact.manualMode) exactTick(); }, sig);
+      video.addEventListener('ended', onPlayState, sig);
       video.addEventListener('seeked', onSeekEvent, sig);
       video.addEventListener('seeking', onSeekEvent, sig);
     }

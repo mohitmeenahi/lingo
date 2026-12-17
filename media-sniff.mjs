@@ -18,6 +18,15 @@
 // has its own timedtext ladder, and a sniffed googlevideo URL could be a
 // video itag — exactly what must never be downloaded.
 
+import {
+  parseSbvCues,
+  parseLrcCues,
+  parseSamiCues,
+  parseMicroDvdCues,
+  parseMpl2Cues,
+  parseTimedJsonCues
+} from './titan-sources.mjs';
+
 export const SNIFF_LIMITS = Object.freeze({
   maxPerTab: 24,          // entries kept per tab (lowest-ranked evicted)
   maxSegmentsPerTab: 64,  // segment observations kept per tab (see below)
@@ -37,6 +46,7 @@ export const SNIFF_URL_PATTERNS = Object.freeze([
   '*://*/*.aac*', '*://*/*.webm*', '*://*/*.ogg*', '*://*/*.opus*',
   '*://*/*.wav*', '*://*/*.mov*', '*://*/*.flv*', '*://*/*.vtt*', '*://*/*.srt*',
   '*://*/*.ttml*', '*://*/*.dfxp*', '*://*/*.ass*', '*://*/*.ssa*',
+  '*://*/*.sbv*', '*://*/*.lrc*', '*://*/*.sami*', '*://*/*.smi*', '*://*/*.sub*',
   '*://*/*.ts*', '*://*/*.m2ts*', '*://*/*.m4s*', '*://*/*.cmfa*', '*://*/*.cmfv*'
 ]);
 
@@ -44,8 +54,9 @@ const KIND_RANK = {subtitle: 0, hls: 1, dash: 2, audio: 3, direct: 4};
 
 const EXT_KIND = {
   m3u8: 'hls', mpd: 'dash',
-  vtt: 'subtitle', srt: 'subtitle', ttml: 'subtitle', dfxp: 'subtitle',
-  ass: 'subtitle', ssa: 'subtitle',
+  vtt: 'subtitle', srt: 'subtitle', ttml: 'subtitle', dfxp: 'subtitle', imsc: 'subtitle',
+  ass: 'subtitle', ssa: 'subtitle', sbv: 'subtitle', lrc: 'subtitle',
+  sami: 'subtitle', smi: 'subtitle', sub: 'subtitle', mpl2: 'subtitle',
   m4a: 'audio', mp3: 'audio', aac: 'audio', ogg: 'audio', oga: 'audio',
   opus: 'audio', wav: 'audio', flac: 'audio',
   mp4: 'direct', webm: 'direct', mov: 'direct', m4v: 'direct', flv: 'direct'
@@ -68,6 +79,9 @@ const CONTENT_TYPE_KIND = [
   [/^application\/x-dfxp(?:\+xml)?/, 'subtitle', 'dfxp'],
   [/^(?:application|text)\/x-ass/, 'subtitle', 'ass'],
   [/^(?:application|text)\/x-ssa/, 'subtitle', 'ssa'],
+  [/^(?:text|application)\/x-(?:sami|smi)/, 'subtitle', 'sami'],
+  [/^(?:text|application)\/(?:sbv|subviewer)/, 'subtitle', 'sbv'],
+  [/^(?:text|application)\/(?:lrc|lyrics)/, 'subtitle', 'lrc'],
   [/^audio\/(?:mp4|x-m4a|m4a)/, 'audio', 'm4a'],
   [/^audio\/(?:mpeg|mp3)/, 'audio', 'mp3'],
   [/^audio\/(?:aac|x-aac)/, 'audio', 'aac'],
@@ -929,23 +943,40 @@ export const parseSsaCues = parseAssCues;
 export function detectSubtitleFormat(text) {
   const sample = String(text || '').replace(/^\uFEFF/, '').slice(0, 8192);
   const trimmed = sample.trimStart();
-  if (trimmed.startsWith('<')
-      && (/<(?:[a-z][\w-]*:)?tt[\s>]/i.test(sample)
+  if (trimmed.startsWith('<')) {
+    if (/<(?:[a-z][\w-]*:)?tt[\s>]/i.test(sample)
         || /xmlns(?::[a-z][\w-]*)?\s*=\s*["'][^"']*ttml/i.test(sample)
-        || /<(?:[a-z][\w-]*:)?p\s[^>]*\bbegin\s*=/i.test(sample))) {
-    return 'ttml';
+        || /<(?:[a-z][\w-]*:)?p\s[^>]*\bbegin\s*=/i.test(sample)) {
+      return 'ttml';
+    }
+    if (/<sami\b/i.test(sample) || /<sync\b[^>]*\bstart\s*=/i.test(sample)) {
+      return 'sami';
+    }
+  }
+  if ((trimmed.startsWith('{') || trimmed.startsWith('['))
+      && /"(?:segments|events|captions|startTime|tStartMs|start)"/.test(sample)) {
+    return 'timed-json';
   }
   if (/\[Script Info\]/i.test(sample)
       || /^\s*\[Events\]/im.test(sample)
       || /^Dialogue\s*:\s*\d+\s*,\s*\d+:\d{2}:\d{2}/im.test(sample)) {
     return 'ass';
   }
-  return sample.includes('-->') ? 'vtt' : '';
+  if (sample.includes('-->')) return 'vtt';
+  if (/^(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*,\s*(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*$/m.test(sample)) {
+    return 'sbv';
+  }
+  if (/^\{\d+\}\{\d+\}.+/m.test(sample)) return 'sub';
+  if (/^\[\d+\]\[\d+\].+/m.test(sample)) return 'mpl2';
+  if (/^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\].+/m.test(sample)) return 'lrc';
+  return '';
 }
 
 const FORMAT_ALIASES = {
-  ttml: 'ttml', dfxp: 'ttml', xml: 'ttml',
-  ass: 'ass', ssa: 'ass', vtt: 'vtt', srt: 'vtt'
+  ttml: 'ttml', dfxp: 'ttml', imsc: 'ttml', imsc1: 'ttml', xml: 'ttml',
+  ass: 'ass', ssa: 'ass', vtt: 'vtt', srt: 'vtt',
+  sbv: 'sbv', lrc: 'lrc', sami: 'sami', smi: 'sami',
+  sub: 'sub', mpl2: 'mpl2', json: 'timed-json', json3: 'timed-json', 'timed-json': 'timed-json'
 };
 
 export function isThumbnailSpriteTrack(cues, rawUrl = '') {
@@ -968,10 +999,17 @@ export function isThumbnailSpriteTrack(cues, rawUrl = '') {
   return false;
 }
 
-export function parseSubtitleCues(text, {maxCues = 10000, format = ''} = {}) {
+export function parseSubtitleCues(text, {maxCues = 10000, format = '', fps = 23.976} = {}) {
   const kind = FORMAT_ALIASES[String(format || '').toLowerCase().replace(/^\./, '')]
     || detectSubtitleFormat(text);
   if (kind === 'ttml') return parseTtmlCues(text, {maxCues});
   if (kind === 'ass') return parseAssCues(text, {maxCues});
+  if (kind === 'sbv') return parseSbvCues(text, {maxCues});
+  if (kind === 'lrc') return parseLrcCues(text, {maxCues});
+  if (kind === 'sami') return parseSamiCues(text, {maxCues});
+  if (kind === 'sub') return parseMicroDvdCues(text, {maxCues, fps});
+  if (kind === 'mpl2') return parseMpl2Cues(text, {maxCues});
+  if (kind === 'timed-json') return parseTimedJsonCues(text, {maxCues});
+  if (!kind) return [];
   return parseVttSrtCues(text, maxCues);
 }

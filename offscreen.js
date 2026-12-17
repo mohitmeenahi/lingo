@@ -23,6 +23,14 @@ import {MseAudioAssembler} from './exact-mse.js';
 import {downloadExactDashAudio, downloadExactDashSubtitles} from './exact-dash.js';
 import {RollingPcmRecorder} from './exact-clone.js';
 import {isThumbnailSpriteTrack, parseSubtitleCues} from './media-sniff.mjs';
+import {verifySubtitleCandidate, decodeUnicodeSubtitleBytes} from './titan-sources.mjs';
+import {
+  AudioProcessingShutdownController,
+  GlobalResourceController,
+  ProviderHealthMonitor,
+  atomicVerifiedSubtitleHandover,
+  scoreAudioCandidate
+} from './titan-orchestrator.mjs';
 import {createNativeChunkAssembler} from './exact-native.js';
 import {extractImdbIdFromText, lookupWyzieSubtitles, resolveEmbedSources} from './exact-embeds.js';
 
@@ -58,6 +66,9 @@ let dubEpoch = 0;
 // Exact rolling-record fallback anchor (capture -> media), kept so a recorder
 // created at exact-start can seed its mapping even when anchoring started early.
 let lastPcmAnchor = null;
+const titanResources = new GlobalResourceController();
+const titanHealth = new ProviderHealthMonitor();
+const audioShutdownCtrl = new AudioProcessingShutdownController();
 
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const RECORDING_PREFIX = 'lingo-recording-';
@@ -646,7 +657,7 @@ class SessionRecorder {
         target: 'background',
         type: 'download',
         url,
-        filename: `Lingo/${this.stamp}/${filename}`
+        filename: `CaptionFlow/${this.stamp}/${filename}`
       });
       if (!response?.ok) throw new Error(response?.error || 'download_failed');
     } finally {
@@ -933,8 +944,9 @@ async function reconnectSocket() {
 async function begin(streamId, nextConfig, nextApiKey, nextGroqApiKey, meta = {}) {
   if (stream) throw new Error('capture_already_active');
   config = normalizeSettings(nextConfig);
-  apiKey = nextApiKey;
+  apiKey = nextApiKey || '';
   groqApiKey = nextGroqApiKey || '';
+  audioShutdownCtrl.startSession({audioEnabled: config.audioProcessingEnabled !== false});
   stopping = false;
   reconnecting = false;
   liveReady = false;
@@ -961,7 +973,27 @@ async function begin(streamId, nextConfig, nextApiKey, nextGroqApiKey, meta = {}
     targetLanguage: config.targetLanguage,
     sourceLanguage: config.sourceLanguage
   });
+  if (meta?.offlinePlayback && meta?.offlineHit?.cues?.length && livePartialSession) {
+    const hit = meta.offlineHit;
+    livePartialSession.savedInCache = Boolean(hit.complete);
+    livePartialSession.duration = Number(hit.duration) || livePartialSession.duration || 0;
+    livePartialSession.store.add(hit.cues);
+    for (const [s, e] of hit.coveredRanges || [[0, livePartialSession.duration]]) {
+      livePartialSession.store.addCoverage(s, e);
+    }
+    publishLivePartialCues(livePartialSession, hit.cues, {
+      phase: hit.complete ? 'cached' : 'exact',
+      complete: Boolean(hit.complete),
+      source: 'cache'
+    });
+    return;
+  }
   if (livePartialSession) void restoreLivePartialCache(livePartialSession);
+  if (config.audioProcessingEnabled === false || !streamId) {
+    // Master Audio Processing is disabled: keep caption overlay, saved cache replay,
+    // and zero-audio subtitle discovery active without capturing or transmitting tab audio.
+    return;
+  }
   if (config.recording) recorder = await SessionRecorder.create();
   await openSocket();
   stream = await openTabStream(streamId);
@@ -1118,6 +1150,7 @@ function exactEstimateEta(session) {
 function exactMeta(session) {
   const coveredRanges = exactCombinedCoveredRanges(session);
   const etaSeconds = exactEstimateEta(session);
+  const rawAudioOk = audioShutdownCtrl.audioEnabled && config?.audioProcessingEnabled !== false;
   return {
     phase: session.phase,
     frontier: session.frontier,
@@ -1126,6 +1159,9 @@ function exactMeta(session) {
     duration: session.duration,
     complete: session.complete,
     source: session.source,
+    timingLocked: Boolean(session.timingLocked),
+    provenance: session.source || '',
+    audioProcessingEnabled: rawAudioOk,
     autoSyncActive: Boolean(config?.captionStyle?.autoSync),
     ...(Number.isFinite(etaSeconds) ? {etaSeconds} : {})
   };
@@ -1219,6 +1255,11 @@ function exactSyncState(session, ctx) {
 function exactIngest(session, ctx, rawCues, interval) {
   const state = ctx.state;
   session.updatedAt = Date.now();
+  const isVerifiedSubtitleSource = new Set([
+    'youtube-timedtext', 'subtitle-track', 'hls-subtitle-rendition',
+    'dash-text-rendition', 'external-subtitles', 'cue-track'
+  ]).has(ctx.source);
+  const cueLocked = Boolean(state.timingLocked || session.timingLocked);
   const cues = (rawCues || []).map((cue) => ({
     id: cue.id,
     start: cue.start,
@@ -1229,7 +1270,9 @@ function exactIngest(session, ctx, rawCues, interval) {
     // overlay falls back to the source line instead of mislabelling it.
     translated: typeof cue.translated === 'string'
       ? cue.translated
-      : (cue.translated ? (cue.text || '') : '')
+      : (cue.translated ? (cue.text || '') : ''),
+    provenance: cue.provenance || ctx.source || session.source || 'exact',
+    timingLocked: Boolean(cue.timingLocked ?? cueLocked)
   })).filter((cue) => cue.source || cue.translated);
   if (cues.length) {
     if (Array.isArray(interval) && interval.length >= 2 && typeof state.store?.replaceRange === 'function') {
@@ -1246,6 +1289,24 @@ function exactIngest(session, ctx, rawCues, interval) {
   // (including these cues — hence the wasAdopted guard against a
   // duplicate send when this very ingest triggers the win).
   const wasAdopted = ctx.adopted;
+  const existingHasAudioCues = Boolean(
+    wasAdopted && isVerifiedSubtitleSource && (session.store?.cues || []).some(
+      (c) => c.provenance && !new Set(['youtube-timedtext', 'subtitle-track', 'hls-subtitle-rendition', 'dash-text-rendition', 'external-subtitles', 'cue-track', 'cache']).has(c.provenance)
+    )
+  );
+  if (existingHasAudioCues && cues.length && session.store) {
+    const handover = atomicVerifiedSubtitleHandover({
+      existingCues: session.store.cues || [],
+      verifiedCues: cues,
+      playheadSec: session.playhead?.time || 0,
+      provenanceType: ctx.source || 'native',
+      timingLocked: cueLocked
+    });
+    if (handover.verifiedCount > 0) {
+      session.store.replaceRange(handover.boundarySec, Math.max(session.duration || 0, 86400), handover.cues);
+      if (session.diagnostics) session.diagnostics.hybridHandover = true;
+    }
+  }
   if (state.store?.length) void ctx.ready();
   if (wasAdopted) {
     exactSyncState(session, ctx);
@@ -1261,7 +1322,11 @@ function exactIngest(session, ctx, rawCues, interval) {
       scheduleLivePartialSave(livePartialSession);
     }
     if (cues.length || interval) {
-      exactSend(session, 'exact-cues', cues, Array.isArray(interval) && interval.length >= 2 ? {replaceRange: interval} : {});
+      exactSend(session, 'exact-cues', cues, {
+        ...(Array.isArray(interval) && interval.length >= 2 ? {replaceRange: interval} : {}),
+        timingLocked: cueLocked,
+        provenance: ctx.source || session.source || ''
+      });
     }
   }
 }
@@ -1851,6 +1916,7 @@ async function exactRunRung(session, entry, work) {
         return null;
       }
       if (ctx.adopted) exactSyncState(session, ctx);
+      titanHealth.recordSuccess(source);
       session.attempts.finish(attempt, 'succeeded', {
         reason: source === 'cache' ? 'cache_hit' : ''
       });
@@ -1868,6 +1934,7 @@ async function exactRunRung(session, entry, work) {
       }
       const reason = failover ? failover.reasonCode(error) : 'exact_failed';
       const httpStatus = failover ? failover.reasonStatus(error) : 0;
+      titanHealth.recordFailure(source, reason, {httpStatus});
       const errDiag = {
         ...(error?.diag || {}),
         ...(error?.details?.codecs ? {codecs: [].concat(error.details.codecs).join(',')} : {}),
@@ -1997,10 +2064,30 @@ function exactRaceRungs(session, entries) {
           finishIfDone();
         });
     };
+    const SUBTITLE_RUNG_SOURCES = new Set([
+      'cache', 'youtube-timedtext', 'subtitle-track', 'cue-track',
+      'hls-subtitle-rendition', 'dash-text-rendition', 'provider',
+      'embed-extractor', 'external-subtitles'
+    ]);
     const startReady = () => {
       if (arbiter?.winnerId || session.abort.signal.aborted) return;
+      const activeSubCount = entries.filter((e) => SUBTITLE_RUNG_SOURCES.has(e.source) && e.started && !e.settled).length;
+      const activeAudioCount = entries.filter((e) => !SUBTITLE_RUNG_SOURCES.has(e.source) && e.started && !e.settled).length;
+      let usedSubSlots = activeSubCount;
+      let usedAudioSlots = activeAudioCount;
       for (const entry of [...entries].sort((a, b) => a.priority - b.priority)) {
         if (entry.started || entry.settled) continue;
+        const isSubRung = SUBTITLE_RUNG_SOURCES.has(entry.source);
+        if (!isSubRung && !audioShutdownCtrl.audioEnabled) {
+          entry.settled = true;
+          continue;
+        }
+        if (isSubRung && usedSubSlots >= titanResources.ceilingFor('subtitleDiscovery')) continue;
+        if (!isSubRung && usedAudioSlots >= titanResources.ceilingFor('audioDiscovery')) continue;
+        if (titanHealth.isCircuitOpen(entry.source)) {
+          const hasHealthyAlt = entries.some((other) => other !== entry && !other.settled && !titanHealth.isCircuitOpen(other.source));
+          if (hasHealthyAlt) continue;
+        }
         const sameKindActive = entries.some((other) => other !== entry
           && other.source === entry.source && other.started && !other.settled);
         if (sameKindActive) continue;
@@ -2026,6 +2113,8 @@ function exactRaceRungs(session, entries) {
         if (!arbiter && entries.some((other) => other.started && !other.settled)) {
           continue;
         }
+        if (isSubRung) usedSubSlots += 1;
+        else usedAudioSlots += 1;
         start(entry);
       }
     };
@@ -2541,8 +2630,36 @@ async function runExactSession(session, message) {
     const subtitleCandidates = candidates.filter((c) => c.kind === 'subtitle');
     const hlsCandidates = candidates.filter((c) => c.kind === 'hls');
     const dashCandidates = candidates.filter((c) => c.kind === 'dash');
-    const audioCandidates = candidates.filter((c) => c.kind === 'audio');
-    const directCandidates = candidates.filter((c) => c.kind === 'direct');
+    const selMode = message.sourceSelectionMode || session.sourceSelectionMode || config?.sourceSelectionMode || 'smart-auto';
+    const scoreCand = (c) => {
+      const codecStr = `${c.codec || c.codecs || ''} ${c.url || ''}`;
+      const audioQuality = /opus|flac|wav/i.test(codecStr) ? 0.95 : /aac|m4a|mp4a/i.test(codecStr) ? 0.85 : 0.72;
+      const estimatedSpeed = (Number(c.bitrate) || 0) > 0 && Number(c.bitrate) <= 160000 ? 0.85 : 0.7;
+      return scoreAudioCandidate({
+        identityConfidence: 0.9,
+        capabilityClass: 'A',
+        estimatedSpeed,
+        reliability: 0.85 + Math.max(-0.2, titanHealth.scoreBias(c.origin || 'direct')),
+        audioQuality,
+        resourceEfficiency: 0.85
+      }, selMode);
+    };
+    const audioCandidates = candidates
+      .filter((c) => c.kind === 'audio')
+      .map((c) => ({...c, _titanScore: scoreCand(c)}))
+      .sort((a, b) => b._titanScore - a._titanScore);
+    const directCandidates = candidates
+      .filter((c) => c.kind === 'direct')
+      .map((c) => ({...c, _titanScore: scoreCand(c)}))
+      .sort((a, b) => b._titanScore - a._titanScore);
+    const advOpts = message.sourceAdvanced || config?.sourceAdvanced || {};
+    const isAudioAllowed = () => Boolean(
+      message.groqReady
+      && session.audioProcessingEnabled !== false
+      && message.audioProcessingEnabled !== false
+      && audioShutdownCtrl.audioEnabled
+      && config?.audioProcessingEnabled !== false
+    );
     const existingCandidateKeys = new Set(
       candidates.map((c) => `${c.kind}:${c.url}`));
     session.knownCandidateKeys = existingCandidateKeys;
@@ -2567,8 +2684,9 @@ async function runExactSession(session, message) {
           error.status = response.status;
           throw error;
         }
-        const text = await response.text();
-        if (text.length > 5 * 1024 * 1024) throw new Error('subtitle_too_large');
+        const rawBuf = await response.arrayBuffer();
+        if (rawBuf.byteLength > 5 * 1024 * 1024) throw new Error('subtitle_too_large');
+        const text = decodeUnicodeSubtitleBytes(rawBuf);
         if (/^\s*#EXTM3U\b/i.test(text)) {
           const hlsRes = await downloadExactHlsSubtitles(candidate.url, {
             signal: ctx.signal,
@@ -2580,14 +2698,23 @@ async function runExactSession(session, message) {
           });
           const hlsCues = hlsRes.cues.map((cue) => ({
             id: `hlssub:${cue.start.toFixed(3)}`,
-            start: cue.start, end: cue.end, source: cue.text, translated: ''
+            start: cue.start, end: cue.end, source: cue.source ?? cue.text ?? '', translated: ''
           }));
           if (!hlsCues.length) throw new Error('hls_subtitle_empty');
           if (isThumbnailSpriteTrack(hlsCues)) throw new Error('subtitle_thumbnail_track');
-          const lastEnd = hlsCues[hlsCues.length - 1].end;
-          if (ctx.state.duration > 0 && lastEnd < ctx.state.duration * 0.5) {
-            throw new Error('subtitle_coverage_mismatch');
+          const verHls = verifySubtitleCandidate(hlsCues, {
+            videoDurationSec: ctx.state.duration,
+            expectedLanguage: candidate.lang || hlsRes.language || '',
+            detectedLanguage: hlsRes.language || candidate.lang || '',
+            hasIdentityMatch: true,
+            isExternalRepository: candidate.origin === 'external-db'
+          });
+          if (!verHls.accepted) throw new Error(verHls.reason || 'subtitle_coverage_mismatch');
+          if (verHls.verifiedTimingLock) {
+            ctx.state.timingLocked = true;
+            session.timingLocked = true;
           }
+          const lastEnd = hlsCues[hlsCues.length - 1].end;
           if (hlsRes.language) ctx.state.sourceLanguage = hlsRes.language;
           const translatedAll = await exactTranslate(session, message, hlsCues, ctx);
           ctx.state.duration = ctx.state.duration || hlsRes.durationSec || lastEnd;
@@ -2598,16 +2725,26 @@ async function runExactSession(session, message) {
         const cues = parseSubtitleCues(text, {format: candidate.ext || ''})
           .map((cue) => ({
             id: `sub:${cue.start.toFixed(3)}`, start: cue.start, end: cue.end,
-            source: cue.text, translated: ''
+            source: cue.source ?? cue.text ?? '', translated: ''
           }));
         if (!cues.length) throw new Error('subtitle_empty');
         if (isThumbnailSpriteTrack(cues, candidate.url)) {
           throw new Error('subtitle_thumbnail_track');
         }
-        const lastEnd = cues[cues.length - 1].end;
-        if (ctx.state.duration > 0 && lastEnd < ctx.state.duration * 0.5) {
-          throw new Error('subtitle_coverage_mismatch');
+        const isExt = candidate.origin === 'external-db';
+        const ver = verifySubtitleCandidate(cues, {
+          videoDurationSec: ctx.state.duration,
+          expectedLanguage: candidate.lang || '',
+          detectedLanguage: candidate.lang || '',
+          hasIdentityMatch: !isExt || Boolean(candidate.imdbMatched || session.discoveredImdbId),
+          isExternalRepository: isExt
+        });
+        if (!ver.accepted) throw new Error(ver.reason || 'subtitle_coverage_mismatch');
+        if (ver.verifiedTimingLock) {
+          ctx.state.timingLocked = true;
+          session.timingLocked = true;
         }
+        const lastEnd = cues[cues.length - 1].end;
         if (candidate.lang) ctx.state.sourceLanguage = candidate.lang;
         const translatedAll = await exactTranslate(session, message, cues, ctx);
         ctx.state.duration = ctx.state.duration || lastEnd;
@@ -3146,10 +3283,16 @@ async function runExactSession(session, message) {
       const entries = [];
       const addEntry = (source, origin, index, work, exclusionKey = `${source}:${index}`) => {
         if (excludedKeys.has(exclusionKey) || excludedKeys.has(`${source}:${index}`)) return;
+        let p = priorityOf(source, index);
+        if (selMode === 'speed') {
+          if (source === 'subtitle-track' || source === 'youtube-timedtext' || source === 'audio-file') p = Math.max(0, p - 15);
+        } else if (selMode === 'accuracy') {
+          if (source === 'subtitle-track' || source === 'youtube-timedtext' || source === 'external-subtitles') p = Math.max(0, p - 25);
+        }
         entries.push({
           id: `${source}:${index}`, source, origin: origin || '',
           exclusionKey,
-          priority: priorityOf(source, index), graceMs: graceOf(source),
+          priority: p, graceMs: graceOf(source),
           work, started: false, settled: false, cancelled: false,
           result: null, error: null, ctx: null, arbiter: null
         });
@@ -3203,6 +3346,7 @@ async function runExactSession(session, message) {
       // (itag 599/139/140, zero video bytes) in 2->5->10m chunks when timedtext
       // is missing, empty, or lacks usable captions.
       addEntry('youtube-audio', '', 0, async (ctx) => {
+        if (!isAudioAllowed()) return {skip: 'audio_processing_disabled'};
         const youtube = globalThis.LingoExactYouTube;
         const videoId = youtube?.detectVideoId({url: message.url})
           || (message.embedUrl
@@ -3442,7 +3586,9 @@ async function runExactSession(session, message) {
       }
 
       // Optional zero-download external subtitle lookup (#19).
-      if (!explicitImdbId && !embedTargets.length) {
+      if (selMode === 'manual' && advOpts.allowExternalSubtitles === false) {
+        noteSkip('external-subtitles', 'manual_mode_disabled');
+      } else if (!explicitImdbId && !embedTargets.length) {
         noteSkip('external-subtitles', 'no_external_imdb_id');
       } else {
         addEntry('external-subtitles', 'external-db', 0, async (ctx) => {
@@ -3472,59 +3618,61 @@ async function runExactSession(session, message) {
       }
 
       // HLS audio rendition, per candidate.
-      if (!hlsCandidates.length) noteSkip('hls-audio-rendition', 'no_hls_source');
-      else if (!message.groqReady) noteSkip('hls-audio-rendition', 'exact_groq_unavailable');
-      (message.groqReady ? hlsCandidates : []).forEach((candidate, index) => {
+      const canRunAudio = isAudioAllowed();
+      const allowMuxed = selMode !== 'manual' || advOpts.allowMuxedAudio !== false;
+      if (!canRunAudio) noteSkip('hls-audio-rendition', message.groqReady ? 'audio_processing_disabled' : 'exact_groq_unavailable');
+      else if (!hlsCandidates.length) noteSkip('hls-audio-rendition', 'no_hls_source');
+      (canRunAudio ? hlsCandidates : []).forEach((candidate, index) => {
         addEntry('hls-audio-rendition', candidate.origin, index,
           candidateWork.hls(candidate), `hls-audio-rendition:${candidate.url}`);
       });
 
       // DASH audio AdaptationSet, per candidate.
-      if (!dashCandidates.length) noteSkip('dash-audio-rendition', 'no_dash_source');
-      else if (!message.groqReady) noteSkip('dash-audio-rendition', 'exact_groq_unavailable');
-      (message.groqReady ? dashCandidates : []).forEach((candidate, index) => {
+      if (!canRunAudio) noteSkip('dash-audio-rendition', message.groqReady ? 'audio_processing_disabled' : 'exact_groq_unavailable');
+      else if (!dashCandidates.length) noteSkip('dash-audio-rendition', 'no_dash_source');
+      (canRunAudio ? dashCandidates : []).forEach((candidate, index) => {
         addEntry('dash-audio-rendition', candidate.origin, index,
           candidateWork.dash(candidate), `dash-audio-rendition:${candidate.url}`);
       });
 
       // Sniffed pure-audio file.
-      if (!audioCandidates.length) noteSkip('audio-file', 'no_audio_source');
-      else if (!message.groqReady) noteSkip('audio-file', 'exact_groq_unavailable');
-      (message.groqReady ? audioCandidates : []).forEach((candidate, index) => {
+      if (!canRunAudio) noteSkip('audio-file', message.groqReady ? 'audio_processing_disabled' : 'exact_groq_unavailable');
+      else if (!audioCandidates.length) noteSkip('audio-file', 'no_audio_source');
+      (canRunAudio ? audioCandidates : []).forEach((candidate, index) => {
         addEntry('audio-file', candidate.origin, index,
           candidateWork.audio(candidate), `audio-file:${candidate.url}`);
       });
 
       // Direct MP4/WebM audio track, per candidate.
-      if (!directCandidates.length) noteSkip('direct-audio-track', 'no_direct_source');
-      else if (!message.groqReady) noteSkip('direct-audio-track', 'exact_groq_unavailable');
-      (message.groqReady ? directCandidates : []).forEach((candidate, index) => {
+      if (!canRunAudio) noteSkip('direct-audio-track', message.groqReady ? 'audio_processing_disabled' : 'exact_groq_unavailable');
+      else if (!directCandidates.length) noteSkip('direct-audio-track', 'no_direct_source');
+      (canRunAudio ? directCandidates : []).forEach((candidate, index) => {
         addEntry('direct-audio-track', candidate.origin, index,
           candidateWork.direct(candidate), `direct-audio-track:${candidate.url}`);
       });
 
       // Segment-template inference.
-      if (segmentObservations.length < 3) {
+      if (!canRunAudio) {
+        noteSkip('segment-template', message.groqReady ? 'audio_processing_disabled' : 'exact_groq_unavailable');
+      } else if (segmentObservations.length < 3) {
         noteSkip('segment-template', 'no_segment_observations');
-      } else if (!message.groqReady) {
-        noteSkip('segment-template', 'exact_groq_unavailable');
       } else {
         addEntry('segment-template', 'sniffed', 0,
           segmentWork(segmentObservations), 'segment-template');
       }
 
       // Muxed HLS audio extraction.
-      if (!hlsCandidates.length) noteSkip('hls-muxed-audio', 'no_hls_source');
-      else if (!message.groqReady) noteSkip('hls-muxed-audio', 'exact_groq_unavailable');
-      (message.groqReady ? hlsCandidates : []).forEach((candidate, index) => {
+      if (!canRunAudio || !allowMuxed) noteSkip('hls-muxed-audio', !canRunAudio ? 'audio_processing_disabled' : 'manual_mode_disabled');
+      else if (!hlsCandidates.length) noteSkip('hls-muxed-audio', 'no_hls_source');
+      (canRunAudio && allowMuxed ? hlsCandidates : []).forEach((candidate, index) => {
         addEntry('hls-muxed-audio', candidate.origin, index,
           candidateWork.hlsMuxed(candidate), `hls-muxed-audio:${candidate.url}`);
       });
 
       // Muxed DASH audio extraction.
-      if (!dashCandidates.length) noteSkip('dash-muxed-audio', 'no_dash_source');
-      else if (!message.groqReady) noteSkip('dash-muxed-audio', 'exact_groq_unavailable');
-      (message.groqReady ? dashCandidates : []).forEach((candidate, index) => {
+      if (!canRunAudio || !allowMuxed) noteSkip('dash-muxed-audio', !canRunAudio ? 'audio_processing_disabled' : 'manual_mode_disabled');
+      else if (!dashCandidates.length) noteSkip('dash-muxed-audio', 'no_dash_source');
+      (canRunAudio && allowMuxed ? dashCandidates : []).forEach((candidate, index) => {
         addEntry('dash-muxed-audio', candidate.origin, index,
           candidateWork.dashMuxed(candidate), `dash-muxed-audio:${candidate.url}`);
       });
@@ -3535,6 +3683,12 @@ async function runExactSession(session, message) {
     const excludedKeys = new Set();
     const entries = buildRaceEntries(excludedKeys, false);
 
+    const audioAllowedLate = Boolean(
+      message.groqReady
+      && session.audioProcessingEnabled !== false
+      && audioShutdownCtrl.audioEnabled
+      && config?.audioProcessingEnabled !== false
+    );
     // Wire late-arriving candidates (e.g. iframe initialized after Start or
     // embed-extractor discoveries) directly into the active race.
     session.injectLateCandidates = (lateList = []) => {
@@ -3553,34 +3707,35 @@ async function runExactSession(session, message) {
           result: null, error: null, ctx: null, arbiter: null,
           diag: {url: candidate.url, note: 'late-discovered'}
         });
+        const allowAudioNow = audioAllowedLate && audioShutdownCtrl.audioEnabled && session.audioProcessingEnabled !== false;
         if (candidate.kind === 'subtitle' && candidateWork.subtitle) {
           subtitleCandidates.push(candidate);
           session.raceAddEntry(makeEntry('subtitle-track', candidateWork.subtitle(candidate)));
         } else if (candidate.kind === 'hls') {
           hlsCandidates.push(candidate);
           session.raceAddEntry(makeEntry('hls-subtitle-rendition', hlsSubtitleWork(candidate)));
-          if (message.groqReady) {
+          if (allowAudioNow) {
             session.raceAddEntry(makeEntry('hls-audio-rendition', candidateWork.hls(candidate)));
             session.raceAddEntry(makeEntry('hls-muxed-audio', candidateWork.hlsMuxed(candidate)));
           }
         } else if (candidate.kind === 'dash') {
           dashCandidates.push(candidate);
           session.raceAddEntry(makeEntry('dash-text-rendition', dashTextWork(candidate)));
-          if (message.groqReady) {
+          if (allowAudioNow) {
             session.raceAddEntry(makeEntry('dash-audio-rendition', candidateWork.dash(candidate)));
             session.raceAddEntry(makeEntry('dash-muxed-audio', candidateWork.dashMuxed(candidate)));
           }
-        } else if (candidate.kind === 'audio' && message.groqReady) {
+        } else if (candidate.kind === 'audio' && allowAudioNow) {
           audioCandidates.push(candidate);
           session.raceAddEntry(makeEntry('audio-file', candidateWork.audio(candidate)));
-        } else if (candidate.kind === 'direct' && message.groqReady) {
+        } else if (candidate.kind === 'direct' && allowAudioNow) {
           directCandidates.push(candidate);
           session.raceAddEntry(makeEntry('direct-audio-track', candidateWork.direct(candidate)));
-        } else if (candidate.kind === 'flv' && message.groqReady) {
+        } else if (candidate.kind === 'flv' && allowAudioNow) {
           const flvCandidate = {...candidate, kind: 'direct', ext: 'flv'};
           directCandidates.push(flvCandidate);
           session.raceAddEntry(makeEntry('direct-audio-track', candidateWork.direct(flvCandidate)));
-        } else if (candidate.kind === 'segments' && message.groqReady && Array.isArray(candidate.observations) && candidate.observations.length >= 3) {
+        } else if (candidate.kind === 'segments' && allowAudioNow && Array.isArray(candidate.observations) && candidate.observations.length >= 3) {
           session.raceAddEntry(makeEntry('segment-template', segmentWork(candidate.observations)));
         }
       }
@@ -3613,14 +3768,19 @@ async function runExactSession(session, message) {
     session.injectLateCandidates = null;
     if (session.abort.signal.aborted) return;
 
-    if (!winner) {
+    const audioFallbacksOk = audioShutdownCtrl.audioEnabled
+      && session.audioProcessingEnabled !== false
+      && config?.audioProcessingEnabled !== false
+      && message.audioProcessingEnabled !== false;
+
+    if (!winner && audioFallbacksOk && (selMode !== 'manual' || advOpts.allowNativeHelper !== false)) {
       // Optional local yt-dlp/ffmpeg helper (#18): runs only if user granted
       // `nativeMessaging` permission and installed the Mac companion host.
       winner = await exactRunNativeFallback(session, message, priorityOf);
       if (session.abort.signal.aborted) return;
     }
 
-    if (!winner) {
+    if (!winner && audioFallbacksOk && (selMode !== 'manual' || advOpts.allowMseCapture !== false)) {
       // MSE appendBuffer capture fallback (#15): preserve any restored/live
       // partial cues already in session.store while MSE fills around them.
       if (!session.store?.length) exactResetSourceState(session);
@@ -3628,7 +3788,7 @@ async function runExactSession(session, message) {
       if (session.abort.signal.aborted) return;
     }
 
-    if (!winner) {
+    if (!winner && audioFallbacksOk && (selMode !== 'manual' || advOpts.allowTabPcm !== false)) {
       if (!session.store?.length) exactResetSourceState(session);
       winner = await exactRunRollingFallback(
         session, message, priorityOf, 'pcm-rolling');
@@ -3706,6 +3866,10 @@ function exactStart(message) {
     anchor: Math.max(0, Number(message.currentTime) || 0),
     duration: Math.max(0, Number(message.duration) || 0),
     baseDuration: Math.max(0, Number(message.duration) || 0),
+    precisionMode: Boolean(message.precisionMode ?? config?.exactPrepEnabled),
+    audioProcessingEnabled: message.audioProcessingEnabled !== false && audioShutdownCtrl.audioEnabled,
+    sourceSelectionMode: message.sourceSelectionMode || config?.sourceSelectionMode || 'smart-auto',
+    timingLocked: false,
     phase: 'preparing', source: '',
     sourceLanguage: (() => {
       const norm = normalizeSourceLanguage(message.sourceLanguage);
@@ -3855,6 +4019,14 @@ function exactStatus() {
     phase: session.phase, error: session.error || '',
     targetLanguage: session.targetLanguage,
     sourceLanguage: session.sourceLanguage || '',
+    precisionMode: Boolean(session.precisionMode ?? config?.exactPrepEnabled),
+    audioProcessingEnabled: session.audioProcessingEnabled !== false && audioShutdownCtrl.audioEnabled,
+    sourceSelectionMode: session.sourceSelectionMode || config?.sourceSelectionMode || 'smart-auto',
+    timingLocked: Boolean(session.timingLocked),
+    timingMode: session.timingLocked ? 'Locked' : (config?.captionStyle?.delayMode || 'auto'),
+    provenance: session.source || '',
+    persistenceState: session.savedInCache ? 'complete' : (livePartialSession?.dirty ? 'saving' : 'partial-saved'),
+    hybridHandover: Boolean(session.diagnostics?.hybridHandover),
     anchor: session.anchor, duration: session.duration,
     frontier: session.frontier, coverageStart: session.coverageStart,
     coverageSeconds, complete: session.complete,
@@ -3912,15 +4084,122 @@ function exactExportSrt() {
   };
 }
 
+async function lookupOfflineCacheEntry(message = {}) {
+  const engine = exactEngine();
+  if (!engine || !message.url) return {found: false};
+  exactCache ||= new engine.ExactCache();
+  const fp = engine.fingerprint({
+    url: message.url,
+    title: message.title || '',
+    duration: Number(message.duration) || 0
+  });
+  const cacheSourceLang = normalizeSourceLanguage(message.sourceLanguage || 'auto');
+  const key = engine.cacheKey(fp, {
+    sourceLanguage: cacheSourceLang,
+    targetLanguage: message.targetLanguage || 'en',
+    model: 'exact'
+  });
+  const completeHit = await exactCache.get(key, fp).catch(() => null);
+  if (completeHit?.cues?.length) {
+    const lastEnd = completeHit.cues.cues[completeHit.cues.length - 1]?.end || 0;
+    return {
+      found: true,
+      complete: true,
+      key,
+      fingerprint: fp,
+      duration: completeHit.duration || lastEnd,
+      coveredRanges: [[0, completeHit.duration || lastEnd]],
+      cues: completeHit.cues.cues
+    };
+  }
+  const partialHit = await exactCache.getPartial(key, fp).catch(() => null);
+  if (partialHit?.cues?.length) {
+    return {
+      found: true,
+      complete: false,
+      key,
+      fingerprint: fp,
+      duration: partialHit.meta?.duration || 0,
+      coveredRanges: partialHit.coveredRanges || partialHit.cues.coveredRanges || [],
+      cues: partialHit.cues.cues
+    };
+  }
+  return {found: false};
+}
+
+async function exactApplyAudioProcessing(enabled, nextConfig = null) {
+  const allow = enabled !== false;
+  audioShutdownCtrl.setAudioProcessingEnabled(allow);
+  if (nextConfig) config = normalizeSettings({...config, ...nextConfig, audioProcessingEnabled: allow});
+  else if (config) config = normalizeSettings({...config, audioProcessingEnabled: allow});
+  if (!allow) {
+    if (captureNode?.port) captureNode.port.onmessage = null;
+    for (const track of stream?.getTracks() || []) {
+      try { track.stop(); } catch {}
+    }
+    try { await socket?.close(1000, 'audio_processing_disabled'); } catch {}
+    stream = socket = null;
+    if (exactSession) {
+      exactSession.audioProcessingEnabled = false;
+      try { exactSession.pcmRecorder?.dispose(); } catch {}
+      exactDropMse(exactSession);
+      for (const entry of exactSession.race?.entries || []) {
+        const isSub = new Set([
+          'cache', 'youtube-timedtext', 'subtitle-track', 'cue-track',
+          'hls-subtitle-rendition', 'dash-text-rendition', 'provider',
+          'embed-extractor', 'external-subtitles'
+        ]).has(entry.source);
+        if (!isSub && entry.ctx && !entry.settled) {
+          entry.cancelled = true;
+          try { entry.ctx.controller.abort(new Error('audio_processing_disabled')); } catch {}
+        }
+      }
+      if (exactSession.diagnostics) exactSession.diagnostics.lastStage = 'audio_processing_disabled';
+    }
+  } else if (exactSession) {
+    exactSession.audioProcessingEnabled = true;
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.target !== 'offscreen') return false;
   (async () => {
+    if (message.type === 'offline-cache-lookup') {
+      sendResponse({ok: true, ...await lookupOfflineCacheEntry(message)});
+      return;
+    }
     // Exact messages are handled separately and must never throw into the
     // catch below, which tears down the live capture session.
     if (typeof message.type === 'string' && message.type.startsWith('exact-')) {
       try {
         if (message.type === 'exact-start') { exactStart(message); sendResponse({ok: true}); }
         else if (message.type === 'exact-stop') { exactStop(); sendResponse({ok: true}); }
+        else if (message.type === 'exact-mode-update') {
+          const allowAudio = (message.audioProcessingEnabled !== false) && (config?.audioProcessingEnabled !== false || message.audioProcessingEnabled === true);
+          if (config) {
+            config = normalizeSettings({
+              ...config,
+              exactPrepEnabled: Boolean(message.precisionMode),
+              audioProcessingEnabled: allowAudio,
+              ...(message.sourceSelectionMode ? {sourceSelectionMode: message.sourceSelectionMode} : {}),
+              ...(message.sourceAdvanced ? {sourceAdvanced: message.sourceAdvanced} : {})
+            });
+          }
+          await exactApplyAudioProcessing(allowAudio);
+          if (exactSession) {
+            exactSession.precisionMode = Boolean(message.precisionMode);
+            exactSession.sourceSelectionMode = message.sourceSelectionMode || exactSession.sourceSelectionMode;
+            exactSession.updatedAt = Date.now();
+            if (exactSession.precisionMode && !exactSession.timingLocked && !exactSession.complete) {
+              exactPill(exactSession, exactSession.phase || 'preparing');
+            }
+          }
+          sendResponse({ok: true, hasSession: Boolean(exactSession)});
+        }
+        else if (message.type === 'exact-audio-processing') {
+          await exactApplyAudioProcessing(message.enabled !== false, message.config || null);
+          sendResponse({ok: true, enabled: audioShutdownCtrl.audioEnabled});
+        }
         else if (message.type === 'exact-export-srt') sendResponse(exactExportSrt());
         else if (message.type === 'exact-status') sendResponse(exactStatus());
         else if (message.type === 'exact-late-candidate') {

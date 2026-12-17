@@ -73,7 +73,7 @@ test('UI uses Obsidian Liquid Glass, generic Original/Translated labels, inline 
   assert.match(popupCss, /\.playback-grid\b/);
   assert.match(studioJs, /HOME_FEATURED/);
   assert.match(studioJs, /Hello! Subtitle preview/);
-  assert.match(sessionCtrlJs, /delaySlider\.disabled\s*=\s*false/);
+  assert.match(sessionCtrlJs, /delaySlider\.disabled\s*=\s*timingLocked/);
   assert.equal(/id=["'](?:sesAutoSyncSwitch|setAutoSyncSwitch|setRowSync|setSubSync)["']/.test(popupHtml), false, 'Sync & Timing section and toggles must be removed');
   assert.match(engineAdapter, /requestVoiceAudition/);
   assert.match(popupJs, /openLangPicker/);

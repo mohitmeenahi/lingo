@@ -127,6 +127,10 @@ export async function toggleExactPrep(enabled) {
   return sendEngineMessage({type: 'toggle-exact-prep', enabled: Boolean(enabled)}).catch(() => ({ok: false}));
 }
 
+export async function setAudioProcessing(enabled) {
+  return sendEngineMessage({type: 'set-audio-processing', enabled: enabled !== false}).catch(() => ({ok: false}));
+}
+
 export async function retryExactPrep() {
   return sendEngineMessage({type: 'retry-exact'}).catch(() => ({ok: false}));
 }

@@ -162,6 +162,8 @@ function render() {
   $('#syncVoiceModel').value = settings.syncVoiceModel;
   $('#autoSync').checked = settings.captionStyle?.autoSync !== false;
   $('#exactPrepEnabled').checked = settings.exactPrepEnabled !== false;
+  if ($('#sourceSelectionMode')) $('#sourceSelectionMode').value = settings.sourceSelectionMode || 'smart-auto';
+  if ($('#audioProcessingEnabled')) $('#audioProcessingEnabled').checked = settings.audioProcessingEnabled !== false;
   $('#consentTip').hidden = settings.consentVersion === CONSENT_VERSION;
 }
 
@@ -195,6 +197,8 @@ function readControls() {
   settings.syncVoiceName = $('#syncVoiceName').value;
   settings.syncVoiceModel = $('#syncVoiceModel').value;
   settings.exactPrepEnabled = $('#exactPrepEnabled').checked;
+  if ($('#sourceSelectionMode')) settings.sourceSelectionMode = $('#sourceSelectionMode').value || 'smart-auto';
+  if ($('#audioProcessingEnabled')) settings.audioProcessingEnabled = $('#audioProcessingEnabled').checked;
   settings.captionStyle = {...settings.captionStyle, autoSync: $('#autoSync').checked};
   settings.consentVersion = $('#dataConsent').checked ? CONSENT_VERSION : 0;
   settings.groqAudioConsentVersion = $('#groqAudioConsent').checked ? GROQ_AUDIO_CONSENT_VERSION : 0;
@@ -304,6 +308,9 @@ document.querySelectorAll('input,select').forEach((element) => {
       syncVoicePair(element.id);
     }
     readControls();
+    if (element.id === 'audioProcessingEnabled') {
+      await chrome.runtime.sendMessage({type: 'set-audio-processing', enabled: settings.audioProcessingEnabled !== false}).catch(() => {});
+    }
     await persist();
   });
 });

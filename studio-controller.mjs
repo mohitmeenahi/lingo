@@ -647,8 +647,8 @@ export function createStudioController({
     document.getElementById('studioResetBtn')?.addEventListener('click', () => {
       const prev = captureSnapshot();
       mutateSettings((s) => {
-        const {autoSync, delayMs} = s.captionStyle || {};
-        s.captionStyle = {...DEFAULT_CS, autoSync: autoSync ?? true, delayMs: delayMs ?? -750};
+        const {autoSync, delayMode, delayMs} = s.captionStyle || {};
+        s.captionStyle = {...DEFAULT_CS, autoSync: autoSync ?? true, delayMode: delayMode || 'auto', delayMs: delayMs ?? 0};
         s.captionPreset = 'normal';
         s.subtitleHoldSeconds = 6;
       }, {immediate: true});

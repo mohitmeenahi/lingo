@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Lingo — How Exact Mode Works</title>
+  <title>CaptionFlow — How Precision Mode Works</title>
   <link rel="stylesheet" href="obsidian.css">
   <style>
     body {
@@ -231,12 +231,12 @@
     <header class="guide-hero ob-glass">
       <div class="hero-left">
         <div class="hero-emblem ob-glass-soft">
-          <img src="assets/logo.svg" alt="Lingo logo" width="34" height="34">
+          <img src="assets/logo.svg" alt="CaptionFlow logo" width="34" height="34">
           <span class="srt-badge">SRT</span>
         </div>
         <div>
-          <h1>Exact Mode</h1>
-          <p>Builds highly accurate, time-synced subtitles in the background while live translation keeps running with zero wait.</p>
+          <h1>Precision Mode</h1>
+          <p>Downloads, verifies, aligns and saves subtitles in the background for enhanced accuracy and synchronization while live captions continue.</p>
           <div class="hero-badges">
             <span class="hero-chip">Audio-only extraction</span>
             <span class="hero-chip">Seek-proof handoff</span>
@@ -309,11 +309,11 @@
     <section class="info-grid">
       <article class="info-card ob-glass">
         <h3>60s Contiguous Lead Handoff &amp; Seeking</h3>
-        <p>Live translation renders immediately while Exact chunks build in the background. Once Exact cues form at least 60 seconds ahead of playback (or cover to the end), Lingo switches smoothly with hysteresis so captions never flap. Seeking past covered ranges temporarily falls back to live until Exact covers the new spot.</p>
+        <p>Live translation renders immediately while Precision chunks build in the background. Once Precision cues form at least 60 seconds ahead of playback (or cover to the end), CaptionFlow switches smoothly with hysteresis so captions never flap. Seeking past covered ranges falls back smoothly until Precision covers the new spot.</p>
       </article>
       <article class="info-card ob-glass">
-        <h3>Site Support, Timing &amp; Instant Cache</h3>
-        <p>Not every protected or DRM site exposes extractable streams; when blocked, live tab-capture translation still works. Early timing shifts (-0.75s default) apply once Exact buffered captions are active — live streaming cannot predict unheard speech ahead of the speaker. Replaying a cached video skips repeat AI work.</p>
+        <h3>Site Support, Adaptive Timing &amp; Instant Cache</h3>
+        <p>CaptionFlow checks verified subtitles first across 30 categories and 35 audio paths; when audio is disabled or unavailable, verified subtitles, saved tracks, and live translation remain usable. Adaptive calibration replaces fixed shifts while keeping exported SRT timestamps canonical.</p>
       </article>
     </section>
   </main>

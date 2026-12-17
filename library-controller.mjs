@@ -197,8 +197,10 @@ export function createLibraryController({
         : `${stats.importedFiles || 0} imported (protected) · ${stats.aiFiles || 0} AI · ${stats.cachedFiles || 0} cached`;
 
     const s = getSettings();
-    const delaySec = Math.round(((s.captionStyle?.delayMs ?? -750) / 1000) * 100) / 100;
-    const delayFmt = delaySec < 0 ? `${Math.abs(delaySec)}s early` : delaySec > 0 ? `${delaySec}s late` : '0s';
+    const cs = s.captionStyle || {};
+    const rawMs = cs.delayMode === 'auto' ? 0 : Math.max(-3000, Math.min(3000, Number(cs.delayMs) || 0));
+    const delaySec = Math.round((rawMs / 1000) * 100) / 100;
+    const delayFmt = rawMs === 0 ? 'Auto' : (delaySec < 0 ? `-${Math.abs(delaySec)}s` : `+${delaySec}s`);
 
     const slice = items.slice(0, visibleLimit);
     const hasMore = items.length > slice.length;
@@ -230,7 +232,7 @@ export function createLibraryController({
           </div>
           <div class="lib-playing-offset">
             <span>Timing offset</span>
-            <input type="range" class="ob-range" id="libQuickDelayRange" min="-5000" max="5000" step="50" value="${s.captionStyle?.delayMs ?? -750}" aria-label="Timing offset">
+            <input type="range" class="ob-range" id="libQuickDelayRange" min="-3000" max="3000" step="50" value="${rawMs}" aria-label="Timing offset">
             <span class="tabular-nums" id="libQuickDelayVal">${esc(delayFmt)}</span>
           </div>
         </div>
@@ -267,7 +269,8 @@ export function createLibraryController({
         <div class="ob-glass-soft lib-bulk-bar">
           <span class="tabular-nums">${selectedCount} selected</span>
           <div class="lib-bulk-actions">
-            <button type="button" class="mini-glass-btn ob-pill-glass" id="libBulkAllBtn">${selectedCount === items.length && items.length ? 'Clear' : 'All filtered'}</button>
+            <button type="button" class="mini-glass-btn ob-pill-glass" id="libBulkAllBtn">${selectedCount === items.length && items.length ? 'Deselect visible' : 'Select all'}</button>
+            ${selectedCount ? `<button type="button" class="mini-glass-btn ob-pill-glass" id="libBulkClearBtn">Clear</button>` : ''}
             <button type="button" class="mini-glass-btn ob-pill-glass" id="libBulkZipBtn"${selectedCount ? '' : ' disabled'}>
               <span class="ic-slot">${iconMarkup('archive')}</span><span>Export ZIP</span>
             </button>
@@ -296,7 +299,7 @@ export function createLibraryController({
           <b>${totalCount ? 'No matching tracks' : 'Your Caption Library is empty'}</b>
           <p>${totalCount
             ? 'Try a different search query or switch the filter pill above.'
-            : 'Import an SRT/VTT/ASS subtitle file or finish Exact Mode captions to build your library.'}</p>
+            : 'Import an SRT/VTT/ASS subtitle file or finish Precision Mode captions to build your library.'}</p>
           ${!totalCount ? '<button type="button" class="ob-primary compact-cta" id="libEmptyImportBtn">Import subtitle file</button>' : ''}
         `;
         listEl.replaceChildren(empty);
@@ -315,7 +318,7 @@ export function createLibraryController({
             : `${String(item.sourceLanguage || 'auto').toUpperCase()} → ${String(item.targetLanguage || 'en').toUpperCase()}`;
           const kindLabel = item.displayKind === 'imported'
             ? (item.format ? `Imported · ${String(item.format).toUpperCase()}` : 'Imported')
-            : item.displayKind === 'ai' ? 'AI Exact' : 'Cached';
+            : item.displayKind === 'ai' ? 'Precision AI' : 'Cached';
 
           card.innerHTML = `
             ${multiSelectMode ? `
@@ -415,11 +418,15 @@ export function createLibraryController({
     const quickDelay = $('libQuickDelayRange');
     if (quickDelay) {
       quickDelay.addEventListener('input', () => {
-        const ms = Number(quickDelay.value) || 0;
+        const ms = Math.max(-3000, Math.min(3000, Number(quickDelay.value) || 0));
+        const mode = ms === 0 ? 'auto' : 'manual';
         const sec = Math.round((ms / 1000) * 100) / 100;
         const lbl = $('libQuickDelayVal');
-        if (lbl) lbl.textContent = sec < 0 ? `${Math.abs(sec)}s early` : sec > 0 ? `${sec}s late` : '0s';
-        mutateSettings((cfg) => { cfg.captionStyle.delayMs = ms; }, {immediate: false});
+        if (lbl) lbl.textContent = ms === 0 ? 'Auto' : (sec < 0 ? `-${Math.abs(sec)}s` : `+${sec}s`);
+        mutateSettings((cfg) => {
+          cfg.captionStyle.delayMode = mode;
+          cfg.captionStyle.delayMs = ms;
+        }, {immediate: false});
         onSyncAllViews?.();
       });
     }
@@ -470,6 +477,11 @@ export function createLibraryController({
       void renderSavedTab();
     });
 
+    $('libBulkClearBtn')?.addEventListener('click', () => {
+      selectedKeys.clear();
+      void renderSavedTab();
+    });
+
     $('libBulkZipBtn')?.addEventListener('click', async () => {
       backupScope = 'selected';
       switchTab('backup');
@@ -479,16 +491,25 @@ export function createLibraryController({
       const targetKeys = [...selectedKeys].filter((k) => items.some((it) => it.key === k));
       if (!targetKeys.length) return;
       onConfirm({
-        title: `Delete ${targetKeys.length} selected tracks?`,
-        body: 'Selected saved & imported tracks will be permanently removed from IndexedDB.',
+        title: `Delete ${targetKeys.length} selected caption ${targetKeys.length === 1 ? 'record' : 'records'}?`,
+        body: 'Removes only these selected caption records from IndexedDB. Shared cached audio or unrelated saved tracks stay untouched.',
         confirmText: `Delete ${targetKeys.length}`,
         onConfirm: async () => {
           if (manualPlayback?.active && selectedKeys.has(manualPlayback.entry?.key)) {
             await stopLibraryPlayback();
           }
-          await store.deleteTracks(targetKeys);
-          selectedKeys.clear();
-          onShowToast(`Deleted ${targetKeys.length} tracks`);
+          let removed = 0;
+          let failed = 0;
+          const results = await Promise.allSettled(targetKeys.map((k) => store.deleteTrack(k)));
+          results.forEach((r, idx) => {
+            if (r.status === 'fulfilled') {
+              removed += 1;
+              selectedKeys.delete(targetKeys[idx]);
+            } else {
+              failed += 1;
+            }
+          });
+          onShowToast(failed ? `Deleted ${removed} tracks (${failed} failed)` : `Deleted ${removed} tracks`);
           void renderSavedTab();
         }
       });
@@ -968,8 +989,8 @@ export function createLibraryController({
         </div>
         <p class="helper-note">
           ${driveState.connected
-            ? `Signed in as ${esc(driveState.email || driveState.displayName || 'Google account')} · ${driveState.storageMode === 'appdata' ? 'Hidden appDataFolder' : 'My Drive / Lingo Backups'} (explicit backup & restore).`
-            : 'Local backup always works standalone. Connect Google Drive to save encrypted-in-transit ZIP snapshots to your own Lingo Backups folder.'}
+            ? `Signed in as ${esc(driveState.email || driveState.displayName || 'Google account')} · ${driveState.storageMode === 'appdata' ? 'Hidden appDataFolder' : 'My Drive / CaptionFlow Backups'} (explicit backup & restore).`
+            : 'Local backup always works standalone. Connect Google Drive to save encrypted-in-transit ZIP snapshots to your own CaptionFlow Backups folder.'}
         </p>
 
         ${driveState.lastError ? `<div class="lib-error-banner">Drive error: ${esc(driveState.lastError)}</div>` : ''}
@@ -1001,7 +1022,7 @@ export function createLibraryController({
                   </div>
                   <button type="button" class="mini-glass-btn ob-pill-glass" data-drive-file="${esc(f.id)}">Load preview</button>
                 </div>
-              `).join('') : '<p class="helper-note">No Lingo backup ZIPs found in Drive yet.</p>'}
+              `).join('') : '<p class="helper-note">No CaptionFlow backup ZIPs found in Drive yet.</p>'}
             </div>
           ` : ''}
           <div class="btn-pair">
@@ -1011,7 +1032,7 @@ export function createLibraryController({
           <div class="control-row">
             <label for="libDriveScopeSelect">Drive storage folder</label>
             <select class="ob-glass-soft lib-sort-select" id="libDriveScopeSelect">
-              <option value="visible"${driveState.storageMode === 'visible' ? ' selected' : ''}>Lingo Backups (drive.file)</option>
+              <option value="visible"${driveState.storageMode === 'visible' ? ' selected' : ''}>CaptionFlow Backups (drive.file)</option>
               <option value="appdata"${driveState.storageMode === 'appdata' ? ' selected' : ''}>Hidden appDataFolder</option>
             </select>
           </div>

@@ -51,11 +51,11 @@
     aborted: ['Stopped', 'skipped']
   };
   const PHASE_LABELS = {
-    preparing: 'Preparing exact…',
-    exact: 'Synced (Exact)',
+    preparing: 'Preparing Precision…',
+    exact: 'Synced (Precision)',
     cached: 'Synced (Cached)',
     'live-only': 'Live · 2-min checkpoints',
-    failed: 'Exact unavailable · Live'
+    failed: 'Precision unavailable · Live'
   };
 
   const SENSITIVE_QP_RE = /^(?:sig|signature|token|access_token|key|api_key|apikey|hdnea|hmac|exp|expires|policy|key-pair-id|auth|pass|secret|credential|session|lsig|lsparams|x-amz-.*)$/i;
@@ -182,7 +182,7 @@
       detail.className = 'attempt-detail';
       const parts = [];
       if (attempt.reason) parts.push(plainReason(attempt.reason, attempt.httpStatus));
-      else if (attempt.status === 'succeeded') parts.push('Exact captions are coming from this source.');
+      else if (attempt.status === 'succeeded') parts.push('Precision captions are coming from this source.');
       else if (attempt.status === 'running') {
         parts.push(racing > 1
           ? 'Racing in parallel — first usable captions win, priority breaks ties.'
@@ -414,15 +414,15 @@
     const phase = $('exactPhase');
     const attemptsSection = document.querySelector('.attempts');
     if (!exact && !live.active) {
-      phase.textContent = exactEnabled ? 'Idle' : 'Live only · Exact OFF';
+      phase.textContent = exactEnabled ? 'Idle' : 'Live only · Precision OFF';
       phase.className = 'phase';
       $('currentEmpty').hidden = false;
       const emptyText = $('currentEmptyText');
       const emptyBtn = $('emptyEnableExactBtn');
       if (emptyText) {
         emptyText.textContent = exactEnabled
-          ? 'No active session. Open a video and press Start in Lingo — live captions run immediately while exact captions and 2-minute checkpoints prepare here.'
-          : 'Background Exact download is OFF; live captions still save 2-minute checkpoints automatically when running.';
+          ? 'No active session. Open a video and press Start in CaptionFlow — live captions, subtitle discovery, and Precision synchronization run automatically.'
+          : 'Precision Mode is OFF; subtitle discovery & live 2-minute checkpoints continue saving automatically when running.';
       }
       if (emptyBtn) emptyBtn.hidden = exactEnabled;
       $('currentBody').hidden = true;
@@ -454,7 +454,7 @@
       $('progressBar')?.style.setProperty('--progress', String(percent / 100));
 
       $('statStatus').textContent = 'Live · 2-min checkpoints active';
-      $('statSource').textContent = exactEnabled ? 'Live Gemini' : 'Live · Exact OFF';
+      $('statSource').textContent = exactEnabled ? 'Live Gemini' : 'Live · Precision OFF';
       $('statChunks').textContent = '—';
       $('statLead').textContent = '—';
       $('statCoverage').textContent = duration > 0 ? `${fmtTime(coverage)} / ${fmtTime(duration)}` : fmtTime(coverage);
@@ -472,7 +472,7 @@
       renderChunks({cueCount, chunks: [], diagnostics: {}}, live);
       $('currentHint').textContent = exactEnabled
         ? 'Live captions and automatic 2-minute checkpoints are active.'
-        : 'Exact background download is OFF. Live captions continue saving 2-minute checkpoints automatically for instant rewind.';
+        : 'Precision Mode is OFF. Subtitle discovery and live 2-minute checkpoints continue saving automatically for instant rewind.';
       if (attemptsSection) attemptsSection.hidden = true;
       renderDiagnostics(data, null);
       return;
@@ -541,7 +541,7 @@
         ? 'Captions are ready and saved on this device. Replaying or seeking loads them instantly.'
         : exact.complete
           ? 'Captions are ready for this video.'
-          : 'Audio-only chunks download in parallel (2 min primer → 5 min → 10 min) and switch to Exact automatically at 60s lead.';
+          : 'Audio-only chunks process in parallel and switch to Precision automatically at 60s lead.';
     renderDiagnostics(data, exact);
     renderAttempts(exact);
   }
@@ -572,6 +572,10 @@
     }
     if (ed.audioBytesFetched) metaParts.push(`${fmtBytes(ed.audioBytesFetched)} audio`);
     metaParts.push(ed.videoBytesDiscarded ? `${fmtBytes(ed.videoBytesDiscarded)} video discarded` : '0 B video stored');
+    if (exact.timingMode) metaParts.push(`Timing: ${exact.timingLocked ? 'Locked' : exact.timingMode}`);
+    if (exact.sourceSelectionMode) metaParts.push(`Mode: ${exact.sourceSelectionMode}`);
+    if (exact.audioProcessingEnabled === false) metaParts.push('Audio OFF');
+    if (exact.persistenceState) metaParts.push(`Vault: ${exact.persistenceState}`);
     if (metaEl) metaEl.textContent = metaParts.join(' · ');
 
     const chunksSig = JSON.stringify(chunks);
@@ -618,7 +622,7 @@
       if (!hit?.cues?.length) throw new Error('empty');
       const srt = engine.exportSRT(hit.cues);
       const filename = engine.srtFilename(
-        meta.fingerprint?.title || 'lingo-captions', meta.targetLanguage || 'en');
+        meta.fingerprint?.title || 'captionflow-captions', meta.targetLanguage || 'en');
       const url = URL.createObjectURL(new Blob([srt], {type: 'text/plain;charset=utf-8'}));
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -776,7 +780,7 @@
       const url = URL.createObjectURL(new Blob([res.srt], {type: 'text/plain;charset=utf-8'}));
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = res.filename || 'lingo-captions.srt';
+      anchor.download = res.filename || 'captionflow-captions.srt';
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
     } catch {

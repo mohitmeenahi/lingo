@@ -560,7 +560,9 @@ test('pcm24kFromWav resamples non-24kHz stereo WAV and core voice catalog expose
   const bg = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
   assert.match(bg, /case 'toggle-exact-prep'|message\.type === 'toggle-exact-prep'/);
   assert.match(bg, /message\.type === 'preview-voice'/);
-  assert.match(bg, /if \(!config\?\.exactPrepEnabled\) return;/);
+  // TITAN 2.0: Normal Mode still starts subtitle discovery & Vault without blocking on exactPrepEnabled.
+  assert.equal(/if \(!config\?\.exactPrepEnabled\) return;/.test(bg), false);
+  assert.match(bg, /if \(!subtitlesEnabled\(config\) && !config\?\.exactPrepEnabled\) return;/);
 });
 
 test('exact-embeds unpacks Dean Edwards scripts, atob, Streamtape tokens, nested embeds, and Wyzie subtitles', async () => {
@@ -863,20 +865,20 @@ test('exact-embeds extracts data-hls/data-lazy-src and TMDB IDs for Wyzie lookup
   assert.equal(subs.length, 1);
 });
 
-test('timing supports -5s early, AI auto-sync normalizes, and IndexedDB cache cap is 1,000 files', async () => {
+test('timing supports -3s..+3s manual override (50ms step), Auto default, AI auto-sync, and IndexedDB cache cap is 1,000 files', async () => {
   const core = await import('./core.mjs');
-  const norm = core.normalizeSettings({captionStyle: {delayMs: -5000, autoSync: true}});
-  assert.equal(norm.captionStyle.delayMs, -5000);
+  const norm = core.normalizeSettings({captionStyle: {delayMode: 'manual', delayMs: -3000, autoSync: true}});
+  assert.equal(norm.captionStyle.delayMs, -3000);
   assert.equal(norm.captionStyle.autoSync, true);
-  assert.equal(core.normalizeSettings({captionStyle: {delayMs: -9000}}).captionStyle.delayMs, -5000);
+  assert.equal(core.normalizeSettings({captionStyle: {delayMode: 'manual', delayMs: -9000}}).captionStyle.delayMs, -3000);
 
   const exactEngine = createRequire(import.meta.url)('./exact-engine.js');
   assert.equal(exactEngine.MAX_CACHE_FILES, 1000);
 
   const popupHtml = readFileSync(new URL('./popup.html', import.meta.url), 'utf8');
   assert.equal(/id="(?:sesAutoSyncSwitch|setAutoSyncSwitch|setRowSync|setSubSync)"/.test(popupHtml), false);
-  assert.match(popupHtml, /id="sesDelaySlider" min="-5000" max="5000"/);
-  assert.match(popupHtml, /id="setDelaySlider" min="-5000" max="5000"/);
+  assert.match(popupHtml, /id="sesDelaySlider" min="-3000" max="3000"/);
+  assert.match(popupHtml, /id="setDelaySlider" min="-3000" max="3000"/);
   assert.doesNotMatch(popupHtml, new RegExp('id="' + 'mode' + 'Segmented"'));
   assert.doesNotMatch(popupHtml, new RegExp('data-mode="' + 'synchro' + 'nized"'));
   assert.match(popupHtml, /id="targetLangBtn"/);

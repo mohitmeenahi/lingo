@@ -794,7 +794,7 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
         reconnectLive: Boolean(sourceChanged || targetChanged)
       }).catch(() => {});
     }
-    if ((sourceChanged || targetChanged) && config.exactPrepEnabled && subtitlesEnabled(config) && state.captureTabId) {
+    if ((sourceChanged || targetChanged) && subtitlesEnabled(config) && state.captureTabId) {
       const [tabObj, creds] = await Promise.all([
         chrome.tabs.get(state.captureTabId).catch(() => null),
         runCredentials(readCredentials).catch(() => ({keys: {}}))
@@ -805,6 +805,18 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
           groqApiKey: creds?.keys?.groqApiKey || ''
         });
       }
+    }
+    const audioProcChanged = (prevConfig.audioProcessingEnabled !== false) !== (config.audioProcessingEnabled !== false);
+    const sourceModeChanged = prevConfig.sourceSelectionMode !== config.sourceSelectionMode;
+    if ((audioProcChanged || sourceModeChanged) && await hasOffscreenDocument()) {
+      await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        type: 'exact-mode-update',
+        precisionMode: Boolean(config.exactPrepEnabled),
+        audioProcessingEnabled: config.audioProcessingEnabled !== false,
+        sourceSelectionMode: config.sourceSelectionMode || 'smart-auto',
+        sourceAdvanced: config.sourceAdvanced || null
+      }).catch(() => {});
     }
   }).catch(() => {});
 });
@@ -1027,8 +1039,7 @@ async function probeExactSource(tabId) {
 
 async function startExactSession(tab, config, {apiKey, groqApiKey}) {
   try {
-    if (!config?.exactPrepEnabled) return;
-    if (!subtitlesEnabled(config)) return;
+    if (!subtitlesEnabled(config) && !config?.exactPrepEnabled) return;
     mseForwardTabId = tab.id;
     await sniffRestoreReady;
     const probed = await probeExactSource(tab.id);
@@ -1178,8 +1189,12 @@ async function startExactSession(tab, config, {apiKey, groqApiKey}) {
       cueTracks: player.cueTracks || [],
       segmentObservations,
       providerRefs,
+      precisionMode: Boolean(config?.exactPrepEnabled),
+      audioProcessingEnabled: config?.audioProcessingEnabled !== false,
+      sourceSelectionMode: config?.sourceSelectionMode || 'smart-auto',
+      sourceAdvanced: config?.sourceAdvanced || null,
       sourceLanguage: normalizeSourceLanguage(config.sourceLanguage),
-      targetLanguage: config.targetLanguage, apiKey,
+      targetLanguage: config.targetLanguage, apiKey: apiKey || '',
       groqApiKey: groqReady ? groqApiKey : '', groqReady
     });
   } catch { /* exact is best-effort; live session already running */ }
@@ -1219,19 +1234,34 @@ async function performStart(config) {
   const nextConfig = normalizeSettings(config);
   if (nextConfig.consentVersion !== 1) throw new Error('consent_required');
   const {keys: {apiKey, groqApiKey}} = await runCredentials(readCredentials);
-  if (!apiKey) throw new Error('api_key_missing');
   // Never block or delay Live Start on Groq readiness, Groq key, <all_urls> host access,
-  // or background exact prep.
+  // or background exact prep. Check saved Vault tracks first so offline / cached replay works
+  // even when no API key is present or the browser is offline.
   await ensureOffscreenDocument();
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
   if (!tab?.id) throw new Error('active_tab_missing');
+  const offlineHit = await chrome.runtime.sendMessage({
+    target: 'offscreen',
+    type: 'offline-cache-lookup',
+    url: tab.url || '',
+    title: tab.title || '',
+    sourceLanguage: nextConfig.sourceLanguage,
+    targetLanguage: nextConfig.targetLanguage
+  }).catch(() => null);
+  const canOfflineFallback = Boolean(offlineHit?.found);
+  const isOfflineEnv = globalThis.navigator?.onLine === false;
+  const audioDisabled = nextConfig.audioProcessingEnabled === false;
+  const offlinePlayback = Boolean(canOfflineFallback && (!apiKey || isOfflineEnv));
+  if (!apiKey && !offlinePlayback) throw new Error('api_key_missing');
   const access = await inspectHostAccess(tab.url || '').catch(() => ({hostAccessStatus: 'unknown'}));
   if (shouldInjectOverlay(nextConfig)) {
     await injectOverlay(tab.id).catch(() => {});
   }
-  const streamId = await chrome.tabCapture.getMediaStreamId({targetTabId: tab.id});
+  const streamId = (offlinePlayback || audioDisabled)
+    ? ''
+    : await chrome.tabCapture.getMediaStreamId({targetTabId: tab.id});
   // Best-effort source bridge injection: a page/domain with revoked host access
-  // must still start live Gemini captions without blocking.
+  // must still start live captions / cached playback without blocking.
   try {
     await chrome.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, files: ['source-bridge.js']});
   } catch {
@@ -1241,7 +1271,7 @@ async function performStart(config) {
   }
   await setState({
     active: true,
-    status: 'connecting',
+    status: offlinePlayback ? 'offline-cached' : (audioDisabled ? 'connected' : 'connecting'),
     error: '',
     sourceText: '',
     translatedText: '',
@@ -1258,8 +1288,10 @@ async function performStart(config) {
   try {
     response = await chrome.runtime.sendMessage({
       target: 'offscreen', type: 'start', streamId, config: nextConfig,
-      apiKey, groqApiKey: groqApiKey || '',
-      tabId: tab.id, url: tab.url || '', title: tab.title || ''
+      apiKey: apiKey || '', groqApiKey: groqApiKey || '',
+      tabId: tab.id, url: tab.url || '', title: tab.title || '',
+      offlinePlayback,
+      offlineHit: offlinePlayback ? offlineHit : null
     });
   } catch (error) {
     response = {ok: false, error: error.message || 'capture_failed'};
@@ -1271,9 +1303,11 @@ async function performStart(config) {
     await setState({captureTabId: null, config: null});
     throw new Error(response?.error || 'capture_failed');
   }
-  // Exact preparation runs alongside live captions asynchronously and must
-  // never delay or fail Start.
-  void startExactSession(tab, nextConfig, {apiKey, groqApiKey});
+  // Subtitle / Vault discovery & Precision prep run asynchronously alongside playback
+  // (skipped when replaying strictly offline with no network).
+  if (!offlinePlayback) {
+    void startExactSession(tab, nextConfig, {apiKey: apiKey || '', groqApiKey: groqApiKey || ''});
+  }
   return getState();
 }
 
@@ -1414,7 +1448,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             duration: message.duration || 0,
             complete: Boolean(message.complete),
             source: message.source || '',
-            autoSyncActive: Boolean(message.autoSyncActive)
+            autoSyncActive: Boolean(message.autoSyncActive),
+            timingLocked: Boolean(message.timingLocked),
+            provenance: message.provenance || ''
           };
           if (Array.isArray(message.coveredRanges)) relay.coveredRanges = message.coveredRanges;
           if (Array.isArray(message.replaceRange)) relay.replaceRange = message.replaceRange;
@@ -1646,7 +1682,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           type: 'lingo-exact-srt', srt: result.srt, filename: result.filename
         }).catch(() => {});
       } else {
-        await toastTab(state.captureTabId, 'Exact captions are not ready to export yet.');
+        await toastTab(state.captureTabId, 'Precision captions are not ready to export yet.');
       }
       sendResponse({ok: Boolean(result?.ok)});
     }
@@ -1814,6 +1850,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         hasGroqConsent,
         groqReady: hasGroqKey && hasGroqConsent && groqPermissionGranted,
         exactPrepEnabled: Boolean(curCfg.exactPrepEnabled),
+        audioProcessingEnabled: curCfg.audioProcessingEnabled !== false,
+        sourceSelectionMode: curCfg.sourceSelectionMode || 'smart-auto',
         nativeReady,
         hasGeminiKey: Boolean(creds?.keys?.apiKey),
         hasGroqKey,
@@ -1847,30 +1885,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const nextCfg = normalizeSettings({...(storedCfg?.settings || state.config || {}), exactPrepEnabled: enabled});
       await chrome.storage.local.set({settings: nextCfg});
       if (state.config) await setState({config: {...state.config, exactPrepEnabled: enabled}});
-      if (!enabled) {
-        await stopExactSession();
-        if (state.captureTabId) {
+      if (state.active && state.captureTabId) {
+        let hasExactRunning = false;
+        if (await hasOffscreenDocument()) {
+          const upd = await chrome.runtime.sendMessage({
+            target: 'offscreen',
+            type: 'exact-mode-update',
+            precisionMode: enabled,
+            audioProcessingEnabled: nextCfg.audioProcessingEnabled !== false,
+            sourceSelectionMode: nextCfg.sourceSelectionMode || 'smart-auto',
+            sourceAdvanced: nextCfg.sourceAdvanced || null
+          }).catch(() => null);
+          hasExactRunning = Boolean(upd?.hasSession);
+        }
+        if (enabled && !hasExactRunning) {
+          const tabObj = await chrome.tabs.get(state.captureTabId).catch(() => null);
+          if (tabObj) {
+            void startExactSession(tabObj, nextCfg, {
+              apiKey: creds?.keys?.apiKey || '',
+              groqApiKey: creds?.keys?.groqApiKey || ''
+            });
+          }
+        }
+        if (!enabled && !hasExactRunning) {
           await chrome.tabs.sendMessage(state.captureTabId, {
             type: 'lingo-exact-pill',
-            phase: state.active ? 'live-only' : 'off',
+            phase: 'live-only',
             autoSyncActive: Boolean(nextCfg.captionStyle?.autoSync)
           }).catch(() => {});
         }
-        sendResponse({ok: true, exactPrepEnabled: false, started: false});
-        return;
       }
-      let started = false;
-      if (state.active && state.captureTabId) {
-        const tabObj = await chrome.tabs.get(state.captureTabId).catch(() => null);
-        if (tabObj) {
-          started = true;
-          void startExactSession(tabObj, nextCfg, {
-            apiKey: creds?.keys?.apiKey || '',
-            groqApiKey: creds?.keys?.groqApiKey || ''
-          });
-        }
+      sendResponse({ok: true, exactPrepEnabled: enabled, started: Boolean(enabled && state.active)});
+      return;
+    }
+    else if (message.type === 'set-audio-processing') {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+        throw new Error('audio_processing_denied');
       }
-      sendResponse({ok: true, exactPrepEnabled: true, started});
+      const enabled = message.enabled !== false;
+      const [state, storedCfg] = await Promise.all([
+        getState(),
+        chrome.storage.local.get('settings').catch(() => ({}))
+      ]);
+      const nextCfg = normalizeSettings({...(storedCfg?.settings || state.config || {}), audioProcessingEnabled: enabled});
+      await applySettingsLive(nextCfg);
+      if (state.active && await hasOffscreenDocument()) {
+        await chrome.runtime.sendMessage({
+          target: 'offscreen',
+          type: 'exact-audio-processing',
+          enabled,
+          config: nextCfg
+        }).catch(() => {});
+      }
+      sendResponse({ok: true, audioProcessingEnabled: enabled});
       return;
     }
     else if (message.type === 'preview-voice') {
@@ -1881,7 +1948,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const model = String(message.voiceModel || 'gemini-2.5-flash-preview-tts');
       const voice = String(message.voiceName || 'Sulafat');
       const sampleScript = String(message.sampleText ||
-        `Hello! I'm ${voice} on Lingo. When you watch anime, movies, interviews, or online courses, I deliver clear translated dialogue right on time so you never miss a moment. You can switch voices anytime right here to find the tone you enjoy most.`
+        `Hello! I'm ${voice} on CaptionFlow. When you watch anime, movies, interviews, or online courses, I deliver clear translated dialogue right on time so you never miss a moment. You can switch voices anytime right here to find the tone you enjoy most.`
       ).slice(0, 340);
       const apiKey = creds?.keys?.apiKey || '';
       const groqKey = creds?.keys?.groqApiKey || '';
@@ -1894,9 +1961,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const orphModel = isAr ? 'canopylabs/orpheus-arabic-saudi' : 'canopylabs/orpheus-v1-english';
         const chosen = (isAr ? orphAr : orphEn).has(lowerVoice) ? lowerVoice : 'hannah';
         const partsText = isAr
-          ? ['مرحبا! أنا صوتك المساعد على لينغو لترجمة الفيديوهات بشكل طبيعي وواضح.', 'يمكنك التبديل بين الأصوات في أي وقت لاختيار النبرة التي تفضلها أثناء المشاهدة.']
+          ? ['مرحبا! أنا صوتك المساعد على CaptionFlow لترجمة الفيديوهات بشكل طبيعي وواضح.', 'يمكنك التبديل بين الأصوات في أي وقت لاختيار النبرة التي تفضلها أثناء المشاهدة.']
           : [
-              `Hello! I'm ${voice} on Lingo. When you watch anime, movies, or podcasts, I read translated lines cleanly and naturally.`,
+              `Hello! I'm ${voice} on CaptionFlow. When you watch anime, movies, or podcasts, I read translated lines cleanly and naturally.`,
               `Switch between voices anytime right from this menu to pick the warm storytelling tone that fits your video best.`
             ];
         const fetched = await Promise.all(partsText.map(async (part) => {

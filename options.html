@@ -7,14 +7,14 @@
   <link rel="icon" href="icons/icon32.png" type="image/png">
   <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="options.css">
-  <title>Lingo · Settings</title>
+  <title>CaptionFlow · Settings</title>
 </head>
 <body class="ob-backdrop">
   <div class="ambient-cursor-field" id="ambientCursorField" aria-hidden="true"></div>
   <header class="topbar ob-glass">
     <a class="brand" href="popup.html">
-      <span class="brand-mark"><img src="assets/logo.svg" alt=""></span>
-      <span><b>Lingo</b><small>Extension settings</small></span>
+      <span class="brand-mark"><img src="assets/logo.svg" alt="CaptionFlow logo"></span>
+      <span><b>CaptionFlow</b><small>Extension settings</small></span>
     </a>
     <div class="top-actions">
       <span id="saveState" class="save-state">Changes save automatically</span>
@@ -23,7 +23,7 @@
 
   <main class="shell">
     <section class="intro">
-      <span class="eyebrow">LINGO / SETTINGS</span>
+      <span class="eyebrow">CAPTIONFLOW / SETTINGS</span>
       <h1>Shape the translation experience around you.</h1>
       <p>API keys, audio mix, dubbing voice, captions, and privacy live in one calm space—keeping the popup fast and focused.</p>
     </section>
@@ -205,11 +205,27 @@
           </div>
           <label class="switch-row">
             <input id="autoSync" type="checkbox" class="ob-switch" checked>
-            <span><b>AI auto-sync</b><small>Continuously aligns caption timing to spoken audio (0.75s early in Exact mode; exact timestamps in exported SRT).</small></span>
+            <span><b>AI auto-sync</b><small>Continuously calibrates caption timing to spoken audio (adaptive Auto calibration; exact timestamps in exported SRT).</small></span>
           </label>
           <label class="switch-row">
             <input id="exactPrepEnabled" type="checkbox" class="ob-switch" checked>
-            <span><b>Background Exact audio preparation</b><small>Automatically downloads audio-only chunks ahead of playback for zero-delay synced captions and instant rewind.</small></span>
+            <span><b>Precision Mode</b><small>Enhanced accuracy &amp; synchronization — discovers subtitles, acquires audio when needed, verifies timing, and saves offline tracks.</small></span>
+          </label>
+          <div class="field-grid">
+            <label class="field">
+              <span>Source Intelligence</span>
+              <select id="sourceSelectionMode">
+                <option value="smart-auto">Smart Auto (Recommended)</option>
+                <option value="speed">Prioritize Speed</option>
+                <option value="accuracy">Prioritize Accuracy</option>
+                <option value="manual">Manual Selection</option>
+              </select>
+              <small>Controls whether subtitle discovery and audio acquisition optimize automatically or follow manual rules.</small>
+            </label>
+          </div>
+          <label class="switch-row">
+            <input id="audioProcessingEnabled" type="checkbox" class="ob-switch" checked>
+            <span><b>Master Audio Processing</b><small>When OFF, all tab audio capture, HLS/DASH audio downloads, and Groq Whisper stop immediately while subtitles and cached tracks keep running.</small></span>
           </label>
         </section>
 
@@ -218,7 +234,7 @@
             <span class="card-icon tabular-nums">04</span>
             <div>
               <h2>Consent &amp; privacy</h2>
-              <p>Lingo has no ads, analytics, or developer-operated servers.</p>
+              <p>CaptionFlow has no ads, analytics, or developer-operated servers.</p>
             </div>
           </div>
           <div class="consent-stack">
@@ -269,12 +285,12 @@
             <span class="card-icon tabular-nums">06</span>
             <div>
               <h2>About</h2>
-              <p>Lingo is built for instant live subtitles, persistent 2-minute caption checkpoints, and exact cached playback.</p>
+              <p>CaptionFlow is built for instant live subtitles, persistent multi-source caption recovery, and accurate cached playback.</p>
             </div>
           </div>
           <p class="about-body">Based on Avorythm by Mohammad Saleh Mahdinejad, MIT License.</p>
           <div class="policy-links">
-            <a href="https://github.com/mohitmeenahi/lingo" target="_blank" rel="noreferrer">Lingo on GitHub</a>
+            <a href="https://github.com/mohitmeenahi/lingo" target="_blank" rel="noreferrer">CaptionFlow on GitHub</a>
             <a href="https://github.com/msmahdinejad/avorythm" target="_blank" rel="noreferrer">Upstream Avorythm</a>
           </div>
         </section>

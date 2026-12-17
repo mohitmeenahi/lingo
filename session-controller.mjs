@@ -16,7 +16,9 @@ import {
 } from './engine-adapter.mjs';
 import {outputMix} from './core.mjs';
 import {iconMarkup} from './icons.mjs';
+import {createLibraryStore} from './library-store.mjs';
 import {setRangeFill} from './studio-controller.mjs';
+import {exportLibraryToZipBytes} from './zip-codec.mjs';
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 27;
 
@@ -55,9 +57,10 @@ export const fmtBytes = (bytes) => {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 };
 
-export const fmtDelay = (ms) => {
-  const n = Number(ms) || 0;
-  if (n === 0) return 'Live';
+export const fmtDelay = (ms, {delayMode = 'auto', timingLocked = false} = {}) => {
+  if (timingLocked) return 'Locked';
+  const n = Math.round(Number(ms) || 0);
+  if (n === 0 || (delayMode === 'auto' && n === 0)) return 'Auto';
   const sec = (Math.abs(n) / 1000).toFixed(2).replace(/\.?0+$/, '');
   return n < 0 ? `-${sec}s` : `+${sec}s`;
 };
@@ -86,11 +89,14 @@ export function createSessionController({
   onRefreshMotion
 }) {
   const {engine, cache, failover} = getExactEngineRefs();
+  const libStore = cache && engine ? createLibraryStore({engine, cache}) : null;
   let pollTimer = null;
   let cacheTimer = null;
   let latestData = null;
   let activeSubtab = 'live';
   let cachedEntries = [];
+  let multiSelectMode = false;
+  const selectedKeys = new Set();
 
   const els = {
     tabLive: document.getElementById('sesTabLive'),
@@ -134,7 +140,15 @@ export function createSessionController({
     quotaText: document.getElementById('sesCacheQuotaText'),
     bytesText: document.getElementById('sesCacheBytesText'),
     cacheSearch: document.getElementById('sesCacheSearch'),
-    savedList: document.getElementById('sesSavedList')
+    savedList: document.getElementById('sesSavedList'),
+    selectModeBtn: document.getElementById('sesSelectModeBtn'),
+    bulkBar: document.getElementById('sesBulkBar'),
+    bulkCount: document.getElementById('sesBulkCount'),
+    bulkAllBtn: document.getElementById('sesBulkAllBtn'),
+    bulkClearBtn: document.getElementById('sesBulkClearBtn'),
+    bulkExportBtn: document.getElementById('sesBulkExportBtn'),
+    bulkDeleteBtn: document.getElementById('sesBulkDeleteBtn'),
+    bulkDoneBtn: document.getElementById('sesBulkDoneBtn')
   };
 
   function switchSubtab(tab = 'live', {animate = true} = {}) {
@@ -177,15 +191,21 @@ export function createSessionController({
   function syncTimingControls() {
     const s = getSettings();
     const cs = s.captionStyle || {};
-    const offsetMs = cs.delayMs ?? -750;
+    const exact = latestData?.exact || null;
+    const timingLocked = Boolean(exact?.timingLocked);
+    const delayMode = cs.delayMode || (Number(cs.delayMs) ? 'manual' : 'auto');
+    const offsetMs = delayMode === 'auto' ? 0 : Math.max(-3000, Math.min(3000, Number(cs.delayMs) || 0));
     if (els.delaySlider) {
-      els.delaySlider.value = String(offsetMs);
-      els.delaySlider.disabled = false;
+      els.delaySlider.min = '-3000';
+      els.delaySlider.max = '3000';
+      els.delaySlider.step = '50';
+      els.delaySlider.value = String(timingLocked ? 0 : offsetMs);
+      els.delaySlider.disabled = timingLocked;
       setRangeFill(els.delaySlider);
     }
-    if (els.resetDelayBtn) els.resetDelayBtn.disabled = false;
+    if (els.resetDelayBtn) els.resetDelayBtn.disabled = timingLocked;
     if (els.delayVal) {
-      els.delayVal.textContent = fmtDelay(offsetMs);
+      els.delayVal.textContent = fmtDelay(offsetMs, {delayMode, timingLocked});
     }
   }
 
@@ -196,18 +216,19 @@ export function createSessionController({
     const d = data?.diagnostics || {};
     const exactEnabled = d.exactPrepEnabled !== false;
 
-    if (els.exactTag) els.exactTag.textContent = exactEnabled ? 'Exact ON' : 'Exact OFF';
+    if (els.exactTag) els.exactTag.textContent = exactEnabled ? 'Precision ON' : 'Precision OFF';
 
     // Actionable unlock banner
+    const audioEnabled = d.audioProcessingEnabled !== false && getSettings()?.audioProcessingEnabled !== false;
     if (els.alertBanner) {
-      const needHost = d.hostPermission === false || d.groqPermissionGranted === false;
-      const needKey = d.hasGroqKey === false;
-      const needConsent = d.hasGroqKey && d.hasGroqConsent === false;
+      const needHost = d.hostPermission === false || (audioEnabled && d.groqPermissionGranted === false);
+      const needKey = audioEnabled && d.hasGroqKey === false;
+      const needConsent = audioEnabled && d.hasGroqKey && d.hasGroqConsent === false;
       els.alertBanner.hidden = !exactEnabled || (!needHost && !needKey && !needConsent);
       if (!els.alertBanner.hidden) {
         if (needKey) {
           els.alertTitle.textContent = 'Add Groq key for background extraction';
-          els.alertBody.textContent = 'Live captions run cleanly; add your free Groq key in Settings for Exact audio.';
+          els.alertBody.textContent = 'Live captions run cleanly; add your free Groq key in Settings for Precision audio.';
           els.alertBtn.textContent = 'Groq API';
           els.alertBtn.dataset.mode = 'groq';
         } else if (needHost) {
@@ -225,7 +246,7 @@ export function createSessionController({
     }
 
     const phase = exact?.phase || (live.active ? 'live' : 'idle');
-    const phaseLabel = phase === 'exact' ? 'Exact Ready'
+    const phaseLabel = phase === 'exact' ? 'Precision Ready'
       : phase === 'cached' ? 'Cached'
         : phase === 'preparing' ? 'Preparing'
           : phase === 'failed' ? 'Live Only'
@@ -260,8 +281,8 @@ export function createSessionController({
     if (els.linearFill) els.linearFill.style.setProperty('--progress', String(ratio));
 
     if (els.progHeading) {
-      els.progHeading.textContent = exact?.complete ? 'Exact captions complete'
-        : phase === 'preparing' ? 'Building exact captions…'
+      els.progHeading.textContent = exact?.complete ? 'Precision captions complete'
+        : phase === 'preparing' ? 'Building Precision captions…'
           : live.active ? 'Live captions streaming'
             : 'Waiting to start';
     }
@@ -308,7 +329,7 @@ export function createSessionController({
     }
     if (els.chunkList) {
       if (!chunks.length) {
-        els.chunkList.innerHTML = `<div class="empty-inline">${live.active ? 'Initializing 2m -> 5m -> 10m extraction ladder…' : 'Chunks populate once Exact extraction starts.'}</div>`;
+        els.chunkList.innerHTML = `<div class="empty-inline">${live.active ? 'Initializing adaptive extraction ladder…' : 'Chunks populate once Precision processing starts.'}</div>`;
       } else {
         els.chunkList.replaceChildren(...chunks.slice(0, 12).map((ch) => {
           const st = ch.state || ch.status || 'queued';
@@ -336,7 +357,11 @@ export function createSessionController({
       els.raceSummary.textContent = winnerAttempt ? (SOURCE_LABELS[winnerAttempt.source] || winnerAttempt.source) : (primary.length ? `${primary.length} checked` : 'Ready');
     }
     if (els.diagLine) {
-      els.diagLine.textContent = `Host:${d.hostPermission ? 'ok' : 'no'} · Groq:${d.groqReady ? 'ok' : 'setup'} · Sniffed:${d.sniffedTotal || 0} (HLS:${d.sniffedHls || 0}/DASH:${d.sniffedDash || 0})`;
+      const timingTxt = exact?.timingLocked ? 'Locked' : (exact?.timingMode || getSettings()?.captionStyle?.delayMode || 'Auto');
+      const modeTxt = exact?.sourceSelectionMode || d.sourceSelectionMode || 'smart-auto';
+      const audioTxt = (d.audioProcessingEnabled === false || exact?.audioProcessingEnabled === false) ? 'OFF' : 'ON';
+      const vaultTxt = exact?.persistenceState || (exact?.savedInCache ? 'complete' : 'active');
+      els.diagLine.textContent = `Host:${d.hostPermission ? 'ok' : 'no'} · Audio:${audioTxt} · Mode:${modeTxt} · Timing:${timingTxt} · Vault:${vaultTxt} · Sniffed:${d.sniffedTotal || 0}${exact?.hybridHandover ? ' · Handover:yes' : ''}`;
     }
     const buildAttemptLi = (a) => {
       const [badgeTxt, cls] = ATTEMPT_STATUS_MAP[a.status] || [a.status || '—', 'skipped'];
@@ -378,34 +403,91 @@ export function createSessionController({
     } catch {}
   }
 
-  function renderFilteredCache() {
-    if (!els.savedList) return;
+  function visibleCacheEntries() {
     const q = String(els.cacheSearch?.value || '').trim().toLowerCase();
-    const list = q ? cachedEntries.filter((e) =>
+    return q ? cachedEntries.filter((e) =>
       String(e.title || '').toLowerCase().includes(q)
       || String(e.targetLanguage || '').toLowerCase().includes(q)
+      || String(e.sourceLanguage || '').toLowerCase().includes(q)
     ) : cachedEntries;
+  }
+
+  function renderBulkControls(visibleList) {
+    const existingSet = new Set(cachedEntries.map((e) => e.key));
+    for (const k of [...selectedKeys]) {
+      if (!existingSet.has(k)) selectedKeys.delete(k);
+    }
+    const visibleSelected = visibleList.filter((e) => selectedKeys.has(e.key)).length;
+    const totalSelected = selectedKeys.size;
+    if (els.selectModeBtn) {
+      els.selectModeBtn.classList.toggle('active', multiSelectMode);
+      const lbl = els.selectModeBtn.querySelector('span');
+      if (lbl) lbl.textContent = multiSelectMode ? 'Done' : 'Select';
+    }
+    if (els.bulkBar) els.bulkBar.hidden = !multiSelectMode;
+    if (els.bulkCount) els.bulkCount.textContent = `${totalSelected} selected`;
+    if (els.bulkAllBtn) {
+      const allVis = visibleList.length > 0 && visibleSelected === visibleList.length;
+      els.bulkAllBtn.textContent = allVis ? 'Deselect visible' : 'Select all';
+      els.bulkAllBtn.disabled = visibleList.length === 0;
+    }
+    if (els.bulkClearBtn) els.bulkClearBtn.hidden = totalSelected === 0;
+    if (els.bulkExportBtn) els.bulkExportBtn.disabled = totalSelected === 0;
+    if (els.bulkDeleteBtn) els.bulkDeleteBtn.disabled = totalSelected === 0;
+  }
+
+  function renderFilteredCache() {
+    if (!els.savedList) return;
+    const list = visibleCacheEntries();
+    renderBulkControls(list);
 
     if (!list.length) {
-      els.savedList.innerHTML = `<div class="empty-inline">${q ? 'No matching saved tracks.' : 'No saved caption files yet.'}</div>`;
+      els.savedList.innerHTML = `<div class="empty-inline">${els.cacheSearch?.value?.trim() ? 'No matching saved tracks.' : 'No saved caption files yet.'}</div>`;
       return;
     }
 
     els.savedList.replaceChildren(...list.map((entry) => {
+      const isChecked = selectedKeys.has(entry.key);
       const row = document.createElement('div');
-      row.className = 'saved-item ob-glass-soft';
+      row.className = `saved-item ob-glass-soft${isChecked && multiSelectMode ? ' is-selected' : ''}`;
+      row.dataset.key = entry.key;
       row.innerHTML = `
+        ${multiSelectMode ? `
+          <label class="lib-check-wrap">
+            <input type="checkbox" class="lib-row-check" ${isChecked ? 'checked' : ''} aria-label="Select track">
+          </label>
+        ` : ''}
         <div class="saved-item-copy">
           <b></b>
           <small></small>
         </div>
-        <div class="subpage-actions">
-          <button type="button" class="mini-icon-btn" data-dl aria-label="Download SRT" title="Download SRT">${iconMarkup('download')}</button>
-          <button type="button" class="mini-icon-btn" data-del aria-label="Delete saved track" title="Delete">${iconMarkup('trash')}</button>
-        </div>
+        ${multiSelectMode ? '' : `
+          <div class="subpage-actions">
+            <button type="button" class="mini-icon-btn" data-dl aria-label="Download SRT" title="Download SRT">${iconMarkup('download')}</button>
+            <button type="button" class="mini-icon-btn" data-del aria-label="Delete saved track" title="Delete">${iconMarkup('trash')}</button>
+          </div>
+        `}
       `;
+      const nCues = entry.cues?.length || entry.cueCount || entry.cuesCount || 0;
       row.querySelector('b').textContent = entry.title || entry.key || 'Saved video';
-      row.querySelector('small').textContent = `${String(entry.targetLanguage || 'en').toUpperCase()} · ${entry.cues?.length || entry.cuesCount || 0} cues · ${fmtBytes(entry.bytes)}`;
+      row.querySelector('small').textContent = `${String(entry.targetLanguage || 'en').toUpperCase()} · ${nCues} ${nCues === 1 ? 'cue' : 'cues'} · ${fmtBytes(entry.bytes)}`;
+
+      if (multiSelectMode) {
+        const cb = row.querySelector('.lib-row-check');
+        cb?.addEventListener('change', () => {
+          if (cb.checked) selectedKeys.add(entry.key);
+          else selectedKeys.delete(entry.key);
+          row.classList.toggle('is-selected', cb.checked);
+          renderBulkControls(visibleCacheEntries());
+        });
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('input, label, button')) return;
+          if (selectedKeys.has(entry.key)) selectedKeys.delete(entry.key);
+          else selectedKeys.add(entry.key);
+          renderFilteredCache();
+        });
+      }
+
       row.querySelector('[data-dl]')?.addEventListener('click', async () => {
         const full = await cache.get?.(entry.key).catch(() => null) || entry;
         const cues = full?.cues || [];
@@ -413,16 +495,17 @@ export function createSessionController({
           onShowToast?.('No subtitle cues available in this entry.');
           return;
         }
-        const safeName = String(entry.title || 'lingo-subtitles').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
+        const safeName = String(entry.title || 'captionflow-subtitles').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
         triggerDownload(`${safeName}.srt`, engine.cuesToSrt(cues));
         onShowToast?.('SRT downloaded');
       });
       row.querySelector('[data-del]')?.addEventListener('click', () => {
         onConfirm?.({
           title: 'Delete saved captions?',
-          body: `Remove "${entry.title || 'this video'}" from local device cache?`,
+          body: `Remove "${entry.title || 'this video'}" caption record from local device cache? Shared audio data for other records is preserved.`,
           onConfirm: async () => {
             await cache.delete?.(entry.key).catch(() => {});
+            selectedKeys.delete(entry.key);
             await refreshCacheList();
             onShowToast?.('Saved track removed');
           }
@@ -430,6 +513,7 @@ export function createSessionController({
       });
       return row;
     }));
+    onRefreshMotion?.();
   }
 
   /* ---- Wire Session Controls ---- */
@@ -438,6 +522,84 @@ export function createSessionController({
   document.getElementById('sesSavedTabBtn')?.addEventListener('click', () => switchSubtab('saved'));
   document.getElementById('sesOpenFullBtn')?.addEventListener('click', () => openExtensionTab('session.html'));
   els.cacheSearch?.addEventListener('input', renderFilteredCache);
+
+  const toggleMultiSelect = (on = !multiSelectMode) => {
+    multiSelectMode = Boolean(on);
+    if (!multiSelectMode) selectedKeys.clear();
+    renderFilteredCache();
+  };
+  els.selectModeBtn?.addEventListener('click', () => toggleMultiSelect());
+  els.bulkDoneBtn?.addEventListener('click', () => toggleMultiSelect(false));
+  els.bulkAllBtn?.addEventListener('click', () => {
+    const visible = visibleCacheEntries();
+    const allVis = visible.length > 0 && visible.every((e) => selectedKeys.has(e.key));
+    if (allVis) {
+      for (const e of visible) selectedKeys.delete(e.key);
+    } else {
+      for (const e of visible) selectedKeys.add(e.key);
+    }
+    renderFilteredCache();
+  });
+  els.bulkClearBtn?.addEventListener('click', () => {
+    selectedKeys.clear();
+    renderFilteredCache();
+  });
+  els.bulkExportBtn?.addEventListener('click', async () => {
+    const keys = [...selectedKeys];
+    if (!keys.length) return;
+    if (keys.length === 1 && cache?.get && engine?.cuesToSrt) {
+      const hit = await cache.get(keys[0]).catch(() => null);
+      if (hit?.cues?.length) {
+        const fname = engine.srtFilename ? engine.srtFilename(hit.title || 'captionflow-captions', hit.targetLanguage || 'en') : 'captionflow-captions.srt';
+        triggerDownload(fname, engine.cuesToSrt(hit.cues));
+        onShowToast?.('Selected caption track exported');
+        return;
+      }
+    }
+    if (!libStore) {
+      onShowToast?.('Export unavailable');
+      return;
+    }
+    try {
+      const res = await exportLibraryToZipBytes(libStore, {keys});
+      const url = URL.createObjectURL(new Blob([res.zipBytes], {type: 'application/zip'}));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename || `captionflow-selected-${keys.length}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      onShowToast?.(`Exported ${res.trackCount} selected tracks`);
+    } catch (err) {
+      onShowToast?.(err?.message || 'Could not export selected tracks');
+    }
+  });
+  els.bulkDeleteBtn?.addEventListener('click', () => {
+    const targetKeys = [...selectedKeys];
+    if (!targetKeys.length) return;
+    onConfirm?.({
+      title: `Delete ${targetKeys.length} selected caption ${targetKeys.length === 1 ? 'record' : 'records'}?`,
+      body: `Removes only the ${targetKeys.length} selected saved caption records from IndexedDB. Shared cached audio or unrelated saved records stay intact.`,
+      confirmText: `Delete ${targetKeys.length}`,
+      onConfirm: async () => {
+        const results = await Promise.allSettled(targetKeys.map((k) => cache.delete?.(k)));
+        let removed = 0;
+        let failed = 0;
+        results.forEach((r, idx) => {
+          if (r.status === 'fulfilled') {
+            removed += 1;
+            selectedKeys.delete(targetKeys[idx]);
+          } else {
+            failed += 1;
+          }
+        });
+        await refreshCacheList();
+        if (failed > 0) onShowToast?.(`Deleted ${removed} tracks (${failed} failed)`);
+        else onShowToast?.(`Deleted ${removed} saved ${removed === 1 ? 'track' : 'tracks'}`);
+      }
+    });
+  });
 
   document.getElementById('sesClearAllCacheBtn')?.addEventListener('click', () => {
     onConfirm?.({
@@ -448,6 +610,8 @@ export function createSessionController({
         else if (cache?.list && cache?.delete) {
           for (const item of cachedEntries) await cache.delete(item.key).catch(() => {});
         }
+        selectedKeys.clear();
+        multiSelectMode = false;
         await refreshCacheList();
         onShowToast?.('Caption cache cleared');
       }
@@ -460,7 +624,7 @@ export function createSessionController({
     els.retryBtn?.classList.add('is-syncing');
     try {
       await retryExactPrep();
-      onShowToast?.('Retrying Exact audio extraction');
+      onShowToast?.('Retrying Precision processing');
       await refreshSessionNow();
     } catch {
       // Retry failure already surfaces in session status
@@ -472,10 +636,10 @@ export function createSessionController({
   els.downloadSrtBtn?.addEventListener('click', () => {
     const cues = latestData?.exact?.cues;
     if (!cues?.length || !engine?.cuesToSrt) {
-      onShowToast?.('Exact cues are still building.');
+      onShowToast?.('Precision cues are still building.');
       return;
     }
-    const safeName = String(latestData?.exact?.title || 'lingo-session').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
+    const safeName = String(latestData?.exact?.title || 'captionflow-session').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
     triggerDownload(`${safeName}.srt`, engine.cuesToSrt(cues));
     onShowToast?.('SRT exported');
   });
@@ -523,14 +687,21 @@ export function createSessionController({
   }
 
   els.delaySlider?.addEventListener('input', () => {
-    const v = Number(els.delaySlider.value);
+    const v = Math.max(-3000, Math.min(3000, Number(els.delaySlider.value) || 0));
     setRangeFill(els.delaySlider);
-    if (els.delayVal) els.delayVal.textContent = fmtDelay(v);
-    mutateSettings((s) => { s.captionStyle.delayMs = v; });
+    const delayMode = v === 0 ? 'auto' : 'manual';
+    if (els.delayVal) els.delayVal.textContent = fmtDelay(v, {delayMode});
+    mutateSettings((s) => {
+      s.captionStyle.delayMode = delayMode;
+      s.captionStyle.delayMs = v;
+    });
   });
 
   els.resetDelayBtn?.addEventListener('click', () => {
-    mutateSettings((s) => { s.captionStyle.delayMs = -750; }, {immediate: true});
+    mutateSettings((s) => {
+      s.captionStyle.delayMode = 'auto';
+      s.captionStyle.delayMs = 0;
+    }, {immediate: true});
     syncTimingControls();
     onSyncAllViews?.();
   });

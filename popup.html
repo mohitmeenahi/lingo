@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Lingo — Obsidian Liquid Glass</title>
+  <title>CaptionFlow — Every Word in Sync.</title>
   <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="popup.css">
 </head>
@@ -20,8 +20,8 @@
           <div class="brand-lockup">
             <span class="ic-slot brand-logo" data-icon="lingoLogo" aria-hidden="true"></span>
             <div class="brand-text">
-              <h1 class="brand-title">Lingo</h1>
-              <p class="brand-subtitle">AI-powered translation</p>
+              <h1 class="brand-title">CaptionFlow</h1>
+              <p class="brand-subtitle">Every Word in Sync.</p>
             </div>
           </div>
           <div class="header-right">
@@ -70,27 +70,27 @@
           <span class="cta-label" id="primaryActionLabel">Translate this video</span>
         </button>
 
-        <!-- Exact Mode Card -->
-        <section class="exact-card ob-glass" aria-label="Exact Mode">
+        <!-- Precision Mode Card -->
+        <section class="exact-card ob-glass" aria-label="Precision Mode">
           <span class="exact-glass-sheen" aria-hidden="true"></span>
           <div class="ob-icon-badge exact-badge"><span class="ic-slot" data-icon="zap"></span></div>
           <div class="exact-copy">
             <div class="exact-title-line">
-              <b>Exact Mode</b>
+              <b>Precision Mode</b>
               <div class="tooltip-wrap" id="exactTooltipWrap">
-                <button type="button" class="info-btn" id="exactInfoBtn" aria-label="About Exact Mode" aria-describedby="exactTooltip" title="How Exact Mode works">
+                <button type="button" class="info-btn" id="exactInfoBtn" aria-label="About Precision Mode" aria-describedby="exactTooltip" title="How Precision Mode works">
                   <span class="ic-slot" data-icon="info"></span>
                 </button>
                 <div class="ob-tooltip ob-glass" id="exactTooltip" role="tooltip">
-                  <b>Exact Mode</b>
-                  <p>Builds timed subtitles in the background while live captions continue.</p>
+                  <b>Precision Mode</b>
+                  <p>Downloads, verifies, aligns and saves captions for more accurate playback and seamless seeking.</p>
                   <button type="button" class="tooltip-link" id="exactGuideLinkBtn">Open full guide</button>
                 </div>
               </div>
             </div>
-            <p class="exact-sub">Builds precise subtitles in the background</p>
+            <p class="exact-sub">Enhanced accuracy &amp; synchronization</p>
           </div>
-          <button type="button" class="ob-switch exact-switch" id="homeExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode">
+          <button type="button" class="ob-switch exact-switch" id="homeExactSwitch" role="switch" aria-checked="true" aria-label="Precision Mode">
             <span class="ob-switch-thumb" aria-hidden="true"></span>
           </button>
         </section>
@@ -236,7 +236,7 @@
         </header>
 
         <!-- Sub-view segmented pill: Telemetry vs Saved Cache -->
-        <div class="subtabs ob-glass-soft" role="tablist" aria-label="Session tabs">
+        <div class="subtabs ob-glass-soft" id="sesSubtabs" data-liquid-capsule="1" role="tablist" aria-label="Session tabs">
           <button type="button" class="subtab-btn active" id="sesTabLive" role="tab" aria-selected="true">Live telemetry</button>
           <button type="button" class="subtab-btn" id="sesTabSaved" role="tab" aria-selected="false">Saved captions</button>
         </div>
@@ -275,7 +275,7 @@
             <div class="ses-progress-info">
               <div class="ses-prog-head">
                 <b id="sesProgHeading">Waiting to start</b>
-                <span class="exact-mini-tag" id="sesExactTag">Exact ON</span>
+                <span class="exact-mini-tag" id="sesExactTag">Precision ON</span>
               </div>
               <p id="sesProgSub">Coverage builds ahead of your playhead</p>
               <div class="ses-linear-bar"><i id="sesLinearFill"></i></div>
@@ -304,7 +304,7 @@
           <!-- Action Controls (Retry / Download SRT / Copy Redacted Log) -->
           <div class="ses-actions-bar">
             <button type="button" class="ses-act-btn ob-pill-glass" id="sesRetryBtn">
-              <span class="ic-slot" data-icon="refresh"></span><span>Retry Exact</span>
+              <span class="ic-slot" data-icon="refresh"></span><span>Retry Precision</span>
             </button>
             <button type="button" class="ses-act-btn ob-primary" id="sesDownloadSrtBtn" hidden>
               <span class="ic-slot" data-icon="download"></span><span>Download SRT</span>
@@ -317,10 +317,10 @@
           <!-- Standalone Manual Offset Control -->
           <div class="ses-offset-card ob-glass-soft" id="sesOffsetCard">
             <div class="slider-line">
-              <span class="slider-lbl">Manual offset</span>
-              <input type="range" class="ob-range" id="sesDelaySlider" min="-5000" max="5000" step="250" value="-750" aria-label="Manual timing offset">
-              <span class="slider-val tabular-nums" id="sesDelayVal">-0.75s</span>
-              <button type="button" class="mini-icon-btn" id="sesResetDelayBtn" aria-label="Reset timing to -0.75s" title="Reset to -0.75s">
+              <span class="slider-lbl">Caption timing</span>
+              <input type="range" class="ob-range" id="sesDelaySlider" min="-3000" max="3000" step="50" value="0" aria-label="Caption timing offset">
+              <span class="slider-val tabular-nums" id="sesDelayVal">Auto</span>
+              <button type="button" class="mini-icon-btn" id="sesResetDelayBtn" aria-label="Reset timing to Auto" title="Reset to Auto">
                 <span class="ic-slot" data-icon="rotateCcw"></span>
               </button>
             </div>
@@ -333,7 +333,7 @@
               <span id="sesChunksSummary" class="muted-meta tabular-nums">Idle</span>
             </div>
             <div class="chunk-list" id="sesChunkList">
-              <div class="empty-inline">Chunks populate once Exact extraction starts.</div>
+              <div class="empty-inline">Chunks populate once Precision processing starts.</div>
             </div>
           </section>
 
@@ -359,7 +359,24 @@
               <b id="sesCacheQuotaText" class="tabular-nums">0 / 1,000 tracks</b>
               <small id="sesCacheBytesText">0 B used locally</small>
             </div>
-            <button type="button" class="danger-link-btn" id="sesClearAllCacheBtn">Clear all</button>
+            <div class="saved-header-actions">
+              <button type="button" class="mini-glass-btn ob-pill-glass" id="sesSelectModeBtn"><span>Select</span></button>
+              <button type="button" class="danger-link-btn" id="sesClearAllCacheBtn">Clear all</button>
+            </div>
+          </div>
+          <div class="ob-glass-soft lib-bulk-bar" id="sesBulkBar" hidden>
+            <span class="tabular-nums" id="sesBulkCount">0 selected</span>
+            <div class="lib-bulk-actions">
+              <button type="button" class="mini-glass-btn ob-pill-glass" id="sesBulkAllBtn">Select all</button>
+              <button type="button" class="mini-glass-btn ob-pill-glass" id="sesBulkClearBtn" hidden>Clear</button>
+              <button type="button" class="mini-glass-btn ob-pill-glass" id="sesBulkExportBtn" disabled>
+                <span class="ic-slot" data-icon="archive"></span><span>Export</span>
+              </button>
+              <button type="button" class="mini-glass-btn ob-pill-glass danger-btn" id="sesBulkDeleteBtn" disabled>
+                <span class="ic-slot" data-icon="trash"></span><span>Delete</span>
+              </button>
+              <button type="button" class="mini-glass-btn ob-pill-glass" id="sesBulkDoneBtn">Done</button>
+            </div>
           </div>
           <div class="search-field ob-glass-soft">
             <span class="ic-slot" data-icon="search"></span>
@@ -631,9 +648,9 @@
         <div id="settingsRootList" class="settings-list">
           <div class="set-row ob-glass exact-setting-row">
             <span class="ob-icon-badge exact-badge"><span class="ic-slot" data-icon="zap"></span></span>
-            <div class="set-copy"><b>Exact Mode</b><small>Background audio extraction</small></div>
-            <button type="button" class="ob-switch exact-switch" id="setExactSwitch" role="switch" aria-checked="true" aria-label="Exact Mode"><span class="ob-switch-thumb"></span></button>
-            <button type="button" class="set-chev-btn" id="setOpenExactGuideBtn" aria-label="Open Exact Mode guide"><span class="ic-slot" data-icon="chevronRight"></span></button>
+            <div class="set-copy"><b>Precision Mode</b><small>Enhanced accuracy &amp; synchronization</small></div>
+            <button type="button" class="ob-switch exact-switch" id="setExactSwitch" role="switch" aria-checked="true" aria-label="Precision Mode"><span class="ob-switch-thumb"></span></button>
+            <button type="button" class="set-chev-btn" id="setOpenExactGuideBtn" aria-label="Open Precision Mode guide"><span class="ic-slot" data-icon="chevronRight"></span></button>
           </div>
 
           <button type="button" class="set-row ob-glass ob-card-interactive" id="setRowLanguages">
@@ -744,7 +761,7 @@
               <b>Groq Whisper &amp; Orpheus Key</b>
               <span class="set-pill" id="groqKeyStateBadge">Optional</span>
             </div>
-            <p class="helper-note">Unlocks Exact Mode audio transcription &amp; Orpheus human voices.</p>
+            <p class="helper-note">Unlocks Precision Mode audio transcription &amp; Orpheus human voices.</p>
             <div class="key-input-group ob-glass-soft">
               <input type="password" id="groqKeyInput" autocomplete="off" spellcheck="false" placeholder="Paste Groq key (gsk_...)" aria-label="Groq API key">
               <button type="button" class="eye-btn" id="groqRevealBtn" aria-label="Reveal Groq key"><span class="ic-slot" data-icon="eye"></span></button>
@@ -835,15 +852,56 @@
               <span class="val tabular-nums" id="setSubLinesVal">3</span>
             </div>
             <div class="control-row">
-              <label for="setSubExactSwitch">Background Exact extraction</label>
+              <label for="setSubExactSwitch">Background Precision processing</label>
               <button type="button" class="ob-switch exact-switch" id="setSubExactSwitch" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
             </div>
             <div class="control-row slider-row" id="setDelayRow">
-              <label for="setDelaySlider">Manual offset</label>
-              <input type="range" class="ob-range" id="setDelaySlider" min="-5000" max="5000" step="250" value="-750">
-              <span class="val tabular-nums" id="setDelayVal">-0.75s</span>
-              <button type="button" class="mini-reset" id="setResetDelayBtn" aria-label="Reset timing to -0.75s"><span class="ic-slot" data-icon="rotateCcw"></span></button>
+              <label for="setDelaySlider">Caption timing</label>
+              <input type="range" class="ob-range" id="setDelaySlider" min="-3000" max="3000" step="50" value="0">
+              <span class="val tabular-nums" id="setDelayVal">Auto</span>
+              <button type="button" class="mini-reset" id="setResetDelayBtn" aria-label="Reset timing to Auto"><span class="ic-slot" data-icon="rotateCcw"></span></button>
             </div>
+          </div>
+
+          <!-- Source Intelligence (Smart Auto + Master Audio Processing) -->
+          <div class="ob-glass studio-card" id="setSourceIntelligenceCard">
+            <div class="ses-sec-head">
+              <b>Source Intelligence</b>
+              <span class="set-pill good" id="setSourceModePill">Smart Auto</span>
+            </div>
+            <div class="control-row">
+              <label for="setSourceMode">Discovery mode</label>
+              <select class="ob-select" id="setSourceMode">
+                <option value="smart-auto">Smart Auto (Recommended)</option>
+                <option value="speed">Prioritize Speed</option>
+                <option value="accuracy">Prioritize Accuracy</option>
+                <option value="manual">Manual Selection</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <label for="setMasterAudioSwitch">Master Audio Processing</label>
+              <button type="button" class="ob-switch" id="setMasterAudioSwitch" role="switch" aria-checked="true" aria-label="Master Audio Processing"><span class="ob-switch-thumb"></span></button>
+            </div>
+            <p class="helper-note">When OFF, subtitle discovery and saved Vault playback continue without capturing or uploading audio.</p>
+            <details class="skipped-sub" id="setSourceAdvDetails">
+              <summary>Advanced source rules (Manual)</summary>
+              <div class="control-row">
+                <label for="setAdvExternalSubs">Allow external subtitle lookup</label>
+                <button type="button" class="ob-switch" id="setAdvExternalSubs" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+              </div>
+              <div class="control-row">
+                <label for="setAdvMuxed">Allow muxed audio stripping</label>
+                <button type="button" class="ob-switch" id="setAdvMuxed" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+              </div>
+              <div class="control-row">
+                <label for="setAdvMse">Allow MSE capture fallback</label>
+                <button type="button" class="ob-switch" id="setAdvMse" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+              </div>
+              <div class="control-row">
+                <label for="setAdvNative">Allow local helper fallback</label>
+                <button type="button" class="ob-switch" id="setAdvNative" role="switch" aria-checked="true"><span class="ob-switch-thumb"></span></button>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -870,7 +928,7 @@
             <ul class="privacy-bullets">
               <li>API keys are stored in browser local/session storage on this device only.</li>
               <li>Tab audio streams only to providers you explicitly enable in Settings.</li>
-              <li>Exact Mode strips video bytes per segment and keeps only timed subtitle JSON locally.</li>
+              <li>Precision Mode strips video bytes per segment and keeps only timed subtitle JSON locally.</li>
               <li>Up to 1,000 completed tracks stay cached locally inside IndexedDB until deleted.</li>
             </ul>
             <div class="btn-pair">
@@ -894,7 +952,7 @@
           <span class="set-pill tabular-nums" id="libCountBadge">0</span>
         </header>
 
-        <div class="subtabs cols-3 ob-glass-soft" id="libMainTabs" role="tablist" aria-label="Caption Library sections">
+        <div class="subtabs cols-3 ob-glass-soft" id="libMainTabs" data-liquid-capsule="1" role="tablist" aria-label="Caption Library sections">
           <button type="button" class="subtab-btn active" data-lib-tab="saved" role="tab" aria-selected="true">Saved</button>
           <button type="button" class="subtab-btn" data-lib-tab="import" role="tab" aria-selected="false">Import</button>
           <button type="button" class="subtab-btn" data-lib-tab="backup" role="tab" aria-selected="false">Backup</button>
@@ -907,8 +965,8 @@
     </main>
 
     <!-- ================= STICKY FLOATING OBSIDIAN GLASS DOCK ================= -->
-    <nav class="ob-dock ob-glass" id="bottomDock" aria-label="Primary navigation">
-      <span class="dock-indicator" id="dockIndicator" aria-hidden="true"></span>
+    <nav class="ob-dock ob-glass" id="bottomDock" data-liquid-capsule="1" aria-label="Primary navigation">
+      <span class="dock-indicator" id="dockIndicator" aria-hidden="true"><span class="floating-capsule-fill" aria-hidden="true"></span></span>
       <button type="button" class="dock-item active" data-route="home" id="dockHomeBtn" aria-current="page">
         <span class="ic-slot dock-ic" data-icon="home"></span>
         <span>Home</span>
