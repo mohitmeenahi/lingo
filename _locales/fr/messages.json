@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — Doublage et sous-titres en direct par IA"
+    "message": "CaptionFlow — Every Word in Sync."
   },
   "appDescription": {
-    "message": "Traduisez l’audio d’un onglet par IA : doublage en direct, sous-titres bilingues, mixage indépendant et lecture synchronisée."
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — Doublage et sous-titres en direct par IA"
+    "message": "CaptionFlow — Every Word in Sync."
   }
 }

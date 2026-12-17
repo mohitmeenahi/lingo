@@ -1,278 +1,488 @@
 import {
   DEFAULT_SETTINGS,
+  GEMINI_TO_ORPHEUS_VOICE,
   GROQ_AUDIO_CONSENT_VERSION,
+  GROQ_ORPHEUS_VOICES,
+  GROQ_VOICE_MODEL,
+  ORPHEUS_TO_GEMINI_VOICE,
+  VOICE_CATALOG,
+  getCachedVoiceSample,
   normalizeSettings,
   outputMix,
-  updateOutputMix
+  pcmBase64ToWavUrl,
+  putCachedVoiceSample,
+  updateOutputMix,
+  voiceSampleCacheKey
 } from './core.mjs';
+import {initLiquidGlassMotion} from './motion-tracker.mjs';
+import {createSilkControls} from './silk-controls.mjs';
+import {initTypographyEngine} from './typography-engine.mjs';
 
 const $ = (selector) => document.querySelector(selector);
 const CONSENT_VERSION = 1;
+const ORPHEUS_SET = new Set(GROQ_ORPHEUS_VOICES.map((v) => v.toLowerCase()));
 let settings = normalizeSettings();
 let keySet = false;
 let groqKeySet = false;
-let groqPermissionGranted = false;
-let rememberedKeys = {gemini: true, groq: true}; // default: remember key on this device
-const MIX_TOGGLES = ['originalAudioEnabled','dubAudioEnabled','sourceSubtitlesEnabled','translatedSubtitlesEnabled','autoDuck'];
-const MIX_VOLUMES = ['originalVolume','dubVolume'];
+let siteAccessGranted = true;
+let groqPermissionGranted = true;
+let rememberedKeys = {gemini: true, groq: true};
+let noticeTimer = null;
+let saveTimer = null;
+let rangePersistTimer = null;
+let motionCtrl = null;
+let typoCtrl = null;
+let silkCtrl = null;
+const MIX_TOGGLES = ['originalAudioEnabled', 'dubAudioEnabled', 'sourceSubtitlesEnabled', 'translatedSubtitlesEnabled', 'autoDuck'];
+const MIX_VOLUMES = ['originalVolume', 'dubVolume'];
 const mixControlId = (prefix, field) => `${prefix}${field[0].toUpperCase()}${field.slice(1)}`;
 
 const copy = {
-  fa: {
-    voiceModel:'مدل صدای دوبله',voiceModelHelp:'در موتور Whisper و حالت هماهنگ استفاده می‌شود. Flash TTS متن را دقیق می‌خواند (پیش‌فرض)؛ Live طبیعی‌ترین صدا را دارد؛ Flash-Lite سریع‌تر است و سهمیهٔ کمتری مصرف می‌کند.',
-    subtitleMode:'سبک نمایش',modeScroll:'خط‌های روان (اسکرول)',modeSentence:'جمله به جمله',subtitleModeHelp:'در حالت روان، آخرین خط‌ها روی صفحه می‌مانند؛ در حالت جمله‌به‌جمله، جملهٔ بعدی بعد از اینکه جملهٔ فعلی به اندازهٔ کافی دیده شد می‌آید.',subtitleLines:'تعداد خط‌های نمایش',subtitleHold:'ماندگاری هر خط',subtitleHoldHelp:'مدتی که هر خط بعد از آخرین به‌روزرسانی روی صفحه می‌ماند. عدد بزرگ‌تر وقت خواندن بیشتری می‌دهد.',rememberKey:'کلید را روی این دستگاه به خاطر بسپار',rememberKeyHelp:'کلید در پروفایل همین مرورگر ذخیره می‌شود و Sync نمی‌شود. این ذخیره رمزنگاری‌شده نیست؛ روی دستگاه مشترک فعال نکن.',keyRemembered:'کلید Gemini روی این دستگاه ذخیره شده است.',groqKeyRemembered:'کلید Groq روی این دستگاه ذخیره شده است.',rememberEnabled:'ذخیره روی دستگاه فعال شد.',rememberDisabled:'نسخهٔ روی دستگاه حذف شد؛ کلید فقط تا پایان این نشست می‌ماند.',keyStorageFailed:'ذخیره یا پاک‌کردن کلید انجام نشد. دوباره امتحان کن.',
-    settingsTitle:'تنظیمات اکستنشن',saved:'تغییرات خودکار ذخیره می‌شوند',heading:'تجربهٔ ترجمه را دقیقاً برای خودت تنظیم کن.',intro:'کنترل صدا، زیرنویس، ضبط و پلیر هماهنگ در یک جای آرام و خوانا؛ صفحهٔ اصلی اکستنشن فقط برای شروع سریع می‌ماند.',
-    navConnection:'اتصال',navOutput:'خروجی',navCaptions:'زیرنویس',navSync:'هماهنگی',navPrivacy:'حریم خصوصی',connection:'اتصال به Gemini',connectionHelp:'پیش‌فرض، کلید فقط تا پایان نشست مرورگر می‌ماند. ذخیره روی دستگاه اختیاری است.',saveKey:'ذخیره',clearKey:'پاک‌کردن کلید Gemini',keyReady:'کلید برای این نشست آماده است.',keyMissing:'هنوز کلیدی ثبت نشده است.',keySaved:'کلید با موفقیت ذخیره شد.',keyCleared:'کلید از این نشست و دستگاه پاک شد.',invalidKey:'کلید معتبر نیست.',
-    output:'خروجی',outputHelp:'هر چهار کانال مستقل‌اند؛ هر ترکیبی که می‌خواهی انتخاب کن.',pageOutput:'پخش داخل تب',pageOutputHelp:'این تنظیمات فقط روی حالت سریع «داخل همین صفحه» اثر دارند.',syncOutput:'پخش و خروجی پلیر هماهنگ',syncOutputHelp:'مستقل از پخش داخل تب؛ همین ترکیب صوتی در ویدیوی خروجی اعمال می‌شود.',originalAudio:'صدای اصلی',originalAudioHelp:'صدای واقعی ویدئو یا صفحه',dubbedAudio:'صدای دوبله',dubbedAudioHelp:'صدای ترجمه‌شدهٔ Gemini',sourceSubtitles:'زیرنویس اصلی',sourceSubtitlesHelp:'متن زبان گوینده',translatedSubtitles:'زیرنویس ترجمه',translatedSubtitlesHelp:'متن زبان مقصد',originalVolume:'بلندی صدای اصلی',dubVolume:'بلندی صدای دوبله',autoDuck:'کاهش هوشمند صدای اصلی',autoDuckHelp:'هنگام صحبت دوبله، صدای اصلی آرام‌تر می‌شود.',recording:'ذخیرهٔ چهار خروجی',recordingHelp:'دو WAV و دو SRT در Downloads؛ پیش‌فرض خاموش است.',downloadsDenied:'بدون اجازهٔ Downloads، ذخیرهٔ خروجی فعال نمی‌شود.',
-    captions:'زیرنویس',captionsHelp:'سبک نمایش زیرنویس؛ ظاهر آن از پنجرهٔ اکستنشن تنظیم می‌شود.',captionsStyleNote:'ظاهر زیرنویس — قالب‌های آماده، اندازه، رنگ، پس‌زمینه و جایگاه — در پنجرهٔ اکستنشن (popup) است. روی آیکن اکستنشن بزن و همه‌چیز را از همان‌جا کنترل کن.',navAbout:'درباره',about:'درباره',aboutHelp:'Lingo نسخه‌ای شخصی با زیرنویس تمیز و کاملاً قابل تنظیم است.',position:'جای اولیه',bottomCenter:'پایین، وسط',bottomLeft:'پایین، چپ',bottomRight:'پایین، راست',topCenter:'بالا، وسط',fontSize:'اندازهٔ متن',width:'عرض کادر',opacity:'شفافیت پس‌زمینه',
-    syncPlayer:'ضبط و پلیر هماهنگ',syncBadge:'Recommended · 1 min',syncHelp:'ضبط تب جلوتر از پلیر ادامه پیدا می‌کند تا پخش، Seek و دوبله پایدار بمانند.',buffer:'فاصلهٔ ضبط تا پخش',bufferHelp:'ضبط ۲ دقیقه جلوتر از پلیر ادامه پیدا می‌کند تا زیرنویس دقیقاً سر وقت بیاید؛ سرعت مهم نیست، دقت مهم است. فاصلهٔ بیشتر یعنی هماهنگی مطمئن‌تر، فقط شروع کمی دیرتر است.',faster:'شروع سریع‌تر',steadier:'هماهنگی پایدارتر',timingEngine:'موتور دوبله',geminiTiming:'Gemini 3.5 Live · سریع‌تر',whisperTiming:'Whisper + LLM + Gemini 3.8 TTS · دقیق‌تر ★ Recommended',timingEngineHelp:'مدل انتخاب‌شدهٔ Gemini Live Translate در هر دو حالت پخش استفاده می‌شود. Whisper فقط در حالت هماهنگ کار می‌کند: زمان‌بندی و ترجمهٔ گفتار را انجام می‌دهد و از مدل صدای دوبلهٔ انتخاب‌شده استفاده می‌کند. پس از تغییر مدل، ضبط را متوقف و دوباره شروع کن. در شبکه‌های محدود، Chrome هم باید api.groq.com را از پروکسی سیستم یا مرورگر عبور دهد.',voiceName:'گویندهٔ حالت دقیق',clearGroqKey:'پاک‌کردن کلید Groq',groqKeyReady:'کلید Groq برای این نشست آماده است.',groqKeyMissing:'برای حالت دقیق یک کلید Groq وارد کن.',groqPermissionReady:'دسترسی Chrome به Groq فعال است.',groqPermissionMissing:'هنوز اجازهٔ اتصال Chrome به Groq داده نشده است.',grantGroqPermission:'دادن اجازهٔ اتصال به Groq',groqConsentTitle:'اجازه می‌دهم بازه‌های کوتاه صدای تب انتخاب‌شده مستقیماً برای Groq Whisper ارسال شوند',groqConsentBody:'این ارسال فقط در حالت دقیق و برای تبدیل گفتار به متن و دریافت زمان‌بندی انجام می‌شود. سپس متن به Google Gemini می‌رود تا ترجمه و صدا ساخته شود.',
-    consentTipTitle:'یک مرحلهٔ ضروری',consentTipBody:'پیش از اولین ترجمه، در بخش حریم خصوصی تأیید کن که صدای تب انتخاب‌شده می‌تواند به Google Gemini فرستاده شود.',consentTipAction:'بررسی اجازه ↓',privacyTitle:'اجازه و حریم خصوصی',privacyHelp:'Lingo تبلیغ، آنالیتیکس یا سرور توسعه‌دهنده ندارد.',consentTitle:'ارسال صدای تب انتخاب‌شده به Google Gemini را تأیید می‌کنم',consentBody:'پردازش فقط پس از زدن «شروع» انجام می‌شود. ذخیرهٔ چهار خروجی پیش‌فرض خاموش است؛ پلیر هماهنگ برای Seek و خروجی WebM، تب را محلی ضبط می‌کند.',privacyPolicy:'سیاست حریم خصوصی ↗',helpPage:'راهنمای کامل ↗',projectPage:'صفحهٔ پروژه ↗',reset:'بازگرداندن تنظیمات پیش‌فرض',resetDone:'تنظیمات پیش‌فرض بازگردانده شد.',groqPermissionDenied:'بدون اجازهٔ اتصال به Groq، زمان‌بندی Whisper فعال نمی‌شود.'
-  },
   en: {
-    voiceModel:'Dubbing voice model',voiceModelHelp:'Used by Whisper in synchronized mode. Flash TTS reads the text exactly (default); Live sounds the most natural; Flash-Lite is the fastest and lightest on quota.',
-    subtitleMode:'Display style',modeScroll:'Scrolling lines',modeSentence:'One sentence at a time',subtitleModeHelp:'Scrolling keeps the latest lines on screen; one sentence at a time waits until the current one has been readable before showing the next.',subtitleLines:'Lines shown',subtitleHold:'Keep each line for',subtitleHoldHelp:'How long a line stays after its last update. Longer values leave more time to read.',rememberKey:'Remember key on this device',rememberKeyHelp:'Saved in this browser profile, never synced. This storage is not encrypted; leave it off on shared devices.',keyRemembered:'The Gemini key is saved on this device.',groqKeyRemembered:'The Groq key is saved on this device.',rememberEnabled:'Remembering on this device is enabled.',rememberDisabled:'The device copy was removed; the key stays only for this session.',keyStorageFailed:'Could not save or remove the key. Please try again.',
-    settingsTitle:'Extension settings',saved:'Changes save automatically',heading:'Shape the translation experience around you.',intro:'Audio, captions, recording, and synchronized playback live in one calm, readable space—leaving the popup focused on starting quickly.',
-    navConnection:'Connection',navOutput:'Output',navCaptions:'Captions',navSync:'Synchronization',navPrivacy:'Privacy',connection:'Connect to Gemini',connectionHelp:'Keys stay in this browser session by default. Remembering them on this device is optional.',saveKey:'Save',clearKey:'Clear Gemini key',keyReady:'The key is ready for this session.',keyMissing:'No key is configured yet.',keySaved:'The key was saved.',keyCleared:'The key was removed from this session and device.',invalidKey:'The key is invalid.',
-    output:'Output',outputHelp:'All four channels are independent—combine them however you like.',pageOutput:'On-page playback',pageOutputHelp:'These controls affect only the fast “On this page” mode.',syncOutput:'Synchronized playback & export',syncOutputHelp:'Independent from on-page playback; this audio mix is also used for the exported video.',originalAudio:'Original audio',originalAudioHelp:'The page or video’s real sound',dubbedAudio:'Dubbed audio',dubbedAudioHelp:'Gemini’s translated speech',sourceSubtitles:'Source subtitles',sourceSubtitlesHelp:'Speech in the original language',translatedSubtitles:'Translated subtitles',translatedSubtitlesHelp:'Text in your target language',originalVolume:'Original volume',dubVolume:'Dubbed volume',autoDuck:'Smart original-audio ducking',autoDuckHelp:'Lower the original while translated speech plays.',recording:'Save four outputs',recordingHelp:'Two WAV and two SRT files in Downloads; off by default.',downloadsDenied:'Output saving stays off without Downloads access.',
-    captions:'Captions',captionsHelp:'How caption lines behave. Their look is controlled from the popup.',captionsStyleNote:'Caption style — presets, size, colour, background and position — lives in the popup.',navAbout:'About',about:'About',aboutHelp:'Lingo is a personal fork with clean, fully styleable captions.',position:'Initial position',bottomCenter:'Bottom center',bottomLeft:'Bottom left',bottomRight:'Bottom right',topCenter:'Top center',fontSize:'Text size',width:'Card width',opacity:'Background opacity',
-    syncPlayer:'Synchronized recorder & player',syncBadge:'Recommended · 1 min',syncHelp:'The tab keeps recording ahead of playback so seeking and dubbing remain stable.',buffer:'Recording lead',bufferHelp:'1 minute recommended — exact captions, short wait. Choose 1–5 minutes; more lead means steadier sync and a longer initial wait.',faster:'Faster start',steadier:'Steadier sync',timingEngine:'Dubbing engine',geminiTiming:'Gemini 3.5 Live · faster',whisperTiming:'Whisper + LLM + Gemini 3.8 TTS · precise (recommended)',timingEngineHelp:'The selected Gemini Live Translate model applies to both playback modes. Whisper works only in synchronized mode: it timestamps and translates speech, then uses the selected dubbing voice model. Stop and restart capture after changing models. On restricted networks, Chrome must also route api.groq.com through the browser or system proxy.',voiceName:'Precise-mode voice',clearGroqKey:'Clear Groq key',groqKeyReady:'The Groq key is ready for this session.',groqKeyMissing:'Add a Groq key to use precise mode.',groqPermissionReady:'Chrome access to Groq is enabled.',groqPermissionMissing:'Chrome access to Groq has not been granted yet.',grantGroqPermission:'Allow access to Groq',groqConsentTitle:'I allow short audio windows from the selected tab to be sent directly to Groq Whisper',groqConsentBody:'This happens only in precise mode to transcribe speech and return timestamps. The resulting text then goes to Google Gemini for translation and voice generation.',
-    consentTipTitle:'One required step',consentTipBody:'Before the first translation, open Privacy below and confirm that audio from the selected tab may be sent to Google Gemini.',consentTipAction:'Review consent ↓',privacyTitle:'Consent and privacy',privacyHelp:'Lingo has no ads, analytics, or developer-operated server.',consentTitle:'I allow audio from my selected tab to be sent to Google Gemini',consentBody:'Processing starts only after you press Start. Four-output saving is off by default; synchronized playback records the tab locally for seeking and WebM export.',privacyPolicy:'Privacy policy ↗',helpPage:'Complete guide ↗',projectPage:'Project page ↗',reset:'Restore default settings',resetDone:'Default settings were restored.',groqPermissionDenied:'Whisper timing needs permission to connect to Groq.'
-  },
-  'zh-Hans': {
-    voiceModel:'配音语音模型',voiceModelHelp:'用于同步模式的 Whisper 引擎。Flash TTS 精确朗读文本(默认);Live 声音最自然;Flash-Lite 最快且最省配额。',
-    subtitleMode:'显示方式',modeScroll:'滚动多行',modeSentence:'逐句显示',subtitleModeHelp:'滚动模式会保留最近几行;逐句模式会等当前句子停留足够时间后再显示下一句。',subtitleLines:'显示行数',subtitleHold:'每行停留时间',subtitleHoldHelp:'每行在最后一次更新后停留的时间。数值越大,阅读时间越充裕。',rememberKey:'在此设备上记住密钥',rememberKeyHelp:'保存在此浏览器配置文件中，不会同步。此存储未加密；共用设备请勿开启。',keyRemembered:'Gemini 密钥已保存在此设备上。',groqKeyRemembered:'Groq 密钥已保存在此设备上。',rememberEnabled:'已开启在此设备上记住密钥。',rememberDisabled:'已删除设备上的副本；密钥仅保留至本次会话结束。',keyStorageFailed:'无法保存或删除密钥，请重试。',
-    settingsTitle:'扩展设置',saved:'更改会自动保存',heading:'量身定制属于你的翻译体验。',intro:'音频、字幕、录制和同步播放器集中在一个清爽、易读的界面里;弹出页只负责快速启动。',
-    navConnection:'连接',navOutput:'输出',navCaptions:'字幕',navSync:'同步',navPrivacy:'隐私',connection:'连接到 Gemini',connectionHelp:'默认仅保留当前浏览器会话的密钥。也可选择在此设备上记住密钥。',saveKey:'保存',clearKey:'清除 Gemini 密钥',keyReady:'密钥已为本会话就绪。',keyMissing:'尚未配置密钥。',keySaved:'密钥已保存。',keyCleared:'已从当前会话和此设备删除密钥。',invalidKey:'密钥无效。',
-    output:'输出',outputHelp:'四个声道相互独立——可任意组合。',pageOutput:'页面内播放',pageOutputHelp:'这些控件仅影响快速的"在本页"模式。',syncOutput:'同步播放与导出',syncOutputHelp:'与页面内播放相互独立;此混音方案也会用于导出视频。',originalAudio:'原始音频',originalAudioHelp:'页面或视频的真实声音',dubbedAudio:'配音',dubbedAudioHelp:'Gemini 翻译后的语音',sourceSubtitles:'原文字幕',sourceSubtitlesHelp:'原话文本',translatedSubtitles:'译文字幕',translatedSubtitlesHelp:'目标语言文本',originalVolume:'原始音量',dubVolume:'配音音量',autoDuck:'智能压低原声',autoDuckHelp:'配音播放时自动降低原声音量。',recording:'保存四路输出',recordingHelp:'两个 WAV 和两个 SRT 文件保存到下载目录;默认关闭。',downloadsDenied:'未授予下载权限时,输出保存将保持关闭。',
-    captions:'字幕',captionsHelp:'字幕行的显示方式;外观在扩展弹窗中控制。',captionsStyleNote:'字幕样式——预设、大小、颜色、背景和位置——都在扩展弹窗(popup)里。点击扩展图标即可在那里控制一切。',navAbout:'关于',about:'关于',aboutHelp:'Lingo 是一个个人分支版本,字幕干净且可完全自定义样式。',position:'初始位置',bottomCenter:'下方居中',bottomLeft:'左下',bottomRight:'右下',topCenter:'上方居中',fontSize:'文字大小',width:'卡片宽度',opacity:'背景不透明度',
-    syncPlayer:'同步录制器与播放器',syncBadge:'Recommended · 1 min',syncHelp:'标签页会持续录制,领先于播放,以保证跳转和配音稳定。',buffer:'录制提前量',bufferHelp:'录制会领先播放 2 分钟，让字幕在最准确的时刻出现——要的不是快，而是完美。提前量越大同步越稳，只是开始时等待稍久。',faster:'启动更快',steadier:'同步更稳',timingEngine:'配音引擎',geminiTiming:'Gemini 3.5 Live · 更快',whisperTiming:'Whisper + LLM + Gemini 3.8 TTS · 更精准 ★ Recommended',timingEngineHelp:'所选 Gemini Live Translate 模型适用于两种播放模式。Whisper 仅用于同步模式：为语音添加时间戳并翻译，再使用所选配音语音模型。更换模型后，请停止并重新开始录制。在受限网络下,Chrome 还需让 api.groq.com 通过浏览器或系统代理访问。',voiceName:'精准模式嗓音',clearGroqKey:'清除 Groq 密钥',groqKeyReady:'Groq 密钥已为本会话就绪。',groqKeyMissing:'请添加 Groq 密钥以使用精准模式。',groqPermissionReady:'Chrome 访问 Groq 已启用。',groqPermissionMissing:'尚未授予 Chrome 访问 Groq 的权限。',grantGroqPermission:'允许访问 Groq',groqConsentTitle:'我允许将所选标签页的短音频片段直接发送到 Groq Whisper',groqConsentBody:'仅在精准模式下进行,用于转录语音并返回时间戳。随后文本会发送到 Google Gemini 进行翻译和配音。',
-    consentTipTitle:'必要的一步',consentTipBody:'首次翻译前,请在下方"隐私"中确认允许将所选标签页的音频发送到 Google Gemini。',consentTipAction:'查看授权 ↓',privacyTitle:'授权与隐私',privacyHelp:'Lingo 没有广告、分析或开发者运营的服务器。',consentTitle:'我允许将所选标签页的音频发送到 Google Gemini',consentBody:'只有在你按下"开始"后才会处理。四路输出保存默认关闭;同步播放会在本地录制标签页,以支持跳转和 WebM 导出。',privacyPolicy:'隐私政策 ↗',helpPage:'完整指南 ↗',projectPage:'项目页面 ↗',reset:'恢复默认设置',resetDone:'已恢复默认设置。',groqPermissionDenied:'Whisper 计时需要连接 Groq 的权限。'
+    keyRemembered: 'The Gemini key is saved on this device.',
+    groqKeyRemembered: 'The Groq key is saved on this device.',
+    keyReady: 'The Gemini key is ready for this session.',
+    keyMissing: 'No Gemini key configured yet.',
+    groqKeyReady: 'The Groq key is ready for this session.',
+    groqKeyMissing: 'Optional — add a Groq key for third-party audio download & Orpheus voices.',
+    keySaved: 'Key saved.',
+    keyCleared: 'Key removed from this session and device.',
+    invalidKey: 'The key format is invalid.',
+    rememberEnabled: 'Remembering on this device is enabled.',
+    rememberDisabled: 'Device copy removed; key remains for this session only.',
+    keyStorageFailed: 'Could not save or remove the key. Please try again.',
+    downloadsDenied: 'Output saving stays off without Downloads access.',
+    resetDone: 'Default settings were restored.'
   }
 };
 
-function t(key){ return copy[settings.locale]?.[key] || copy.en[key] || key; }
+function t(key) { return copy.en[key] || key; }
 
-function translate(){
-  document.documentElement.lang=settings.locale;
-  document.documentElement.dir=settings.locale==='fa'?'rtl':'ltr';
-  document.querySelectorAll('[data-i18n]').forEach((node)=>{node.textContent=t(node.dataset.i18n);});
-  $('#localeToggle').value=settings.locale;
-  $('#helpPageLink').href=`https://github.com/msmahdinejad/avorythm/blob/main/docs/HELP${settings.locale==='fa'?'.fa':settings.locale==='zh-Hans'?'.zh-CN':''}.md`;
+function setFill(el) {
+  if (!el || el.type !== 'range') return;
+  const min = Number(el.min) || 0;
+  const max = Number(el.max) || 100;
+  const pct = max > min ? ((Number(el.value) - min) / (max - min)) * 100 : 0;
+  el.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct))}%`);
 }
 
-function notice(message, success=false){
-  const box=$('#notice'); box.textContent=message; box.hidden=!message; box.classList.toggle('success',success);
-  if(message) setTimeout(()=>{if(box.textContent===message) box.hidden=true;},3500);
+function populateVoiceSelect() {
+  const sel = $('#syncVoiceName');
+  if (!sel) return;
+  const groups = VOICE_CATALOG.map((grp) => {
+    const og = document.createElement('optgroup');
+    og.label = grp.group;
+    for (const v of grp.voices) {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = v.label;
+      og.appendChild(opt);
+    }
+    return og;
+  });
+  sel.replaceChildren(...groups);
 }
 
-function renderKey(){
-  $('#keyStatus').textContent=t(keySet?(rememberedKeys.gemini?'keyRemembered':'keyReady'):'keyMissing');
-  $('#clearKeyButton').hidden=!keySet;
-  $('#groqKeyStatus').textContent=t(groqKeySet?(rememberedKeys.groq?'groqKeyRemembered':'groqKeyReady'):'groqKeyMissing');
-  $('#rememberGeminiKey').checked=rememberedKeys.gemini;
-  $('#rememberGroqKey').checked=rememberedKeys.groq;
-  $('#groqPermissionStatus').textContent=t(groqPermissionGranted?'groqPermissionReady':'groqPermissionMissing');
-  $('#grantGroqPermissionButton').hidden=groqPermissionGranted;
-  $('#clearGroqKeyButton').hidden=!groqKeySet;
+function notice(message, success = false) {
+  const box = $('#notice');
+  if (!box) return;
+  clearTimeout(noticeTimer);
+  box.textContent = message;
+  box.hidden = !message;
+  box.classList.toggle('success', success);
+  if (message) {
+    noticeTimer = setTimeout(() => {
+      if (box.textContent === message) box.hidden = true;
+    }, 3500);
+  }
 }
 
-function renderMix(prefix, mix){
-  for(const field of MIX_TOGGLES) $(`#${mixControlId(prefix,field)}`).checked=Boolean(mix[field]);
-  for(const field of MIX_VOLUMES) $(`#${mixControlId(prefix,field)}`).value=mix[field];
-  $(`#${mixControlId(prefix,'originalVolume')}Value`).textContent=`${Math.round(mix.originalVolume*100)}%`;
-  $(`#${mixControlId(prefix,'dubVolume')}Value`).textContent=`${Math.round(mix.dubVolume*100)}%`;
-  $(`#${mixControlId(prefix,'originalVolume')}`).disabled=!mix.originalAudioEnabled;
-  $(`#${mixControlId(prefix,'dubVolume')}`).disabled=!mix.dubAudioEnabled;
-  $(`#${mixControlId(prefix,'autoDuck')}`).disabled=!mix.originalAudioEnabled||!mix.dubAudioEnabled;
+function renderKey() {
+  $('#keyStatus').textContent = t(keySet ? (rememberedKeys.gemini ? 'keyRemembered' : 'keyReady') : 'keyMissing');
+  $('#clearKeyButton').hidden = !keySet;
+  $('#groqKeyStatus').textContent = t(groqKeySet ? (rememberedKeys.groq ? 'groqKeyRemembered' : 'groqKeyReady') : 'groqKeyMissing');
+  $('#rememberGeminiKey').checked = rememberedKeys.gemini;
+  $('#rememberGroqKey').checked = rememberedKeys.groq;
+  $('#clearGroqKeyButton').hidden = !groqKeySet;
+
+  const accessEl = $('#siteAccessStatus');
+  const openBtn = $('#openExtPermissionsButton');
+  if (accessEl && openBtn) {
+    const allOk = siteAccessGranted && groqPermissionGranted;
+    if (allOk) {
+      accessEl.textContent = 'Site & Groq access: Active';
+    } else if (!groqPermissionGranted && siteAccessGranted) {
+      accessEl.textContent = 'Groq access: Restricted in Brave settings';
+    } else if (!siteAccessGranted && groqPermissionGranted) {
+      accessEl.textContent = 'Site access: Restricted in Brave settings';
+    } else {
+      accessEl.textContent = 'Site & Groq access: Restricted in Brave settings';
+    }
+    openBtn.hidden = allOk;
+  }
 }
 
-function readMix(prefix){
+function renderMix(prefix, mix) {
+  for (const field of MIX_TOGGLES) $(`#${mixControlId(prefix, field)}`).checked = Boolean(mix[field]);
+  for (const field of MIX_VOLUMES) {
+    const el = $(`#${mixControlId(prefix, field)}`);
+    el.value = mix[field];
+    setFill(el);
+  }
+  $(`#${mixControlId(prefix, 'originalVolume')}Value`).textContent = `${Math.round(mix.originalVolume * 100)}%`;
+  $(`#${mixControlId(prefix, 'dubVolume')}Value`).textContent = `${Math.round(mix.dubVolume * 100)}%`;
+  $(`#${mixControlId(prefix, 'originalVolume')}`).disabled = !mix.originalAudioEnabled;
+  $(`#${mixControlId(prefix, 'dubVolume')}`).disabled = !mix.dubAudioEnabled;
+  $(`#${mixControlId(prefix, 'autoDuck')}`).disabled = !mix.originalAudioEnabled || !mix.dubAudioEnabled;
+}
+
+function readMix(prefix) {
   return {
-    ...Object.fromEntries(MIX_TOGGLES.map((field)=>[field,$(`#${mixControlId(prefix,field)}`).checked])),
-    ...Object.fromEntries(MIX_VOLUMES.map((field)=>[field,Number($(`#${mixControlId(prefix,field)}`).value)]))
+    ...Object.fromEntries(MIX_TOGGLES.map((field) => [field, $(`#${mixControlId(prefix, field)}`).checked])),
+    ...Object.fromEntries(MIX_VOLUMES.map((field) => [field, Number($(`#${mixControlId(prefix, field)}`).value)]))
   };
 }
 
-function formatBuffer(seconds){
-  const total=Math.round(Number(seconds)||60);
-  if(total<60) return `${total}s`;
-  const m=Math.floor(total/60), r=total%60;
-  return r?`${m}m ${r}s (${total}s)`:`${m}m (${total}s)`;
+function render() {
+  document.documentElement.lang = 'en';
+  document.documentElement.dir = 'ltr';
+  renderKey();
+  renderMix('page', outputMix(settings));
+  $('#recording').checked = Boolean(settings.recording);
+  $('#dataConsent').checked = settings.consentVersion === CONSENT_VERSION;
+  $('#groqAudioConsent').checked = settings.groqAudioConsentVersion === GROQ_AUDIO_CONSENT_VERSION;
+  $('#subtitleLines').value = settings.subtitleLines;
+  $('#subtitleHoldSeconds').value = settings.subtitleHoldSeconds;
+  setFill($('#subtitleLines'));
+  setFill($('#subtitleHoldSeconds'));
+  $('#subtitleMode').value = settings.subtitleMode;
+  $('#subtitleLinesValue').textContent = String(settings.subtitleLines);
+  $('#subtitleHoldSecondsValue').textContent = `${settings.subtitleHoldSeconds}s`;
+  $('#syncVoiceName').value = settings.syncVoiceName;
+  $('#syncVoiceModel').value = settings.syncVoiceModel;
+  $('#autoSync').checked = settings.captionStyle?.autoSync !== false;
+  $('#exactPrepEnabled').checked = settings.exactPrepEnabled !== false;
+  if ($('#sourceSelectionMode')) $('#sourceSelectionMode').value = settings.sourceSelectionMode || 'smart-auto';
+  if ($('#audioProcessingEnabled')) $('#audioProcessingEnabled').checked = settings.audioProcessingEnabled !== false;
+  $('#consentTip').hidden = settings.consentVersion === CONSENT_VERSION;
 }
 
-function render(){
-  translate(); renderKey();
-  renderMix('page',outputMix(settings,'low-latency'));
-  renderMix('sync',outputMix(settings,'synchronized'));
-  $('#recording').checked=Boolean(settings.recording);
-  $('#dataConsent').checked=settings.consentVersion===CONSENT_VERSION;
-  $('#groqAudioConsent').checked=settings.groqAudioConsentVersion===GROQ_AUDIO_CONSENT_VERSION;
-  for(const id of ['subtitleLines','subtitleHoldSeconds','syncBufferSeconds']) $(`#${id}`).value=settings[id];
-  $('#subtitleMode').value=settings.subtitleMode;
-  $('#subtitleLinesValue').textContent=String(settings.subtitleLines);
-  $('#subtitleHoldSecondsValue').textContent=`${settings.subtitleHoldSeconds}s`;
-  $('#syncCaptionEngine').value=settings.syncCaptionEngine;
-  $('#syncVoiceName').value=settings.syncVoiceName;
-  $('#syncVoiceModel').value=settings.syncVoiceModel;
-  $('#syncBufferValue').textContent=formatBuffer(settings.syncBufferSeconds);
-  document.querySelectorAll('#bufferChips .buffer-chip').forEach((chip)=>{
-    const on=Number(chip.dataset.buffer)===Number(settings.syncBufferSeconds);
-    chip.setAttribute('aria-pressed',String(on));
-    chip.style.borderColor=on?'rgba(141,122,255,.85)':'var(--line)';
-    chip.style.background=on?'linear-gradient(135deg,rgba(141,122,255,.32),rgba(80,221,215,.12))':'rgba(7,10,18,.6)';
-    chip.style.color=on?'#fff':'#cbd2dd';
-    chip.style.fontWeight=on?'700':'400';
-  });
-  $('#syncAutoCheck').checked=settings.syncAutoCheck!==false;
-  $('#consentTip').hidden=settings.consentVersion===CONSENT_VERSION;
-  const groqReady=groqKeySet&&groqPermissionGranted&&settings.groqAudioConsentVersion===GROQ_AUDIO_CONSENT_VERSION;
-  $('#groqConnection').classList.toggle('required',settings.syncCaptionEngine==='whisper'&&!groqReady);
-}
-
-async function persist(live=true){
-  // Caption style is edited live from the popup/overlay, not here; adopt the
-  // freshest stored copy so this page never overwrites a newer style patch.
-  const stored=await chrome.storage.local.get('settings');
-  if(stored.settings?.captionStyle) settings.captionStyle=stored.settings.captionStyle;
-  if(stored.settings?.captionPreset!==undefined) settings.captionPreset=stored.settings.captionPreset;
-  settings=normalizeSettings(settings);
-  await chrome.storage.local.set({settings});
-  if(live){
-    const state=await chrome.runtime.sendMessage({type:'state'});
-    if(state?.state?.active) await chrome.runtime.sendMessage({type:'audio',config:settings});
+async function persist(live = true) {
+  const stored = await chrome.storage.local.get('settings');
+  const nextAutoSync = $('#autoSync').checked;
+  if (stored.settings?.captionStyle) {
+    settings.captionStyle = {...stored.settings.captionStyle, autoSync: nextAutoSync};
+  } else {
+    settings.captionStyle = {...settings.captionStyle, autoSync: nextAutoSync};
   }
+  if (stored.settings?.captionPreset !== undefined) settings.captionPreset = stored.settings.captionPreset;
+  settings = normalizeSettings(settings);
+  await chrome.storage.local.set({settings});
+  if (live) {
+    const state = await chrome.runtime.sendMessage({type: 'state'}).catch(() => null);
+    if (state?.state?.active) await chrome.runtime.sendMessage({type: 'audio', config: settings}).catch(() => {});
+  }
+  clearTimeout(saveTimer);
   $('#saveState').classList.add('changed');
-  setTimeout(()=>$('#saveState').classList.remove('changed'),700);
+  saveTimer = setTimeout(() => $('#saveState').classList.remove('changed'), 700);
   render();
 }
 
-function readControls(){
-  settings=updateOutputMix(settings,'low-latency',readMix('page'));
-  settings=updateOutputMix(settings,'synchronized',readMix('sync'));
-  settings.recording=$('#recording').checked;
-  for(const id of ['subtitleLines','subtitleHoldSeconds','syncBufferSeconds']) settings[id]=Number($(`#${id}`).value);
-  settings.subtitleMode=$('#subtitleMode').value;
-  settings.syncCaptionEngine=$('#syncCaptionEngine').value;
-  settings.syncVoiceName=$('#syncVoiceName').value;
-  settings.syncVoiceModel=$('#syncVoiceModel').value;
-  settings.syncAutoCheck=$('#syncAutoCheck').checked;
-  settings.consentVersion=$('#dataConsent').checked?CONSENT_VERSION:0;
-  settings.groqAudioConsentVersion=$('#groqAudioConsent').checked?GROQ_AUDIO_CONSENT_VERSION:0;
-  settings=normalizeSettings(settings);
+function readControls() {
+  settings = updateOutputMix(settings, readMix('page'));
+  settings.recording = $('#recording').checked;
+  settings.subtitleLines = Number($('#subtitleLines').value);
+  settings.subtitleHoldSeconds = Number($('#subtitleHoldSeconds').value);
+  settings.subtitleMode = $('#subtitleMode').value;
+  settings.syncVoiceName = $('#syncVoiceName').value;
+  settings.syncVoiceModel = $('#syncVoiceModel').value;
+  settings.exactPrepEnabled = $('#exactPrepEnabled').checked;
+  if ($('#sourceSelectionMode')) settings.sourceSelectionMode = $('#sourceSelectionMode').value || 'smart-auto';
+  if ($('#audioProcessingEnabled')) settings.audioProcessingEnabled = $('#audioProcessingEnabled').checked;
+  settings.captionStyle = {...settings.captionStyle, autoSync: $('#autoSync').checked};
+  settings.consentVersion = $('#dataConsent').checked ? CONSENT_VERSION : 0;
+  settings.groqAudioConsentVersion = $('#groqAudioConsent').checked ? GROQ_AUDIO_CONSENT_VERSION : 0;
+  settings = normalizeSettings(settings);
 }
 
-function applyKeyStatus(data){
-  keySet=Boolean(data.api_key_set);
-  groqKeySet=Boolean(data.groq_api_key_set);
-  rememberedKeys={gemini:data.remember_gemini_key===true||!keySet,groq:data.remember_groq_key===true||!groqKeySet}; // default ticked until a key exists
+function applyKeyStatus(data) {
+  keySet = Boolean(data.api_key_set);
+  groqKeySet = Boolean(data.groq_api_key_set);
+  rememberedKeys = {
+    gemini: data.remember_gemini_key === true || !keySet,
+    groq: data.remember_groq_key === true || !groqKeySet
+  };
   renderKey();
 }
 
-async function updateCredential(message, success){
-  const controls=['saveKeyButton','saveGroqKeyButton','clearKeyButton','clearGroqKeyButton','rememberGeminiKey','rememberGroqKey','resetButton'];
-  for(const id of controls) $(`#${id}`).disabled=true;
-  try{
-    const response=await chrome.runtime.sendMessage(message);
-    if(!response?.ok) throw new Error(response?.error||'key_storage_failed');
+async function updateCredential(message, success) {
+  const controls = ['saveKeyButton', 'saveGroqKeyButton', 'clearKeyButton', 'clearGroqKeyButton', 'rememberGeminiKey', 'rememberGroqKey', 'resetButton'];
+  for (const id of controls) $(`#${id}`).disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage(message);
+    if (!response?.ok) throw new Error(response?.error || 'key_storage_failed');
     applyKeyStatus(response.data);
-    notice(t(success),true);
+    notice(t(success), true);
     return true;
-  }catch(error){
-    notice(t(error.message==='api_key_invalid'?'invalidKey':'keyStorageFailed'));
+  } catch (error) {
+    notice(t(error.message === 'api_key_invalid' ? 'invalidKey' : 'keyStorageFailed'));
     renderKey();
     return false;
-  }finally{
-    for(const id of controls) $(`#${id}`).disabled=false;
+  } finally {
+    for (const id of controls) $(`#${id}`).disabled = false;
   }
 }
 
-for(const [provider,id] of [['gemini','rememberGeminiKey'],['groq','rememberGroqKey']]){
-  const checkbox=$(`#${id}`);
-  checkbox.addEventListener('change',async()=>{
-    const remember=checkbox.checked;
-    checkbox.disabled=true;
-    await updateCredential({type:'set-key-persistence',provider,remember},remember?'rememberEnabled':'rememberDisabled');
-    checkbox.disabled=false;
+for (const [provider, id] of [['gemini', 'rememberGeminiKey'], ['groq', 'rememberGroqKey']]) {
+  const checkbox = $(`#${id}`);
+  checkbox.addEventListener('change', async () => {
+    const remember = checkbox.checked;
+    checkbox.disabled = true;
+    await updateCredential({type: 'set-key-persistence', provider, remember}, remember ? 'rememberEnabled' : 'rememberDisabled');
+    checkbox.disabled = false;
   });
 }
 
-$('#localeToggle').addEventListener('change',async()=>{settings.locale=$('#localeToggle').value;await persist(false);});
-$('#saveKeyButton').addEventListener('click',async()=>{
-  if(await updateCredential({type:'set-key',apiKey:$('#apiKey').value.trim(),remember:$('#rememberGeminiKey').checked},'keySaved')) $('#apiKey').value='';
-});
-$('#clearKeyButton').addEventListener('click',()=>updateCredential({type:'clear-key'},'keyCleared'));
-async function requestGroqPermission(){
-  groqPermissionGranted=await chrome.permissions.request({origins:['https://api.groq.com/*']});
-  if(!groqPermissionGranted) notice(t('groqPermissionDenied'));
-  render();
-  return groqPermissionGranted;
-}
-$('#grantGroqPermissionButton').addEventListener('click',requestGroqPermission);
-$('#quickSetupButton').addEventListener('click',async()=>{
-  settings={...settings,playbackMode:'synchronized',syncCaptionEngine:'whisper',
-    syncBufferSeconds:Math.max(60,Number(settings.syncBufferSeconds)||60),
-    syncVoiceModel:'gemini-3.8-flash-tts',
-    consentVersion:CONSENT_VERSION,groqAudioConsentVersion:GROQ_AUDIO_CONSENT_VERSION,captionStyle:{...settings.captionStyle,delayMs:-750}};
-  settings=updateOutputMix(settings,'synchronized',{sourceSubtitlesEnabled:false,translatedSubtitlesEnabled:true});
-  // targetLanguage untouched: last chosen output language stays.
-  $('#dataConsent').checked=true; $('#groqAudioConsent').checked=true;
-  $('#rememberGeminiKey').checked=true; $('#rememberGroqKey').checked=true;
-  await persist(false);
-  for(const provider of ['gemini','groq']){
-    try{ await updateCredential({type:'set-key-persistence',provider,remember:true},'rememberEnabled'); }catch{ /* no key yet */ }
+$('#saveKeyButton').addEventListener('click', async () => {
+  if (await updateCredential({type: 'set-key', apiKey: $('#apiKey').value.trim(), remember: $('#rememberGeminiKey').checked}, 'keySaved')) {
+    $('#apiKey').value = '';
   }
-  if(!groqPermissionGranted) await requestGroqPermission();
-  render();
-  const left=[];
-  if(!keySet) left.push('Gemini API key');
-  if(!groqKeySet) left.push('Groq API key');
-  if(!groqPermissionGranted) left.push('Groq permission');
-  $('#quickSetupStatus').textContent=left.length
-    ? `Quick setup done ✓ Still needed: ${left.join(', ')}.`
-    : '✓ All set — press Start in the popup.';
-  notice('Quick setup done ✓',true);
 });
-$('#saveGroqKeyButton').addEventListener('click',async()=>{
-  if(!groqPermissionGranted&&!await requestGroqPermission()) return;
-  if(await updateCredential({type:'set-groq-key',apiKey:$('#groqApiKey').value.trim(),remember:$('#rememberGroqKey').checked},'keySaved')) $('#groqApiKey').value='';
-});
-$('#clearGroqKeyButton').addEventListener('click',async()=>{
-  if(!await updateCredential({type:'clear-groq-key'},'keyCleared')) return;
-  await chrome.permissions.remove({origins:['https://api.groq.com/*']});
-  groqPermissionGranted=false;render();
-});
-document.querySelectorAll('input,select').forEach((element)=>{
-  if(['apiKey','groqApiKey','rememberGeminiKey','rememberGroqKey'].includes(element.id)) return;
-  const event=element.type==='range'?'input':'change';
-  element.addEventListener(event,async()=>{
-    if(element.id==='recording'&&element.checked){
-      const granted=await chrome.permissions.request({permissions:['downloads']});
-      if(!granted){element.checked=false;notice(t('downloadsDenied'));}
+$('#clearKeyButton').addEventListener('click', () => updateCredential({type: 'clear-key'}, 'keyCleared'));
+
+$('#saveGroqKeyButton').addEventListener('click', async () => {
+  if (await updateCredential({type: 'set-groq-key', apiKey: $('#groqApiKey').value.trim(), remember: $('#rememberGroqKey').checked}, 'keySaved')) {
+    $('#groqApiKey').value = '';
+    if (settings.groqAudioConsentVersion !== GROQ_AUDIO_CONSENT_VERSION) {
+      settings.groqAudioConsentVersion = GROQ_AUDIO_CONSENT_VERSION;
+      $('#groqAudioConsent').checked = true;
+      await persist(false);
     }
-    readControls(); await persist();
-  });
+  }
 });
-document.querySelectorAll('#bufferChips .buffer-chip').forEach((chip)=>{
-  chip.addEventListener('click',async()=>{
-    settings.syncBufferSeconds=Number(chip.dataset.buffer);
-    $('#syncBufferSeconds').value=settings.syncBufferSeconds;
+$('#clearGroqKeyButton').addEventListener('click', () => updateCredential({type: 'clear-groq-key'}, 'keyCleared'));
+
+$('#openExtPermissionsButton')?.addEventListener('click', () => {
+  if (!chrome.runtime?.id) return;
+  void chrome.tabs.create({url: `chrome://extensions/?id=${chrome.runtime.id}`});
+});
+
+function syncVoicePair(changedId) {
+  const modelEl = $('#syncVoiceModel');
+  const nameEl = $('#syncVoiceName');
+  if (!modelEl || !nameEl) return;
+  if (changedId === 'syncVoiceName') {
+    const isOrph = ORPHEUS_SET.has(String(nameEl.value || '').toLowerCase());
+    if (isOrph) {
+      modelEl.value = GROQ_VOICE_MODEL;
+    } else if (modelEl.value === GROQ_VOICE_MODEL) {
+      modelEl.value = 'gemini-3.8-flash-tts';
+    }
+  } else if (changedId === 'syncVoiceModel') {
+    const isOrphModel = modelEl.value === GROQ_VOICE_MODEL;
+    const isOrphVoice = ORPHEUS_SET.has(String(nameEl.value || '').toLowerCase());
+    if (isOrphModel && !isOrphVoice) {
+      nameEl.value = GEMINI_TO_ORPHEUS_VOICE[nameEl.value] || 'hannah';
+    } else if (!isOrphModel && isOrphVoice) {
+      nameEl.value = ORPHEUS_TO_GEMINI_VOICE[String(nameEl.value || '').toLowerCase()] || 'Sulafat';
+    }
+  }
+}
+
+document.querySelectorAll('input,select').forEach((element) => {
+  if (['apiKey', 'groqApiKey', 'rememberGeminiKey', 'rememberGroqKey', 'nativeInstallCmd'].includes(element.id)) return;
+  if (element.type === 'range') {
+    element.addEventListener('input', () => {
+      setFill(element);
+      readControls();
+      renderMix('page', outputMix(settings));
+      $('#subtitleLinesValue').textContent = String(settings.subtitleLines);
+      $('#subtitleHoldSecondsValue').textContent = `${settings.subtitleHoldSeconds}s`;
+      clearTimeout(rangePersistTimer);
+      rangePersistTimer = setTimeout(() => { void persist(); }, 80);
+    });
+    return;
+  }
+  element.addEventListener('change', async () => {
+    if (element.id === 'syncVoiceName' || element.id === 'syncVoiceModel') {
+      syncVoicePair(element.id);
+    }
+    readControls();
+    if (element.id === 'audioProcessingEnabled') {
+      await chrome.runtime.sendMessage({type: 'set-audio-processing', enabled: settings.audioProcessingEnabled !== false}).catch(() => {});
+    }
     await persist();
   });
 });
-$('#resetButton').addEventListener('click',async()=>{
-  for(const provider of ['gemini','groq']){
-    if(!await updateCredential({type:'set-key-persistence',provider,remember:false},'rememberDisabled')) return;
-  }
-  const {locale,targetLanguage,consentVersion,groqAudioConsentVersion}=settings;
-  settings=normalizeSettings({...DEFAULT_SETTINGS,locale,targetLanguage,consentVersion,groqAudioConsentVersion});
-  await persist(); notice(t('resetDone'),true);
+
+$('#resetButton').addEventListener('click', async () => {
+  const {targetLanguage, consentVersion, groqAudioConsentVersion} = settings;
+  settings = normalizeSettings({...DEFAULT_SETTINGS, targetLanguage, consentVersion, groqAudioConsentVersion});
+  await persist();
+  notice(t('resetDone'), true);
 });
 
-(async()=>{
-  const [stored,response]=await Promise.all([chrome.storage.local.get('settings'),chrome.runtime.sendMessage({type:'bootstrap'})]);
-  if(!response?.ok) throw new Error(response?.error||'bootstrap_failed');
-  settings=normalizeSettings(stored.settings);
+async function refreshNativeHelper() {
+  const cmdInput = $('#nativeInstallCmd');
+  if (cmdInput && chrome.runtime?.id) {
+    cmdInput.value = `./native-host/install-mac.sh ${chrome.runtime.id}`;
+  }
+  const statusEl = $('#nativeStatus');
+  const grantBtn = $('#grantNativeButton');
+  if (!statusEl) return;
+  const granted = await chrome.permissions?.contains?.({permissions: ['nativeMessaging']}).catch(() => false);
+  if (grantBtn) grantBtn.hidden = Boolean(granted);
+  if (!granted) {
+    statusEl.textContent = 'Optional permission disabled — browser-native methods run first automatically.';
+    return;
+  }
+  const probe = await chrome.runtime.sendMessage({target: 'background', type: 'native-ytdlp-test'}).catch(() => null);
+  if (probe?.ok) {
+    statusEl.textContent = `Helper active · yt-dlp: ${probe.ytdlp ? 'found' : 'missing'} · ffmpeg: ${probe.ffmpeg ? 'found' : 'missing'}`;
+  } else {
+    statusEl.textContent = `Permission enabled — run the install command below to register the local host (${probe?.error || 'not installed yet'}).`;
+  }
+}
+
+$('#grantNativeButton')?.addEventListener('click', async () => {
+  const ok = await chrome.permissions?.request?.({permissions: ['nativeMessaging']}).catch(() => false);
+  if (!ok) notice('Native messaging permission was not granted.');
+  await refreshNativeHelper();
+});
+
+let optionsSampleAudio = null;
+let optionsSampleUrl = '';
+const stopOptionsSample = () => {
+  if (optionsSampleAudio) {
+    try { optionsSampleAudio.pause(); optionsSampleAudio.removeAttribute('src'); optionsSampleAudio.load(); } catch {}
+    optionsSampleAudio = null;
+  }
+  if (optionsSampleUrl) {
+    try { URL.revokeObjectURL(optionsSampleUrl); } catch {}
+    optionsSampleUrl = '';
+  }
+};
+
+function setPreviewBtnState(playing, label) {
+  const btn = $('#previewVoiceButton');
+  const playIcon = $('#previewPlayIcon');
+  const stopIcon = $('#previewStopIcon');
+  const textEl = $('#previewVoiceText');
+  if (!btn) return;
+  btn.dataset.playing = playing ? '1' : '';
+  btn.setAttribute('aria-pressed', String(Boolean(playing)));
+  btn.setAttribute('aria-label', playing ? 'Stop voice sample' : 'Play voice sample');
+  if (playIcon) playIcon.hidden = playing;
+  if (stopIcon) stopIcon.hidden = !playing;
+  if (textEl) textEl.textContent = label;
+}
+
+$('#previewVoiceButton')?.addEventListener('click', async () => {
+  const btn = $('#previewVoiceButton');
+  if (btn.dataset.playing === '1') {
+    stopOptionsSample();
+    setPreviewBtnState(false, 'Play sample');
+    return;
+  }
+  const voiceModel = $('#syncVoiceModel')?.value || 'gemini-3.8-flash-tts';
+  const voiceName = $('#syncVoiceName')?.value || 'Sulafat';
+  const cacheKey = voiceSampleCacheKey(voiceModel, voiceName);
+  btn.disabled = true;
+  setPreviewBtnState(false, 'Generating…');
+  try {
+    stopOptionsSample();
+    let sample = await getCachedVoiceSample(cacheKey);
+    if (!sample?.pcmBase64) {
+      const res = await chrome.runtime.sendMessage({type: 'preview-voice', voiceModel, voiceName});
+      if (!res?.ok || !res.pcmBase64) throw new Error(res?.error || 'voice_preview_failed');
+      sample = {key: cacheKey, pcmBase64: res.pcmBase64, sampleRate: res.sampleRate || 24000, savedAt: Date.now()};
+      void putCachedVoiceSample(sample);
+    }
+    optionsSampleUrl = pcmBase64ToWavUrl(sample.pcmBase64, sample.sampleRate || 24000);
+    const audio = new Audio(optionsSampleUrl);
+    optionsSampleAudio = audio;
+    btn.disabled = false;
+    setPreviewBtnState(true, 'Stop sample');
+    await new Promise((resolve, reject) => {
+      audio.addEventListener('ended', resolve, {once: true});
+      audio.addEventListener('pause', resolve, {once: true});
+      audio.addEventListener('error', () => reject(new Error('audio_playback_failed')), {once: true});
+      audio.play().catch(reject);
+    });
+    stopOptionsSample();
+    setPreviewBtnState(false, 'Play sample');
+  } catch (err) {
+    stopOptionsSample();
+    setPreviewBtnState(false, 'Unavailable');
+    notice(`Voice preview failed: ${err?.message || 'check API key'}`);
+    setTimeout(() => { btn.disabled = false; setPreviewBtnState(false, 'Play sample'); }, 1800);
+  }
+});
+
+$('#testNativeButton')?.addEventListener('click', () => void refreshNativeHelper());
+$('#copyNativeCmdButton')?.addEventListener('click', async () => {
+  const cmd = $('#nativeInstallCmd')?.value || '';
+  try {
+    await navigator.clipboard.writeText(cmd);
+    notice('Install command copied.', true);
+  } catch { notice('Copy failed.'); }
+});
+
+function setupSectionNavObserver() {
+  const links = [...document.querySelectorAll('.section-nav a[href^="#"]')];
+  if (!links.length) return;
+  const map = new Map();
+  for (const a of links) {
+    const id = a.getAttribute('href').slice(1);
+    const sec = document.getElementById(id);
+    if (sec) map.set(sec, a);
+  }
+  if (!map.size) return;
+  const setActive = (activeLink) => {
+    for (const a of links) a.classList.toggle('is-active', a === activeLink);
+  };
+  setActive(links[0]);
+  if (typeof IntersectionObserver !== 'function') return;
+  const io = new IntersectionObserver((entries) => {
+    const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+    if (visible[0]) {
+      const link = map.get(visible[0].target);
+      if (link) setActive(link);
+    }
+  }, {rootMargin: '-18% 0px -65% 0px', threshold: 0.05});
+  for (const sec of map.keys()) io.observe(sec);
+}
+
+(async () => {
+  motionCtrl = initLiquidGlassMotion();
+  typoCtrl = initTypographyEngine();
+  silkCtrl = createSilkControls();
+  populateVoiceSelect();
+  setupSectionNavObserver();
+  const [stored, response, hasAllSites, hasGroq, stateRes] = await Promise.all([
+    chrome.storage.local.get('settings'),
+    chrome.runtime.sendMessage({type: 'bootstrap'}),
+    chrome.permissions?.contains?.({origins: ['<all_urls>']}).catch(() => true),
+    chrome.permissions?.contains?.({origins: ['https://api.groq.com/*']}).catch(() => true),
+    chrome.runtime.sendMessage({type: 'state'}).catch(() => null)
+  ]);
+  if (!response?.ok) throw new Error(response?.error || 'bootstrap_failed');
+  settings = normalizeSettings(stored.settings);
   applyKeyStatus(response.data);
-  groqPermissionGranted=Boolean(response.data.groq_permission_granted);
+  siteAccessGranted = Boolean(hasAllSites ?? true);
+  groqPermissionGranted = Boolean(hasGroq ?? response.data.groq_permission_granted);
+  document.querySelector('.brand-mark')?.classList.toggle('is-active', Boolean(stateRes?.state?.active));
   render();
-})().catch((error)=>notice(error.message));
+  void refreshNativeHelper();
+})().catch((error) => notice(error.message));
+
+window.addEventListener('pagehide', () => {
+  motionCtrl?.destroy();
+  typoCtrl?.destroy();
+  silkCtrl?.destroy();
+  if (rangePersistTimer) {
+    clearTimeout(rangePersistTimer);
+    rangePersistTimer = null;
+    void persist(false);
+  }
+});

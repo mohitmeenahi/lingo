@@ -149,6 +149,6 @@
   }
 
   CaptionTrack.segments = segments;
-  globalThis.AvorythmPlusCaptionTrack = CaptionTrack;
+  globalThis.LingoCaptionTrack = CaptionTrack;
   if (typeof module !== 'undefined' && module.exports) module.exports = CaptionTrack;
 })();

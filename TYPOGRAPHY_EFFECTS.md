@@ -1,0 +1,6 @@
+# Lingo — Typography Effects (`TYPOGRAPHY_EFFECTS.md`)
+
+- **Engine**: `typography-engine.mjs` (`Chromatic Flow`).
+- **Behavior**: Splits interactive labels and headings (`CHAR_FLOW_SELECTOR`) into static `display: inline` `.silk-char` spans without breaking kerning, ligatures, ellipsis truncation, or `aria-label` accessibility strings. Whole-block secondary copy (`WHOLE_TEXT_SELECTOR`) updates smoothly as unified blocks.
+- **Cursor-Responsive Blue Interpolation**: Computes per-glyph distance from the pointer inside a `42px` activation boundary (`exp(-d^2 / (2 * 24^2))`) and interpolates RGB color smoothly from the element's resting computed color toward `#4AB0FF` (`rgb(74, 176, 255)`) over dark glass or high-contrast `#B0E8FF` (`rgb(176, 232, 255)`) inside filled cobalt buttons.
+- **Stationary Restraint & Exclusions**: Zero `translate3d`, zero `scale`, zero `rotate`, zero bounce or shake; clears inline colors cleanly back to resting state when pointer leaves (`RELEASE_TC_MS = 108ms`). Excludes live caption overlays (`.studio-caption-box`, `.preset-mini-sample`, `.look-card-sample`), disabled items, error banners, danger buttons, and respects `(prefers-reduced-motion: reduce)` and `(hover: none)`.

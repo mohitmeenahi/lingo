@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CaptionFlow — How Precision Mode Works</title>
+  <link rel="stylesheet" href="obsidian.css">
+  <style>
+    body {
+      min-height: 100vh;
+      padding: 36px 20px 64px;
+    }
+    .guide-shell {
+      max-width: 920px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .guide-hero {
+      padding: 24px 26px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .hero-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex: 1;
+      min-width: 260px;
+    }
+    .hero-emblem {
+      width: 64px;
+      height: 52px;
+      position: relative;
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+    .srt-badge {
+      position: absolute;
+      right: -4px;
+      bottom: -2px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      background: var(--ob-primary);
+      border: 1px solid var(--ob-cyan);
+      box-shadow: 0 0 12px rgba(8, 96, 255, 0.55);
+      color: #ffffff;
+    }
+    .hero-left h1 {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 4px;
+    }
+    .hero-left p {
+      color: var(--ob-muted);
+      font-size: 13.5px;
+    }
+    .hero-badges {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .hero-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ob-text);
+      background: rgba(67, 229, 160, 0.12);
+      border: 1px solid rgba(67, 229, 160, 0.32);
+    }
+    .hero-cta {
+      padding: 0 18px;
+      height: 40px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .section-card {
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .section-card h2 {
+      font-size: 15.5px;
+      font-weight: 650;
+    }
+    .pipeline-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+    }
+    .pipe-step {
+      padding: 13px 12px;
+      border-radius: 12px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+    }
+    .pipe-step b {
+      font-size: 12.5px;
+    }
+    .pipe-step small {
+      font-size: 11px;
+      color: var(--ob-muted);
+    }
+    .example-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .example-pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ob-cyan);
+      background: rgba(87, 202, 255, 0.12);
+      border: 1px solid rgba(87, 202, 255, 0.35);
+    }
+    .ladder-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+    }
+    .ladder-box {
+      padding: 12px 14px;
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ladder-box.active {
+      border-color: rgba(105, 200, 255, 0.65);
+      box-shadow: 0 0 14px rgba(8, 96, 255, 0.25);
+    }
+    .ladder-box b {
+      font-size: 13px;
+      color: var(--ob-cyan);
+    }
+    .ladder-box span {
+      font-size: 11.5px;
+      color: var(--ob-muted);
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .info-card {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .info-card h3 {
+      font-size: 14.5px;
+      font-weight: 650;
+    }
+    .info-card p {
+      font-size: 12.5px;
+      color: var(--ob-muted);
+      line-height: 1.5;
+    }
+    .pipe-step,
+    .ladder-box,
+    .info-card,
+    .guide-hero,
+    .hero-cta,
+    .hero-chip,
+    .guide-hero h1,
+    .section-card h2,
+    .hero-emblem img {
+      transition:
+        transform 220ms var(--ease-spring, ease-out),
+        border-color 160ms var(--ease-out, ease-out),
+        background-color 160ms var(--ease-out, ease-out),
+        color 160ms var(--ease-out, ease-out);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .pipe-step:hover,
+      .ladder-box:hover,
+      .info-card:hover {
+        border-color: rgba(126, 200, 255, 0.56);
+        background-color: rgba(132, 168, 224, 0.1);
+      }
+      .pipe-step:hover b,
+      .ladder-box:hover b,
+      .info-card:hover h3,
+      .hero-chip:hover {
+        color: #ffffff;
+      }
+      .guide-hero h1:hover,
+      .section-card h2:hover {
+        color: var(--accent-text, #d7eeff);
+        transform: translate3d(1.5px, 0, 0);
+      }
+      .hero-cta:hover {
+        transform: translate3d(0, -1.5px, 0);
+      }
+      .hero-emblem:hover img {
+        transform: rotate(-8deg) scale(1.1);
+      }
+    }
+  </style>
+</head>
+<body class="ob-backdrop">
+  <div class="ambient-cursor-field" id="ambientCursorField" aria-hidden="true"></div>
+  <main class="guide-shell">
+    <header class="guide-hero ob-glass">
+      <div class="hero-left">
+        <div class="hero-emblem ob-glass-soft">
+          <img src="assets/logo.svg" alt="CaptionFlow logo" width="34" height="34">
+          <span class="srt-badge">SRT</span>
+        </div>
+        <div>
+          <h1>Precision Mode</h1>
+          <p>Downloads, verifies, aligns and saves subtitles in the background for enhanced accuracy and synchronization while live captions continue.</p>
+          <div class="hero-badges">
+            <span class="hero-chip">Audio-only extraction</span>
+            <span class="hero-chip">Seek-proof handoff</span>
+            <span class="hero-chip">1,000-track local cache</span>
+          </div>
+        </div>
+      </div>
+      <a class="hero-cta ob-primary" href="session.html">
+        <span>Open Live Session</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      </a>
+    </header>
+
+    <section class="section-card ob-glass">
+      <h2>Background Processing Pipeline</h2>
+      <div class="pipeline-row">
+        <div class="pipe-step ob-glass-soft">
+          <span class="ob-icon-badge"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg></span>
+          <b>1. Extract Audio</b>
+          <small>Races stream &amp; subtitle adapters; discards video bytes per segment</small>
+        </div>
+        <div class="pipe-step ob-glass-soft">
+          <span class="ob-icon-badge"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 10v4M7 7v10M11 4v16M15 8v8M19 6v12"/></svg></span>
+          <b>2. Transcribe</b>
+          <small>Groq Whisper builds exact speech word &amp; phrase timestamps</small>
+        </div>
+        <div class="pipe-step ob-glass-soft">
+          <span class="ob-icon-badge"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg></span>
+          <b>3. Translate</b>
+          <small>Gemini translates batches cleanly while preserving exact cue times</small>
+        </div>
+        <div class="pipe-step ob-glass-soft">
+          <span class="ob-icon-badge"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect width="18" height="14" x="3" y="5" rx="2.5"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg></span>
+          <b>4. Stitch SRT</b>
+          <small>5s chunk overlap merges cues seamlessly into exportable SRT</small>
+        </div>
+        <div class="pipe-step ob-glass-soft">
+          <span class="ob-icon-badge"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 9 0 0 0 18 0V5"/></svg></span>
+          <b>5. Local Cache</b>
+          <small>Stores completed tracks in IndexedDB for instant replay</small>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-card ob-glass">
+      <div class="example-banner">
+        <h2>Progressive Chunk Primer Ladder</h2>
+        <span class="example-pill">Example Timeline (Illustration — not live telemetry)</span>
+      </div>
+      <div class="ladder-row">
+        <div class="ladder-box ob-glass-soft">
+          <b>Chunk #1 · 0:00 – 2:00</b>
+          <span>2-minute primer prioritizes first captions near your playhead fast.</span>
+        </div>
+        <div class="ladder-box ob-glass-soft">
+          <b>Chunk #2 · 2:00 – 7:00</b>
+          <span>5-minute bridge expands ahead-of-playhead buffer cleanly.</span>
+        </div>
+        <div class="ladder-box ob-glass-soft active">
+          <b>Chunk #3 · 7:00 – 17:00</b>
+          <span>10-minute blocks finish full coverage with 5s stitching overlap.</span>
+        </div>
+        <div class="ladder-box ob-glass-soft">
+          <b>Chunk #4+ · Remainder</b>
+          <span>Tail chunk truncates cleanly to exact video duration.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="info-grid">
+      <article class="info-card ob-glass">
+        <h3>60s Contiguous Lead Handoff &amp; Seeking</h3>
+        <p>Live translation renders immediately while Precision chunks build in the background. Once Precision cues form at least 60 seconds ahead of playback (or cover to the end), CaptionFlow switches smoothly with hysteresis so captions never flap. Seeking past covered ranges falls back smoothly until Precision covers the new spot.</p>
+      </article>
+      <article class="info-card ob-glass">
+        <h3>Site Support, Adaptive Timing &amp; Instant Cache</h3>
+        <p>CaptionFlow checks verified subtitles first across 30 categories and 35 audio paths; when audio is disabled or unavailable, verified subtitles, saved tracks, and live translation remain usable. Adaptive calibration replaces fixed shifts while keeping exported SRT timestamps canonical.</p>
+      </article>
+    </section>
+  </main>
+  <script type="module" src="session-motion.mjs"></script>
+</body>
+</html>

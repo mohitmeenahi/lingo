@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — tekoälypohjainen reaaliaikainen dubbaus ja tekstitys"
+    "message": "CaptionFlow — Every Word in Sync."
   },
   "appDescription": {
-    "message": "Tekoälykäännös valitulle välilehdelle: reaaliaikainen dubbaus, kaksikieliset tekstitykset ja synkronoitu soitin."
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — tekoälypohjainen reaaliaikainen dubbaus ja tekstitys"
+    "message": "CaptionFlow — Every Word in Sync."
   }
 }

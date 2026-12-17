@@ -2,10 +2,14 @@ import {
   base64ToBytes,
   captionSegments,
   DEFAULT_VOICE_MODEL,
+  GEMINI_TO_ORPHEUS_VOICE,
+  GROQ_VOICE_MODEL,
   latestCaption,
   liveUrl,
   liveVoiceSetupMessage,
   LIVE_VOICE_MODELS,
+  ORPHEUS_TO_GEMINI_VOICE,
+  pcm24kFromWav,
   pcmFromAudio,
   speechRequest,
   VOICE_MODELS,
@@ -22,14 +26,14 @@ const GROQ_REQUEST_MS = 30000;
 const TRANSLATION_REQUEST_MS = 30000;
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const TRANSLATION_MODELS = [
+  ['gemini-2.5-flash', 5, 20, true],
+  ['gemini-2.5-flash-lite', 10, 20, true],
+  ['gemini-3-flash-preview', 5, 20, true],
   ['gemini-3.8-flash', 5, 20, true],
   ['gemini-3.6-flash', 5, 20, true],
   ['gemini-3.5-flash', 5, 20, true],
-  ['gemini-3-flash-preview', 5, 20, true],
-  ['gemini-2.5-flash', 5, 20, true],
   ['gemini-3.5-flash-lite', 15, 500, true],
   ['gemini-3.1-flash-lite', 15, 500, true],
-  ['gemini-2.5-flash-lite', 10, 20, true],
   ['gemma-4-31b-it', 30, 14400, false],
   ['gemma-4-26b-a4b-it', 30, 14400, false]
 ];
@@ -287,10 +291,10 @@ export class PreciseDubbingPipeline {
       if (!this.#claimModel(model, rpm, rpd)) continue;
       try {
         const {response, result} = await this.#fetchJson(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(this.geminiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: {'Content-Type': 'application/json', 'x-goog-api-key': this.geminiKey},
             body: JSON.stringify({
               systemInstruction: {parts: [{text: instruction}]},
               contents: [{role: 'user', parts: [{text: prompt}]}],
@@ -389,19 +393,27 @@ export class PreciseDubbingPipeline {
     return trimNarration(audio);
   }
 
-  // One text-to-speech request per utterance: the Gemini 3.8 TTS models read the text
+  // One text-to-speech request per utterance: the Gemini 2.5 / 3.8 TTS models read text
   // verbatim, so there is no session to keep alive and no transcript to reconcile.
   async #narrateTts(text, model) {
-    const {response, result} = await this.#fetchJson(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(this.geminiKey)}`,
+    const targetModel = (model === 'gemini-3.8-flash-tts' || model === 'gemini-3.8-flash-lite-tts')
+      ? 'gemini-2.5-flash-preview-tts'
+      : model;
+    const geminiVoice = ORPHEUS_TO_GEMINI_VOICE[this.voiceName] || this.voiceName || 'Sulafat';
+    const sendReq = (m) => this.#fetchJson(
+      `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,
       {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(speechRequest(text, this.voiceName))
+        headers: {'Content-Type': 'application/json', 'x-goog-api-key': this.geminiKey},
+        body: JSON.stringify(speechRequest(text, geminiVoice))
       },
       this.narrationRequestMs,
       'gemini_voice_timeout'
     );
+    let {response, result} = await sendReq(targetModel);
+    if (!response.ok && targetModel !== 'gemini-2.5-flash-preview-tts') {
+      ({response, result} = await sendReq('gemini-2.5-flash-preview-tts'));
+    }
     if (!response.ok) throw this.#voiceHttpError(response.status);
     const chunks = [];
     for (const candidate of result?.candidates || []) {
@@ -409,6 +421,54 @@ export class PreciseDubbingPipeline {
         const inline = part.inlineData || part.inline_data;
         if (inline?.data) chunks.push(pcmFromAudio(base64ToBytes(inline.data)));
       }
+    }
+    return this.#joinAudio(chunks);
+  }
+
+  // Groq Canopy Orpheus human conversational TTS (free Groq developer tier, ultra-natural delivery).
+  async #narrateGroqOrpheus(text) {
+    const langBase = String(this.targetLanguage || 'en').toLowerCase().split('-')[0];
+    if (!this.groqKey || (langBase !== 'en' && langBase !== 'ar')) {
+      return this.#narrateTts(text, 'gemini-2.5-flash-preview-tts');
+    }
+    const model = langBase === 'ar' ? 'canopylabs/orpheus-arabic-saudi' : 'canopylabs/orpheus-v1-english';
+    const arVoices = new Set(['noura', 'lulwa', 'aisha', 'fahad', 'sultan']);
+    const enVoices = new Set(['hannah', 'diana', 'autumn', 'daniel', 'austin', 'troy']);
+    let voice = GEMINI_TO_ORPHEUS_VOICE[this.voiceName] || String(this.voiceName || 'hannah').toLowerCase();
+    if (langBase === 'ar' && !arVoices.has(voice)) voice = 'noura';
+    if (langBase === 'en' && !enVoices.has(voice)) voice = 'hannah';
+
+    const pieces = captionSegments(text, 190);
+    const chunks = [];
+    for (const part of pieces.length ? pieces : [text.slice(0, 190)]) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.narrationRequestMs);
+      let response;
+      try {
+        response = await this.fetch('https://api.groq.com/openai/v1/audio/speech', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.groqKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({model, voice, input: part, response_format: 'wav'}),
+          signal: controller.signal
+        });
+      } catch (err) {
+        if (controller.signal.aborted) throw this.#narratorError('gemini_voice_timeout');
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403 || response.status === 429) {
+          return this.#narrateTts(text, 'gemini-2.5-flash-preview-tts');
+        }
+        throw this.#voiceHttpError(response.status);
+      }
+      const wavBytes = new Uint8Array(await response.arrayBuffer());
+      const pcm = pcm24kFromWav(wavBytes);
+      if (pcm.byteLength) chunks.push(pcm);
     }
     return this.#joinAudio(chunks);
   }
@@ -434,6 +494,7 @@ export class PreciseDubbingPipeline {
         () => finish(this.#narratorError('gemini_voice_timeout')),
         this.narrationRequestMs
       );
+      const geminiVoice = ORPHEUS_TO_GEMINI_VOICE[this.voiceName] || this.voiceName || 'Sulafat';
       try {
         socket = new this.WebSocket(liveUrl(this.geminiKey));
       } catch {
@@ -441,7 +502,7 @@ export class PreciseDubbingPipeline {
         return;
       }
       socket.onopen = () => {
-        try { socket.send(JSON.stringify(liveVoiceSetupMessage(this.voiceName, this.voiceModel))); }
+        try { socket.send(JSON.stringify(liveVoiceSetupMessage(geminiVoice, this.voiceModel))); }
         catch { finish(this.#narratorError('gemini_voice_setup_closed')); }
       };
       socket.onmessage = (event) => {
@@ -473,15 +534,27 @@ export class PreciseDubbingPipeline {
     });
   }
 
+  setVoice(voiceName, voiceModel) {
+    if (voiceName) this.voiceName = voiceName;
+    if (voiceModel && VOICE_MODELS.includes(voiceModel)) this.voiceModel = voiceModel;
+  }
+
+  async narrateText(text) {
+    return this.#narrate(String(text || '').trim());
+  }
+
   async #narrate(text) {
     const live = LIVE_VOICE_MODELS.includes(this.voiceModel);
+    const orpheus = this.voiceModel === GROQ_VOICE_MODEL;
     let lastError = this.#narratorError('gemini_voice_failed');
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         // Transient failures retry the selected model without switching models.
-        const narration = live
-          ? await this.#narrateLive(text)
-          : await this.#narrateTts(text, this.voiceModel);
+        const narration = orpheus
+          ? await this.#narrateGroqOrpheus(text)
+          : live
+            ? await this.#narrateLive(text)
+            : await this.#narrateTts(text, this.voiceModel);
         if (!narration.length) throw this.#narratorError('gemini_voice_empty');
         return narration;
       } catch (error) {

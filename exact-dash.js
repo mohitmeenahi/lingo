@@ -55,6 +55,7 @@
 
 import {
   sniffContainer, transmuxTsAudio, transmuxAdtsAudio, parseWebVttCues,
+  stripMuxedFmp4Init, stripMuxedFmp4Segment, stripMuxedTsSegment,
 } from './exact-hls.js';
 
 export const LIMITATIONS = Object.freeze([
@@ -371,11 +372,11 @@ export function parseMpd(text, baseUrl) {
     root = parseXml(text);
   } catch (err) {
     if (err instanceof ExactDashError) throw err;
-    throw new ExactDashError('not_mpd', `Not an MPD manifest: ${baseUrl}`, {url: baseUrl});
+    throw new ExactDashError('not_mpd', 'Not an MPD manifest');
   }
   if (root.local !== 'MPD') {
     throw new ExactDashError('not_mpd',
-      `Root element is <${root.local}>, not <MPD>: ${baseUrl}`, {url: baseUrl});
+      `Root element is <${root.local}>, not <MPD>`);
   }
   const mpdBaseUrl = baseUrlOf(root, baseUrl, warnings);
   const durationSec = parseIso8601Duration(attr(root, 'mediaPresentationDuration'));
@@ -457,6 +458,22 @@ function rankAudioCandidates(period, opts = {}, continuity = null) {
       candidates.push({period, adaptation, representation});
     }
   }
+  if (!candidates.length && opts.allowMuxed) {
+    for (const adaptation of period.adaptationSets) {
+      const mime = String(adaptation.mimeType || '').toLowerCase();
+      const contentType = String(adaptation.contentType || '').toLowerCase();
+      if (mime.startsWith('text/') || mime.startsWith('application/')) continue;
+      for (const representation of adaptation.representations) {
+        const codecs = representation.codecList?.length ? representation.codecList : (adaptation.codecList || []);
+        const hasAudioCodec = codecs.some((c) => AUDIO_CODEC_RE.test(c));
+        const hasVideoCodec = codecs.some((c) => VIDEO_CODEC_RE.test(c));
+        const rMime = String(representation.mimeType || mime).toLowerCase();
+        if ((contentType === 'video' || rMime.startsWith('video/')) && !hasAudioCodec) continue;
+        if (!hasAudioCodec && (codecs.length > 0 || hasVideoCodec || !rMime.includes('mp4'))) continue;
+        candidates.push({period, adaptation, representation, muxed: true});
+      }
+    }
+  }
   const roleRank = (c) => Math.min(2,
     ...c.adaptation.roles.map((r) => ROLE_RANK[r] ?? 2));
   const bitrate = (c) => c.representation.bandwidth ?? Infinity;
@@ -531,7 +548,7 @@ export function substituteTemplate(template, values) {
 
 function assertNoUnknownTemplateVars(template) {
   const rest = String(template).replace(
-    /\$(\$|RepresentationID|Number|Time|Bandwidth)(?:%0\d+d)?\$/g, '');
+    /\$(\$|RepresentationID|Number|Time|Bandwidth|SubNumber)(?:%0\d+d)?\$/g, '');
   const unknown = /\$([A-Za-z]+)(?:%[^$]*)?\$/.exec(rest);
   if (unknown) {
     throw new ExactDashError('unsupported_template_variable',
@@ -646,7 +663,10 @@ function buildPeriodSegments(period, adaptation, representation, warnings) {
 
   const timescale = Number(info.attrs.timescale) > 0
     ? Number(info.attrs.timescale) : 1;
-  const startNumber = Number(info.attrs.startNumber) || 1;
+  const rawStartNum = info.attrs.startNumber;
+  const parsedStartNum = rawStartNum !== null && rawStartNum !== undefined && rawStartNum !== ''
+    ? Number(rawStartNum) : NaN;
+  const startNumber = Number.isFinite(parsedStartNum) && parsedStartNum >= 0 ? parsedStartNum : 1;
   const pto = Number(info.attrs.presentationTimeOffset) || 0;
   const templateValues = (number, time) => ({
     RepresentationID: representation.id,
@@ -1010,7 +1030,10 @@ export async function downloadExactDashAudio(url, opts = {}) {
   const retries = opts.retries ?? 2;
   const warnings = [];
   const stats = {segmentsFetched: 0, bytesFetched: 0, retries: 0,
-    manifestFetches: 0, initFetches: 0, refreshes: 0, startedAt: Date.now()};
+    manifestFetches: 0, initFetches: 0, refreshes: 0,
+    discardedBytes: 0, audioSampleBytes: 0, startedAt: Date.now()};
+  const maxTotalBytes = opts.maxTotalBytes ?? 512 * 1024 * 1024;
+  const maxSegmentBytes = opts.maxSegmentBytes ?? 32 * 1024 * 1024;
 
   const fetchManifest = async (u) => {
     throwIfAborted(signal);
@@ -1019,8 +1042,8 @@ export async function downloadExactDashAudio(url, opts = {}) {
       headers: opts.headers, credentials: opts.credentials ?? 'include', signal,
     });
     if (!res.ok) {
-      throw new ExactDashError('mpd_http', `MPD fetch ${res.status}: ${u}`,
-        {status: res.status, url: u});
+      throw new ExactDashError('mpd_http', `MPD fetch ${res.status}`,
+        {status: res.status});
     }
     return {text: await res.text(), url: res.url || u};
   };
@@ -1100,6 +1123,51 @@ export async function downloadExactDashAudio(url, opts = {}) {
         continue;
       }
       if (res.ok) {
+        if (byteRange && res.status === 200) {
+          const hasLen = byteRange.length !== null && byteRange.length !== undefined;
+          const neededEnd = hasLen ? byteRange.offset + byteRange.length : maxSegmentBytes;
+          if (hasLen && neededEnd > maxSegmentBytes) {
+            await res.body?.cancel?.().catch(() => {});
+            throw new ExactDashError('range_unsupported',
+              `Server returned 200 OK without Range support (needed ${neededEnd} bytes > ${maxSegmentBytes})`);
+          }
+          if (res.body?.getReader) {
+            if (!warnings.includes('range_ignored')) warnings.push('range_ignored');
+            const reader = res.body.getReader();
+            const chunks = [];
+            let totalRead = 0;
+            try {
+              while (totalRead < neededEnd) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                if (value?.length) {
+                  chunks.push(value);
+                  totalRead += value.length;
+                }
+              }
+            } finally {
+              await reader.cancel().catch(() => {});
+            }
+            const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+            const combined = new Uint8Array(totalLen);
+            let off = 0;
+            for (const c of chunks) { combined.set(c, off); off += c.length; }
+            const endOffset = hasLen ? Math.min(combined.length, neededEnd) : combined.length;
+            const sliced = combined.subarray(byteRange.offset, endOffset);
+            const outBuf = sliced.buffer.slice(sliced.byteOffset, sliced.byteOffset + sliced.byteLength);
+            stats.bytesFetched += outBuf.byteLength;
+            if (stats.bytesFetched > maxTotalBytes) {
+              throw new ExactDashError('segments_too_large',
+                `Downloaded DASH bytes (${stats.bytesFetched}) exceeded cap (${maxTotalBytes})`);
+            }
+            return outBuf;
+          }
+          const cl = Number(res.headers?.get?.('content-length'));
+          if (Number.isFinite(cl) && cl > maxSegmentBytes) {
+            throw new ExactDashError('range_unsupported',
+              `Server returned 200 OK (${cl} bytes) without Range or stream reader support`);
+          }
+        }
         let buf = await res.arrayBuffer();
         if (byteRange && res.status === 200 &&
             byteRange.length !== null && byteRange.length !== undefined &&
@@ -1110,6 +1178,10 @@ export async function downloadExactDashAudio(url, opts = {}) {
           buf = buf.slice(byteRange.offset, byteRange.offset + byteRange.length);
         }
         stats.bytesFetched += buf.byteLength;
+        if (stats.bytesFetched > maxTotalBytes) {
+          throw new ExactDashError('segments_too_large',
+            `Downloaded DASH bytes (${stats.bytesFetched}) exceeded cap (${maxTotalBytes})`);
+        }
         return buf;
       }
       if ((res.status === 401 || res.status === 403) && !refreshed &&
@@ -1122,8 +1194,8 @@ export async function downloadExactDashAudio(url, opts = {}) {
       if (!retryable || attempt >= retries) {
         throw new ExactDashError(
           kind === 'init' ? 'init_http' : 'segment_http',
-          `${kind === 'init' ? 'Init segment' : 'Segment'} fetch ${res.status}: ${uri}`,
-          {status: res.status, url: uri});
+          `${kind === 'init' ? 'Init segment' : 'Segment'} fetch ${res.status}`,
+          {status: res.status});
       }
       stats.retries++;
       const retryAfter = Number(res.headers?.get?.('retry-after'));
@@ -1155,8 +1227,63 @@ export async function downloadExactDashAudio(url, opts = {}) {
   };
 
   const segmentData = new Array(segments.length).fill(null);
+  const segmentDiscarded = new Array(segments.length).fill(0);
+  const segmentAudioBytes = new Array(segments.length).fill(0);
+  const segmentSampleCount = new Array(segments.length).fill(0);
+  const initInfoByKey = new Map();
   let containerInfo = null;
   let fatal = null;
+
+  const ensureDashInitInfo = async (seg, sampleSegBuf = null) => {
+    const key = seg.initKey;
+    if (initInfoByKey.has(key)) return initInfoByKey.get(key);
+    const p = (async () => {
+      const initBuf = await getInit(seg);
+      if (initBuf && (containsAscii(initBuf, 'enca') ||
+          containsAscii(initBuf, 'encv') || containsAscii(initBuf, 'sinf'))) {
+        throw new ExactDashError('drm_protected',
+          'DASH init segment carries encrypted sample entries ' +
+          '(enca/encv/sinf); refusing — only native subtitles could be used.');
+      }
+      const probeBuf = initBuf || sampleSegBuf;
+      if (!probeBuf) return null;
+      const sniff = sniffDashContainer(new Uint8Array(probeBuf));
+      let strippedInit = null;
+      let muxedTs = false;
+      if (sniff.hasVideo) {
+        if (opts.allowMuxed && initBuf && sniff.container === 'fmp4') {
+          strippedInit = stripMuxedFmp4Init(new Uint8Array(initBuf));
+          if (!strippedInit?.bytes?.length) {
+            throw new ExactDashError('video_track_present',
+              'Muxed DASH init had no extractable clear audio track.');
+          }
+        } else if (opts.allowMuxed && sniff.container === 'ts') {
+          muxedTs = true;
+        } else {
+          throw new ExactDashError('video_track_present',
+            'Fetched DASH audio representation actually contains a video ' +
+            'track/stream; aborting (audio-only rule).');
+        }
+      }
+      const format = strippedInit
+        ? {container: 'fmp4', mimeType: 'audio/mp4', extension: 'm4a', whisperReady: true}
+        : (muxedTs
+          ? {container: 'ts', mimeType: 'audio/mp4', extension: 'm4a', whisperReady: true}
+          : dashChunkFormat(seg, sniff));
+      if (!initBuf && (format.container === 'fmp4' || format.container === 'webm') &&
+          !seg.isWholeFile && !sniff.hasAudio) {
+        throw new ExactDashError('missing_init_segment',
+          'DASH audio segments have no initialization segment and do not ' +
+          'carry their own header; cannot build a Groq-ready file.');
+      }
+      if (!sniff.hasAudio && sniff.container !== 'unknown' && initBuf && !strippedInit) {
+        warnings.push(`no audio stream detected in ${sniff.container} init sniff`);
+      }
+      return {sniffKey: key, initBuf, sniff, format, strippedInit, muxedTs, tsState: muxedTs ? {} : null};
+    })();
+    initInfoByKey.set(key, p);
+    return p;
+  };
 
   const fetchSegment = async (seg) => {
     try {
@@ -1167,7 +1294,22 @@ export async function downloadExactDashAudio(url, opts = {}) {
     }
   };
 
-  // 2) Worker pool (8 parallel) + in-order chunk emission as chunks fill.
+  // Preflight init + first segment synchronously before launching bulk workers
+  // so DRM (enca/encv/sinf) and video-only streams fail fast before downloading 8 segments.
+  const segRefCount = new Array(segments.length).fill(0);
+  for (const c of chunks) {
+    for (let i = c.overlapSegFrom; i < c.overlapSegTo; i++) segRefCount[i]++;
+  }
+  const MAX_BUFFERED_BYTES = opts.maxBufferedBytes ?? 32 * 1024 * 1024;
+  let bufferedSegmentBytes = 0;
+  let activeChunkIdx = 0;
+  let bpWaiters = [];
+  const releaseBackpressure = () => {
+    const waiters = bpWaiters;
+    bpWaiters = [];
+    for (const fn of waiters) fn();
+  };
+
   const chunkReady = chunks.map(() => {
     let resolve;
     const promise = new Promise((r) => { resolve = r; });
@@ -1181,32 +1323,94 @@ export async function downloadExactDashAudio(url, opts = {}) {
     for (let i = c.overlapSegFrom; i < c.overlapSegTo; i++) segToChunks[i].push(ci);
   });
 
-  let cursor = 0;
+  const processFetchedSegment = async (segIdx, rawSeg) => {
+    const seg = segments[segIdx];
+    const info = await ensureDashInitInfo(seg, rawSeg);
+    if (info?.strippedInit && rawSeg?.byteLength) {
+      const strippedRes = stripMuxedFmp4Segment(new Uint8Array(rawSeg), info.strippedInit);
+      const strippedSeg = strippedRes.bytes;
+      const disc = strippedRes.discardedBytes ?? Math.max(0, rawSeg.byteLength - strippedSeg.byteLength);
+      segmentDiscarded[segIdx] = disc;
+      segmentAudioBytes[segIdx] = strippedRes.audioSampleBytes || strippedSeg.byteLength;
+      segmentSampleCount[segIdx] = strippedRes.sampleCount || 0;
+      stats.discardedBytes += disc;
+      stats.audioSampleBytes += segmentAudioBytes[segIdx];
+      segmentData[segIdx] = strippedSeg;
+      bufferedSegmentBytes += strippedSeg.byteLength;
+    } else if (info?.muxedTs && rawSeg?.byteLength) {
+      const strippedRes = stripMuxedTsSegment(new Uint8Array(rawSeg), info.tsState, {
+        discontinuityBefore: Boolean(seg.discontinuityBefore),
+      });
+      segmentDiscarded[segIdx] = strippedRes.discardedBytes || 0;
+      segmentAudioBytes[segIdx] = strippedRes.audioSampleBytes || strippedRes.bytes.byteLength;
+      segmentSampleCount[segIdx] = strippedRes.sampleCount || 0;
+      stats.discardedBytes += segmentDiscarded[segIdx];
+      stats.audioSampleBytes += segmentAudioBytes[segIdx];
+      segmentData[segIdx] = strippedRes.bytes;
+      bufferedSegmentBytes += strippedRes.bytes.byteLength;
+    } else {
+      segmentData[segIdx] = rawSeg;
+      bufferedSegmentBytes += rawSeg?.byteLength || 0;
+    }
+    stats.segmentsFetched++;
+    opts.onProgress?.({
+      fetched: stats.segmentsFetched, total: segOrder.length,
+      bytes: stats.bytesFetched,
+    });
+    for (const ci of segToChunks[segIdx]) {
+      if (--chunkReady[ci].remaining === 0) chunkReady[ci].resolve();
+    }
+  };
+
+  if (segOrder.length > 0) {
+    const firstSegIdx = segOrder[0];
+    const firstSeg = segments[firstSegIdx];
+    // If segment 0 has an init URL, preflight init before even downloading segment 0.
+    if (firstSeg.init) await ensureDashInitInfo(firstSeg, null);
+    const rawFirst = await fetchSegment(firstSeg);
+    await processFetchedSegment(firstSegIdx, rawFirst);
+  }
+
+  const waitBackpressure = async (segIdx) => {
+    while (!fatal && !signal.aborted && bufferedSegmentBytes >= MAX_BUFFERED_BYTES) {
+      const neededSoon = segToChunks[segIdx].some((ci) => ci <= activeChunkIdx + 1);
+      if (neededSoon) break;
+      await new Promise((resolve) => {
+        const onAbort = () => resolve();
+        signal.addEventListener('abort', onAbort, {once: true});
+        bpWaiters.push(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        });
+      });
+    }
+  };
+
+  // 2) Worker pool (8 parallel) + in-order chunk emission as chunks fill.
+  let cursor = 1;
   const worker = async () => {
     while (!fatal) {
-      if (signal.aborted) { chunkReady.forEach((c) => c.resolve()); return; }
+      if (signal.aborted) { chunkReady.forEach((c) => c.resolve()); releaseBackpressure(); return; }
       const orderIdx = cursor++;
       if (orderIdx >= segOrder.length) return;
       const segIdx = segOrder[orderIdx];
       try {
-        segmentData[segIdx] = await fetchSegment(segments[segIdx]);
-        stats.segmentsFetched++;
-        opts.onProgress?.({
-          fetched: stats.segmentsFetched, total: segOrder.length,
-          bytes: stats.bytesFetched,
-        });
-        for (const ci of segToChunks[segIdx]) {
-          if (--chunkReady[ci].remaining === 0) chunkReady[ci].resolve();
-        }
+        await waitBackpressure(segIdx);
+        if (fatal || signal.aborted) { chunkReady.forEach((c) => c.resolve()); releaseBackpressure(); return; }
+        const seg = segments[segIdx];
+        const rawSeg = await fetchSegment(seg);
+        await processFetchedSegment(segIdx, rawSeg);
       } catch (err) {
         fatal = fatal || err;
         ctl.abort();
         chunkReady.forEach((c) => c.resolve());
+        releaseBackpressure();
         return;
       }
     }
   };
-  const workers = Array.from({length: Math.min(concurrency, segOrder.length)}, worker);
+  const remainingCount = Math.max(0, segOrder.length - 1);
+  const workers = Array.from({length: Math.min(concurrency, remainingCount)}, worker);
   const workersDone = Promise.all(workers);
 
   // 3) Whisper pipeline detection (explicit opt wins, then known globals).
@@ -1226,63 +1430,52 @@ export async function downloadExactDashAudio(url, opts = {}) {
   const outChunks = [];
   try {
     for (let ci = 0; ci < chunks.length; ci++) {
+      activeChunkIdx = ci;
+      releaseBackpressure();
       await chunkReady[ci].promise;
       if (fatal) throw fatal;
       throwIfAborted(signal);
       const chunkPlan = chunks[ci];
       const firstSeg = segments[chunkPlan.segFrom];
-      const initBuf = await getInit(firstSeg);
       const firstSegBuf = segmentData[chunkPlan.overlapSegFrom];
 
       // Container sniff + audio-only verification. Re-checked whenever the
       // init changes (new period/representation), not just on chunk 0.
       const sniffKey = firstSeg.initKey;
       if (!containerInfo || containerInfo.sniffKey !== sniffKey) {
-        const sniff = sniffDashContainer(
-          new Uint8Array(initBuf || firstSegBuf));
-        if (sniff.hasVideo) {
-          throw new ExactDashError('video_track_present',
-            'Fetched DASH audio representation actually contains a video ' +
-            'track/stream; aborting (audio-only rule).');
-        }
-        if (initBuf && (containsAscii(initBuf, 'enca') ||
-            containsAscii(initBuf, 'encv') || containsAscii(initBuf, 'sinf'))) {
-          throw new ExactDashError('drm_protected',
-            'DASH init segment carries encrypted sample entries ' +
-            '(enca/encv/sinf); refusing — only native subtitles could be used.');
-        }
-        const format = dashChunkFormat(firstSeg, sniff);
-        if (!initBuf && (format.container === 'fmp4' || format.container === 'webm') &&
-            !firstSeg.isWholeFile && !sniff.hasAudio) {
-          // moof/cluster-only media segments with no initialization segment
-          // are not a playable file; uploading them would waste Groq quota.
-          throw new ExactDashError('missing_init_segment',
-            'DASH audio segments have no initialization segment and do not ' +
-            'carry their own header; cannot build a Groq-ready file.');
-        }
-        if (!sniff.hasAudio && sniff.container !== 'unknown' && initBuf) {
-          warnings.push(`no audio stream detected in ${sniff.container} init sniff`);
-        }
-        containerInfo = {sniffKey, sniff, format};
+        containerInfo = await ensureDashInitInfo(firstSeg, firstSegBuf);
       }
+      const initBuf = containerInfo.initBuf;
       let meta = containerInfo.format;
 
       const parts = [];
-      if (initBuf) parts.push(initBuf);
-      let byteLength = initBuf?.byteLength ?? 0;
+      const activeInit = containerInfo.strippedInit?.bytes || initBuf;
+      if (activeInit) parts.push(activeInit);
+      let byteLength = activeInit?.byteLength ?? 0;
+      let videoBytesDiscarded = containerInfo.strippedInit && initBuf
+        ? Math.max(0, initBuf.byteLength - activeInit.byteLength) : 0;
+      let chunkAudioSampleBytes = 0;
+      let chunkSampleCount = 0;
       let discontinuity = false;
       const segmentBuffers = [];
       for (let i = chunkPlan.overlapSegFrom; i < chunkPlan.overlapSegTo; i++) {
-        if (segmentData[i]?.byteLength) {
-          parts.push(segmentData[i]);
-          segmentBuffers.push(new Uint8Array(segmentData[i]));
+        const segBuf = segmentData[i];
+        videoBytesDiscarded += segmentDiscarded[i] || 0;
+        chunkAudioSampleBytes += segmentAudioBytes[i] || 0;
+        chunkSampleCount += segmentSampleCount[i] || 0;
+        if (segBuf?.byteLength) {
+          parts.push(segBuf);
+          segmentBuffers.push(segBuf instanceof Uint8Array ? segBuf : new Uint8Array(segBuf));
+          byteLength += segBuf.byteLength;
         }
-        byteLength += segmentData[i]?.byteLength ?? 0;
         if (segments[i].discontinuityBefore && i > chunkPlan.overlapSegFrom) {
           discontinuity = true;
         }
       }
-      const sourceByteLength = byteLength;
+      if (containerInfo.strippedInit && initBuf && videoBytesDiscarded > 0) {
+        stats.discardedBytes += Math.max(0, initBuf.byteLength - activeInit.byteLength);
+      }
+      const sourceByteLength = byteLength + videoBytesDiscarded;
 
       // ADTS / TS payloads are transmuxed to a Groq-accepted container
       // (AAC -> M4A, MPEG audio -> MP3) via exact-hls, which also re-checks
@@ -1292,6 +1485,7 @@ export async function downloadExactDashAudio(url, opts = {}) {
           (meta.container === 'ts' || meta.container === 'aac-adts')) {
         transmux = meta.container === 'ts'
           ? transmuxTsAudio(segmentBuffers, {
+              allowMuxed: Boolean(opts.allowMuxed || containerInfo.muxedTs),
               preferredLanguage: opts.language || firstSeg.language,
             })
           : transmuxAdtsAudio(segmentBuffers, {});
@@ -1330,6 +1524,13 @@ export async function downloadExactDashAudio(url, opts = {}) {
         language: firstSeg.language || '',
         representationId: firstSeg.representationId,
         transmux: transmux ? {...transmux, bytes: undefined, warnings: undefined} : null,
+        muxedExtraction: opts.allowMuxed ? {
+          hasVideo: Boolean(containerInfo.sniff?.hasVideo),
+          discardedBytes: transmux?.discardedBytes ??
+            (transmux ? Math.max(0, sourceByteLength - byteLength) : videoBytesDiscarded),
+          audioSampleBytes: transmux?.audioSampleBytes ?? chunkAudioSampleBytes,
+          sampleCount: transmux?.sampleCount ?? chunkSampleCount,
+        } : null,
         whisperReady: meta.whisperReady,
         needsTransmux: !meta.whisperReady,
         discontinuityInside: discontinuity,
@@ -1344,6 +1545,7 @@ export async function downloadExactDashAudio(url, opts = {}) {
 
       await opts.onChunk?.(chunk);
 
+      const dropBlob = opts.keepBlobs === false || (Boolean(pipelineMethod) && !opts.keepBlobs);
       if (pipelineMethod) {
         while (inFlight.size >= maxInFlight) await Promise.race(inFlight);
         const p = Promise.resolve()
@@ -1353,21 +1555,27 @@ export async function downloadExactDashAudio(url, opts = {}) {
             whisperResults[ci] = {error: String(err?.message || err)};
             warnings.push(`whisper chunk ${ci} failed: ${err?.message || err}`);
           })
-          .finally(() => inFlight.delete(p));
+          .finally(() => {
+            inFlight.delete(p);
+            if (dropBlob) chunk.blob = null;
+          });
         inFlight.add(p);
+      } else if (dropBlob) {
+        chunk.blob = null;
       }
 
-      outChunks.push(pipelineMethod && !opts.keepBlobs
-        ? {...chunk, blob: undefined}
+      outChunks.push(dropBlob
+        ? {...chunk, blob: null}
         : chunk);
 
-      // Release segment buffers no future chunk needs (overlap keeps some).
-      const nextFrom = ci + 1 < chunks.length
-        ? Math.min(...chunks.slice(ci + 1).map((c) => c.overlapSegFrom))
-        : segments.length;
-      for (let i = 0; i < Math.min(nextFrom, chunkPlan.overlapSegTo); i++) {
-        segmentData[i] = null;
+      // Release segment buffers once all referencing chunks (including backfill) finish.
+      for (let i = chunkPlan.overlapSegFrom; i < chunkPlan.overlapSegTo; i++) {
+        if (--segRefCount[i] <= 0 && segmentData[i] != null) {
+          bufferedSegmentBytes = Math.max(0, bufferedSegmentBytes - (segmentData[i].byteLength || 0));
+          segmentData[i] = null;
+        }
       }
+      releaseBackpressure();
     }
     await workersDone.catch(() => {});
     if (fatal) throw fatal;
@@ -1375,6 +1583,7 @@ export async function downloadExactDashAudio(url, opts = {}) {
   } catch (err) {
     fatal = fatal || err;
     ctl.abort();
+    releaseBackpressure();
     await workersDone.catch(() => {});
     throw fatal;
   }
@@ -2092,8 +2301,46 @@ export async function downloadExactDashSubtitles(url, opts = {}) {
     });
     if (!res.ok) {
       throw new ExactDashError(`dash_text_${kind}_http`,
-        `DASH text ${kind} fetch ${res.status}: ${uri}`,
-        {status: res.status, url: uri});
+        `DASH text ${kind} fetch ${res.status}`,
+        {status: res.status});
+    }
+    if (byteRange && res.status === 200) {
+      const hasLen = byteRange.length !== null && byteRange.length !== undefined;
+      const neededEnd = hasLen ? byteRange.offset + byteRange.length : maxTotalBytes;
+      if (neededEnd > maxTotalBytes) {
+        await res.body?.cancel?.().catch(() => {});
+        throw new ExactDashError('dash_text_too_large',
+          `DASH text ${kind} exceeds ${maxTotalBytes} bytes.`);
+      }
+      if (res.body?.getReader) {
+        if (!warnings.includes('range_ignored')) warnings.push('range_ignored');
+        const reader = res.body.getReader();
+        const chunks = [];
+        let totalRead = 0;
+        try {
+          while (totalRead < neededEnd) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            if (value?.length) {
+              chunks.push(value);
+              totalRead += value.length;
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+        const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+        const combined = new Uint8Array(totalLen);
+        let off = 0;
+        for (const c of chunks) { combined.set(c, off); off += c.length; }
+        const endOffset = hasLen ? Math.min(combined.length, neededEnd) : combined.length;
+        return {bytes: combined.subarray(byteRange.offset, endOffset), url: res.url || uri};
+      }
+      const cl = Number(res.headers?.get?.('content-length'));
+      if (Number.isFinite(cl) && cl > maxTotalBytes) {
+        throw new ExactDashError('dash_text_too_large',
+          `DASH text ${kind} exceeds ${maxTotalBytes} bytes.`);
+      }
     }
     let buf = await res.arrayBuffer();
     if (byteRange && res.status === 200 &&
@@ -2113,8 +2360,7 @@ export async function downloadExactDashSubtitles(url, opts = {}) {
     mpd = parseMpd(new TextDecoder().decode(manifest.bytes), manifest.url);
   } catch (err) {
     if (err instanceof ExactDashError) {
-      throw new ExactDashError(`dash_text_${err.code}`, err.message,
-        {url: err.url || url});
+      throw new ExactDashError(`dash_text_${err.code}`, err.message);
     }
     throw err;
   }
@@ -2125,268 +2371,278 @@ export async function downloadExactDashSubtitles(url, opts = {}) {
   }
   warnings.push(...(mpd.warnings || []));
 
-  const periodPlans = [];
-  let continuity = null;
-  for (const period of mpd.periods) {
-    const ranked = rankTextCandidates(period, opts, continuity);
-    if (!ranked.length) {
-      warnings.push(`period ${period.index} has no text AdaptationSet; skipped`);
-      continue;
-    }
-    const chosen = ranked.find((c) => !hasContentProtection(c));
-    if (!chosen) assertNotDrm(ranked[0], 'dash_text_drm_protected'); // throws
-    if (!continuity) {
-      continuity = {language: chosen.language, format: chosen.format};
-    }
-    let segments;
-    try {
-      segments = buildPeriodSegments(
-        period, chosen.adaptation, chosen.representation, warnings);
-    } catch (err) {
-      if (err instanceof ExactDashError) {
-        throw new ExactDashError(`dash_text_${err.code}`, err.message);
+  // Build candidate plans (fail over across up to top 3 clear text tracks).
+  const firstPeriodClearCount = mpd.periods.reduce((max, p) => {
+    const clear = rankTextCandidates(p, opts, null).filter((c) => !hasContentProtection(c));
+    return Math.max(max, clear.length);
+  }, 0);
+  const maxTrackTries = Math.max(1, Math.min(3, firstPeriodClearCount));
+
+  const tryDownloadTextTrack = async (candidateIdx) => {
+    const periodPlans = [];
+    let continuity = null;
+    for (const period of mpd.periods) {
+      const ranked = rankTextCandidates(period, opts, continuity);
+      if (!ranked.length) {
+        warnings.push(`period ${period.index} has no text AdaptationSet; skipped`);
+        continue;
       }
-      throw err;
+      const clearList = ranked.filter((c) => !hasContentProtection(c));
+      if (!clearList.length) assertNotDrm(ranked[0], 'dash_text_drm_protected');
+      const chosen = clearList[Math.min(candidateIdx, clearList.length - 1)];
+      if (!continuity) {
+        continuity = {language: chosen.language, format: chosen.format};
+      }
+      let segments;
+      try {
+        segments = buildPeriodSegments(
+          period, chosen.adaptation, chosen.representation, warnings);
+      } catch (err) {
+        if (err instanceof ExactDashError) {
+          throw new ExactDashError(`dash_text_${err.code}`, err.message);
+        }
+        throw err;
+      }
+      const info = parseSegmentInfo(
+        period.node, chosen.adaptation.node, chosen.representation.node);
+      const timescale = Number(info?.attrs.timescale) > 0
+        ? Number(info.attrs.timescale) : 1;
+      const pto = Number(info?.attrs.presentationTimeOffset) || 0;
+      periodPlans.push({
+        ...chosen, segments, timescale, ptoSec: pto / timescale,
+      });
     }
-    const info = parseSegmentInfo(
-      period.node, chosen.adaptation.node, chosen.representation.node);
-    const timescale = Number(info?.attrs.timescale) > 0
-      ? Number(info.attrs.timescale) : 1;
-    const pto = Number(info?.attrs.presentationTimeOffset) || 0;
-    periodPlans.push({
-      ...chosen, segments, timescale, ptoSec: pto / timescale,
-    });
-  }
-  if (!periodPlans.length) {
-    throw new ExactDashError('no_dash_text',
-      'MPD has no text AdaptationSet (WebVTT/TTML/stpp/wvtt) in any ' +
-      'period; use the audio rung or live captions for this source.');
-  }
+    if (!periodPlans.length) {
+      throw new ExactDashError('no_dash_text',
+        'MPD has no text AdaptationSet (WebVTT/TTML/stpp/wvtt) in any ' +
+        'period; use the audio rung or live captions for this source.');
+    }
 
-  const allSegments = periodPlans.flatMap((plan) =>
-    plan.segments.map((segment) => ({plan, segment})));
-  if (allSegments.length > maxSegments) {
-    throw new ExactDashError('dash_text_too_large',
-      `DASH text rendition has ${allSegments.length} segments ` +
-      `(cap ${maxSegments}).`);
-  }
-
-  // 2) Parallel segment fetch (init segments deduped, fetched after when
-  //    a segment actually turns out to be encapsulated).
-  let totalBytes = 0;
-  let fetched = 0;
-  const countBytes = (bytes) => {
-    totalBytes += bytes.length;
-    if (totalBytes > maxTotalBytes) {
+    const allSegments = periodPlans.flatMap((plan) =>
+      plan.segments.map((segment) => ({plan, segment})));
+    if (allSegments.length > maxSegments) {
       throw new ExactDashError('dash_text_too_large',
-        `DASH text rendition exceeds ${maxTotalBytes} bytes.`);
+        `DASH text rendition has ${allSegments.length} segments ` +
+        `(cap ${maxSegments}).`);
     }
-  };
-  const segmentBytes = new Array(allSegments.length);
-  let cursor = 0;
-  let fatal = null;
-  const workers = Array.from(
-    {length: Math.min(concurrency, allSegments.length)}, async () => {
-      while (!fatal && cursor < allSegments.length) {
-        const index = cursor;
-        cursor += 1;
-        try {
-          const {segment} = allSegments[index];
-          const {bytes} = await fetchBytes(
-            segment.uri, segment.byteRange, 'segment');
-          countBytes(bytes);
-          segmentBytes[index] = bytes;
-          fetched += 1;
-          opts.onProgress?.({
-            fetched, total: allSegments.length, bytes: totalBytes,
-          });
-        } catch (err) {
-          fatal = fatal || err;
-        }
+
+    let totalBytes = 0;
+    let fetched = 0;
+    const countBytes = (bytes) => {
+      totalBytes += bytes.length;
+      if (totalBytes > maxTotalBytes) {
+        throw new ExactDashError('dash_text_too_large',
+          `DASH text rendition exceeds ${maxTotalBytes} bytes.`);
       }
-    });
-  await Promise.all(workers);
-  if (fatal) throw fatal;
-  throwIfAborted(signal);
-
-  const initCache = new Map();
-  const getInitInfo = (segment) => {
-    if (!segment.init) return Promise.resolve(null);
-    const key = `${segment.init.uri}|${segment.init.byteRange?.offset ?? ''}` +
-      `|${segment.init.byteRange?.length ?? ''}`;
-    if (!initCache.has(key)) {
-      initCache.set(key, (async () => {
-        const {bytes} = await fetchBytes(
-          segment.init.uri, segment.init.byteRange, 'init');
-        countBytes(bytes);
-        const info = parseTextInitInfo(bytes);
-        if (info.drm) {
-          throw new ExactDashError('dash_text_drm_protected',
-            'DASH text init segment carries encrypted sample entries ' +
-            '(enca/encv/sinf); refusing — never decrypted.');
+    };
+    const segmentBytes = new Array(allSegments.length);
+    let cursor = 0;
+    let fatal = null;
+    const workers = Array.from(
+      {length: Math.min(concurrency, allSegments.length)}, async () => {
+        while (!fatal && cursor < allSegments.length) {
+          const index = cursor;
+          cursor += 1;
+          try {
+            const {segment} = allSegments[index];
+            const {bytes} = await fetchBytes(
+              segment.uri, segment.byteRange, 'segment');
+            countBytes(bytes);
+            segmentBytes[index] = bytes;
+            fetched += 1;
+            opts.onProgress?.({
+              fetched, total: allSegments.length, bytes: totalBytes,
+            });
+          } catch (err) {
+            fatal = fatal || err;
+          }
         }
-        return info;
-      })());
-    }
-    return initCache.get(key);
-  };
+      });
+    await Promise.all(workers);
+    if (fatal) throw fatal;
+    throwIfAborted(signal);
 
-  // 3) Parse cues per segment and place them on the presentation
-  //    timeline. Segment window: buildPeriodSegments startSec/endSec
-  //    (period start + (SegmentTimeline t - presentationTimeOffset) /
-  //    timescale, presentationShift-corrected).
-  const cues = [];
-  const seen = new Set();
-  const pushCues = (rawCues, shift, windowEnd) => {
-    for (const cue of rawCues) {
-      let start = cue.start + shift;
-      let end = Number.isFinite(cue.end) ? cue.end + shift : windowEnd;
-      if (!(end > start)) end = start + 4;
-      if (end <= 0) continue;
-      start = Math.max(0, start);
-      start = Math.round(start * 1000) / 1000;
-      end = Math.round(end * 1000) / 1000;
-      const text = String(cue.text || '').replace(/\s+/g, ' ').trim();
-      if (!text || end <= start) continue;
-      const key = `${start}|${end}|${text}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      cues.push({start, end, text});
-    }
-  };
+    const initCache = new Map();
+    const getInitInfo = (segment) => {
+      if (!segment.init) return Promise.resolve(null);
+      const key = `${segment.init.uri}|${segment.init.byteRange?.offset ?? ''}` +
+        `|${segment.init.byteRange?.length ?? ''}`;
+      if (!initCache.has(key)) {
+        initCache.set(key, (async () => {
+          const {bytes} = await fetchBytes(
+            segment.init.uri, segment.init.byteRange, 'init');
+          countBytes(bytes);
+          const info = parseTextInitInfo(bytes);
+          if (info.drm) {
+            throw new ExactDashError('dash_text_drm_protected',
+              'DASH text init segment carries encrypted sample entries ' +
+              '(enca/encv/sinf); refusing — never decrypted.');
+          }
+          return info;
+        })());
+      }
+      return initCache.get(key);
+    };
 
-  for (let index = 0; index < allSegments.length; index++) {
-    const {plan, segment} = allSegments[index];
-    const bytes = segmentBytes[index];
-    if (!bytes?.length) continue;
-    const periodStart = plan.period.startSec;
-    const mediaStartSec = segment.time !== null && segment.time !== undefined
-      ? segment.time / plan.timescale : null;
-    const segmentCandidates = [
-      0,
-      segment.startSec,
-      periodStart,
-      periodStart - plan.ptoSec,
-      ...(mediaStartSec !== null ? [segment.startSec - mediaStartSec] : []),
-    ];
+    const cues = [];
+    const seen = new Set();
+    const pushCues = (rawCues, shift, windowEnd) => {
+      for (const cue of rawCues) {
+        let start = cue.start + shift;
+        let end = Number.isFinite(cue.end) ? cue.end + shift : windowEnd;
+        if (!(end > start)) end = start + 4;
+        if (end <= 0) continue;
+        start = Math.max(0, start);
+        start = Math.round(start * 1000) / 1000;
+        end = Math.round(end * 1000) / 1000;
+        const text = String(cue.text || '').replace(/\s+/g, ' ').trim();
+        if (!text || end <= start) continue;
+        const key = `${start}|${end}|${text}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cues.push({start, end, text});
+      }
+    };
 
-    if (!looksLikeIsobmff(bytes)) {
-      const text = new TextDecoder().decode(bytes);
-      const rawCues = parsePlainTextSegment(text, opts)
-        .filter((cue) => Number.isFinite(cue.start) && cue.text);
-      if (!rawCues.length) continue;
-      const shift = chooseCueShift(
-        rawCues, segment.startSec, segment.endSec, segmentCandidates);
-      pushCues(rawCues, shift, segment.endSec);
-      if (cues.length >= maxCues) break;
-      continue;
-    }
+    for (let index = 0; index < allSegments.length; index++) {
+      const {plan, segment} = allSegments[index];
+      const bytes = segmentBytes[index];
+      if (!bytes?.length) continue;
+      const periodStart = plan.period.startSec;
+      const mediaStartSec = segment.time !== null && segment.time !== undefined
+        ? segment.time / plan.timescale : null;
+      const segmentCandidates = [
+        0,
+        segment.startSec,
+        periodStart,
+        periodStart - plan.ptoSec,
+        ...(mediaStartSec !== null ? [segment.startSec - mediaStartSec] : []),
+      ];
 
-    // Encapsulated stpp/wvtt (declared or sniffed).
-    let initInfo = await getInitInfo(segment);
-    const ownInit = parseTextInitInfo(bytes); // whole-file / combined init
-    if (ownInit.drm) {
-      throw new ExactDashError('dash_text_drm_protected',
-        'DASH text segment carries encrypted sample entries ' +
-        '(enca/encv/sinf); refusing — never decrypted.');
-    }
-    if (!initInfo?.timescale && ownInit.timescale) initInfo = ownInit;
-    const format = initInfo?.format ||
-      (plan.format === 'wvtt' ? 'wvtt' : 'stpp');
-    const sampleTimescale = initInfo?.timescale || plan.timescale || 1000;
-    const samples = parseTextSamples(bytes, initInfo);
-    if (!samples.length) {
-      warnings.push(
-        `segment ${segment.number} (period ${plan.period.index}): ` +
-        'no stpp/wvtt samples parsed');
-      continue;
-    }
-    // Anchor sample media times to the segment's presentation start:
-    // presentation = periodStart + sampleMediaSec - ptoSec + shift, with
-    // shift learned from the segment window (absorbs presentationShift).
-    const firstMediaSec = samples[0].presentationTicks !== null
-      ? samples[0].presentationTicks / sampleTimescale : null;
-    // Whole-file (SegmentBase) samples keep their absolute media times:
-    // the first sample need not start at the period start. Segmented
-    // samples anchor to the segment window instead.
-    const anchorShift = segment.isWholeFile ? 0
-      : mediaStartSec !== null
-        ? segment.startSec - (periodStart + mediaStartSec - plan.ptoSec)
-        : firstMediaSec !== null
-          ? segment.startSec - (periodStart + firstMediaSec - plan.ptoSec)
-          : 0;
-    let elapsedSec = 0; // for samples without tfdt: lay out from segment start
-    for (const sample of samples) {
-      const presentationTicks = sample.presentationTicks;
-      const sampleStart = presentationTicks !== null
-        ? periodStart + presentationTicks / sampleTimescale -
-          plan.ptoSec + anchorShift
-        : segment.startSec + elapsedSec;
-      const sampleDur = sample.durationTicks
-        ? sample.durationTicks / sampleTimescale
-        : Math.max(0, segment.endSec - sampleStart);
-      const sampleEnd = sampleStart + sampleDur;
-      elapsedSec += sampleDur;
-      if (format === 'wvtt') {
-        const texts = parseWvttSampleTexts(sample.bytes);
-        const rawCues = texts.map((text) => ({
-          start: sampleStart, end: sampleEnd, text,
-        }));
-        pushCues(rawCues, 0, sampleEnd);
-      } else {
-        const text = new TextDecoder().decode(sample.bytes);
-        if (!text.includes('<')) continue; // empty stpp sample
-        const rawCues = parseTtmlCuesRaw(text)
+      if (!looksLikeIsobmff(bytes)) {
+        const text = new TextDecoder().decode(bytes);
+        const rawCues = parsePlainTextSegment(text, opts)
           .filter((cue) => Number.isFinite(cue.start) && cue.text);
         if (!rawCues.length) continue;
-        const shift = chooseCueShift(rawCues, sampleStart, sampleEnd, [
-          sampleStart,
-          0,
-          periodStart,
-          ...(presentationTicks !== null
-            ? [sampleStart - presentationTicks / sampleTimescale] : []),
-        ]);
-        pushCues(rawCues, shift, sampleEnd);
+        const shift = chooseCueShift(
+          rawCues, segment.startSec, segment.endSec, segmentCandidates);
+        pushCues(rawCues, shift, segment.endSec);
+        if (cues.length >= maxCues) break;
+        continue;
       }
-    }
-    if (cues.length >= maxCues) break;
-  }
 
-  cues.sort((a, b) => a.start - b.start || a.end - b.end);
-  if (!cues.length) {
-    throw new ExactDashError('dash_text_empty',
-      'DASH text AdaptationSet produced no cues.');
-  }
-  const first = periodPlans[0];
-  const durationSec = mpd.durationSec !== null && mpd.durationSec !== undefined
-    ? mpd.durationSec
-    : Math.max(...allSegments.map(({segment}) => segment.endSec),
-        cues[cues.length - 1].end);
-  return {
-    cues: cues.slice(0, maxCues),
-    language: first.language || '',
-    durationSec,
-    segmentCount: allSegments.length,
-    format: first.format,
-    rendition: {
-      id: first.adaptation.id,
-      adaptationSetId: first.adaptation.id,
-      representationId: first.representation.id,
+      let initInfo = await getInitInfo(segment);
+      const ownInit = parseTextInitInfo(bytes);
+      if (ownInit.drm) {
+        throw new ExactDashError('dash_text_drm_protected',
+          'DASH text segment carries encrypted sample entries ' +
+          '(enca/encv/sinf); refusing — never decrypted.');
+      }
+      if (!initInfo?.timescale && ownInit.timescale) initInfo = ownInit;
+      const format = initInfo?.format ||
+        (plan.format === 'wvtt' ? 'wvtt' : 'stpp');
+      const sampleTimescale = initInfo?.timescale || plan.timescale || 1000;
+      const samples = parseTextSamples(bytes, initInfo);
+      if (!samples.length) {
+        warnings.push(
+          `segment ${segment.number} (period ${plan.period.index}): ` +
+          'no stpp/wvtt samples parsed');
+        continue;
+      }
+      const firstMediaSec = samples[0].presentationTicks !== null
+        ? samples[0].presentationTicks / sampleTimescale : null;
+      const anchorShift = segment.isWholeFile ? 0
+        : mediaStartSec !== null
+          ? segment.startSec - (periodStart + mediaStartSec - plan.ptoSec)
+          : firstMediaSec !== null
+            ? segment.startSec - (periodStart + firstMediaSec - plan.ptoSec)
+            : 0;
+      let elapsedSec = 0;
+      for (const sample of samples) {
+        const presentationTicks = sample.presentationTicks;
+        const sampleStart = presentationTicks !== null
+          ? periodStart + presentationTicks / sampleTimescale -
+            plan.ptoSec + anchorShift
+          : segment.startSec + elapsedSec;
+        const sampleDur = sample.durationTicks
+          ? sample.durationTicks / sampleTimescale
+          : Math.max(0, segment.endSec - sampleStart);
+        const sampleEnd = sampleStart + sampleDur;
+        elapsedSec += sampleDur;
+        if (format === 'wvtt') {
+          const texts = parseWvttSampleTexts(sample.bytes);
+          const rawCues = texts.map((text) => ({
+            start: sampleStart, end: sampleEnd, text,
+          }));
+          pushCues(rawCues, 0, sampleEnd);
+        } else {
+          const text = new TextDecoder().decode(sample.bytes);
+          if (!text.includes('<')) continue;
+          const rawCues = parseTtmlCuesRaw(text)
+            .filter((cue) => Number.isFinite(cue.start) && cue.text);
+          if (!rawCues.length) continue;
+          const shift = chooseCueShift(rawCues, sampleStart, sampleEnd, [
+            sampleStart,
+            0,
+            periodStart,
+            ...(presentationTicks !== null
+              ? [sampleStart - presentationTicks / sampleTimescale] : []),
+          ]);
+          pushCues(rawCues, shift, sampleEnd);
+        }
+      }
+      if (cues.length >= maxCues) break;
+    }
+
+    cues.sort((a, b) => a.start - b.start || a.end - b.end);
+    if (!cues.length) {
+      throw new ExactDashError('dash_text_empty',
+        'DASH text AdaptationSet produced no cues.');
+    }
+    const first = periodPlans[0];
+    const durationSec = mpd.durationSec !== null && mpd.durationSec !== undefined
+      ? mpd.durationSec
+      : Math.max(...allSegments.map(({segment}) => segment.endSec),
+          cues[cues.length - 1].end);
+    return {
+      cues: cues.slice(0, maxCues),
       language: first.language || '',
-      name: textLabelOf(first.adaptation),
-      mimeType: splitMimeType(
-        first.representation.mimeType || first.adaptation.mimeType).type,
-      codecs: first.representation.codecs || first.adaptation.codecs || '',
+      durationSec,
+      segmentCount: allSegments.length,
       format: first.format,
-      forced: first.forced,
-      isDefault: first.isDefault,
-      roles: first.adaptation.roles,
-      bandwidth: first.representation.bandwidth,
-    },
-    directMedia: false,
-    warnings,
-    limitations: TEXT_LIMITATIONS,
+      rendition: {
+        id: first.adaptation.id,
+        adaptationSetId: first.adaptation.id,
+        representationId: first.representation.id,
+        language: first.language || '',
+        name: textLabelOf(first.adaptation),
+        mimeType: splitMimeType(
+          first.representation.mimeType || first.adaptation.mimeType).type,
+        codecs: first.representation.codecs || first.adaptation.codecs || '',
+        format: first.format,
+        forced: first.forced,
+        isDefault: first.isDefault,
+        roles: first.adaptation.roles,
+        bandwidth: first.representation.bandwidth,
+      },
+      directMedia: false,
+      warnings,
+      limitations: TEXT_LIMITATIONS,
+    };
   };
+
+  let lastTextErr = null;
+  for (let cIdx = 0; cIdx < maxTrackTries; cIdx++) {
+    try {
+      return await tryDownloadTextTrack(cIdx);
+    } catch (err) {
+      if (err?.code === 'aborted' || signal?.aborted || err?.code === 'dash_text_drm_protected') {
+        throw err;
+      }
+      lastTextErr = err;
+    }
+  }
+  throw lastTextErr;
 }
 
 export default downloadExactDashAudio;

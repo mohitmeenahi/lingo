@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_appName__",
-  "short_name": "Lingo",
+  "short_name": "CaptionFlow",
   "description": "__MSG_appDescription__",
   "version": "2.0.0",
   "default_locale": "en",
@@ -13,18 +13,21 @@
     "storage",
     "scripting",
     "webRequest",
-    "declarativeNetRequestWithHostAccess"
+    "declarativeNetRequestWithHostAccess",
+    "downloads",
+    "alarms"
   ],
   "optional_permissions": [
-    "downloads"
+    "nativeMessaging",
+    "identity"
   ],
   "host_permissions": [
     "https://generativelanguage.googleapis.com/*",
-    "https://www.youtube.com/*",
-    "https://youtube.com/*"
-  ],
-  "optional_host_permissions": [
     "https://api.groq.com/*",
+    "https://www.youtube.com/*",
+    "https://youtube.com/*",
+    "https://*.youtube.com/*",
+    "https://*.googlevideo.com/*",
     "<all_urls>"
   ],
   "background": {
@@ -53,7 +56,8 @@
       ],
       "matches": [
         "<all_urls>"
-      ]
+      ],
+      "use_dynamic_url": true
     }
   ],
   "content_security_policy": {

@@ -5,36 +5,62 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="icons/icon32.png" type="image/png">
+  <link rel="stylesheet" href="obsidian.css">
   <link rel="stylesheet" href="session.css">
-  <title>Lingo · Session</title>
+  <title>CaptionFlow · Session</title>
 </head>
-<body>
-  <div class="ambient" aria-hidden="true"><i class="orb orb-blue"></i><i class="orb orb-violet"></i><i class="orb orb-teal"></i></div>
-  <header class="topbar glass">
+<body class="ob-backdrop">
+  <div class="ambient-cursor-field" id="ambientCursorField" aria-hidden="true"></div>
+  <header class="topbar ob-glass">
     <span class="brand">
-      <span class="brand-mark"><img src="assets/lingo-logo.png" alt=""></span>
-      <span><b>Lingo</b><small>Session dashboard</small></span>
+      <span class="brand-mark"><img src="assets/logo.svg" alt="CaptionFlow logo"></span>
+      <span><b>CaptionFlow</b><small>Session dashboard</small></span>
     </span>
     <span class="top-actions">
       <span id="livePill" class="pill"><i class="dot"></i><span id="livePillText">Checking…</span></span>
-      <button id="refreshButton" class="ghost-button" type="button">Refresh</button>
+      <button id="sessionExactToggle" class="exact-toggle-pill" type="button" role="switch" aria-checked="false" title="Toggle Precision Mode (enhanced accuracy &amp; synchronization)">
+        <span>Precision Mode</span>
+        <span class="exact-toggle-switch" aria-hidden="true"><i></i></span>
+      </button>
+      <button id="retryExactButton" class="ghost-button accent ob-pill-glass" type="button"><span class="sk-sweep" aria-hidden="true" hidden></span>Retry Precision</button>
+      <button id="copyDebugButton" class="ghost-button" type="button">Copy debug log</button>
+      <button id="exportDebugButton" class="ghost-button" type="button">Export JSON</button>
+      <button id="refreshButton" class="ghost-button" type="button" title="Refresh status">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>Refresh</span>
+      </button>
     </span>
   </header>
 
   <main class="shell">
-    <section class="card glass" aria-labelledby="currentHeading">
+    <section id="actionBanner" class="card ob-glass action-banner" hidden>
+      <div class="action-banner-body">
+        <span class="action-badge">Action needed</span>
+        <div>
+          <h2 id="actionBannerTitle">Unlock background audio download</h2>
+          <p id="actionBannerText"></p>
+        </div>
+      </div>
+      <div class="action-banner-btns">
+        <button id="actionBannerBtn" class="pill-cta" type="button">Allow Groq Whisper &amp; Retry</button>
+        <button id="actionSettingsBtn" class="ghost-button" type="button">Open Settings</button>
+        <button id="actionBannerDismiss" class="ghost-button" type="button" aria-label="Dismiss banner">Dismiss</button>
+      </div>
+    </section>
+
+    <section class="card ob-glass" aria-labelledby="currentHeading">
       <div class="card-head">
         <h1 id="currentHeading">Current session</h1>
         <span id="exactPhase" class="phase">—</span>
       </div>
       <div id="currentEmpty" class="empty">
-        No exact preparation running. Open a video and press Start in Lingo —
-        live captions run immediately while the exact caption file prepares here.
+        <span id="currentEmptyText">No active session. Open a video and press Start in CaptionFlow — live captions, subtitle discovery, and Precision synchronization run automatically.</span>
+        <button id="emptyEnableExactBtn" class="ghost-button accent" type="button" hidden>Turn Precision Mode ON</button>
       </div>
       <div id="currentBody" hidden>
         <h2 id="videoTitle" class="video-title"></h2>
         <a id="videoUrl" class="video-url" target="_blank" rel="noreferrer"></a>
-        <div class="progress" role="progressbar" aria-label="Exact preparation progress">
+        <div class="progress" role="progressbar" aria-label="Precision preparation progress">
           <i id="progressBar"></i>
         </div>
         <div class="stats">
@@ -48,33 +74,50 @@
           <div class="stat"><small>Languages</small><b id="statLanguages">—</b></div>
         </div>
         <p id="exactError" class="error" role="alert" hidden></p>
+        <section id="chunksPanel" class="chunks-panel" hidden aria-labelledby="chunksHeading">
+          <div class="chunks-head">
+            <div class="chunks-head-main">
+              <h3 id="chunksHeading">Audio &amp; caption chunks</h3>
+              <span id="chunksMeta" class="chunks-meta"></span>
+            </div>
+            <div class="chunks-actions">
+              <button id="exportCurrentSrtBtn" class="row-button" type="button" hidden>Download SRT</button>
+            </div>
+          </div>
+          <div id="chunkGrid" class="chunk-grid"></div>
+        </section>
         <p class="hint" id="currentHint"></p>
+        <div id="diagPanel" class="diag-strip" hidden>
+          <span class="diag-label">Diagnostics</span>
+          <span id="diagSummary" class="diag-items"></span>
+        </div>
         <div class="attempts" aria-labelledby="attemptsHeading">
           <div class="attempts-head">
             <h3 id="attemptsHeading">Source attempts</h3>
             <span id="attemptsSummary" class="phase">—</span>
           </div>
-          <p class="hint">All sources race in parallel, in this priority
-            order: saved file → YouTube subtitles → subtitle file → loaded
-            player cues → HLS subtitles → provider adapter → HLS audio →
-            DASH audio → audio file → direct audio track → segment
-            template → MSE captured audio → same-tab clone. Temporary
-            failures (network, timeout, server errors) retry automatically
-            with a pause before falling back.</p>
+          <p class="hint">Sources race in parallel by priority; the fastest valid audio or subtitle source wins.</p>
+          <details class="ladder-details">
+            <summary>Priority order (20 rungs · audio-only)</summary>
+            <p class="hint">Saved file → YouTube subtitles → YouTube audio → subtitle file → loaded player cues → HLS subtitles → DASH subtitles → provider adapter → embed extractor → external subtitles → HLS audio → DASH audio → audio file → direct audio track → segment template → HLS muxed audio (video discarded per segment) → DASH muxed audio (video discarded per segment) → local yt-dlp helper → MSE captured audio → rolling PCM fallback.</p>
+          </details>
           <div id="attemptsEmpty" class="empty">No attempts yet.</div>
           <ol id="attemptList" class="attempt-list"></ol>
+          <details id="skippedGroup" class="skipped-group" hidden>
+            <summary id="skippedSummary">Other source types not present on this site</summary>
+            <ol id="skippedList" class="attempt-list compact"></ol>
+          </details>
         </div>
       </div>
       <p class="hint" id="liveHint"></p>
     </section>
 
-    <section class="card glass" aria-labelledby="cacheHeading">
+    <section class="card ob-glass" aria-labelledby="cacheHeading">
       <div class="card-head">
         <h1 id="cacheHeading">Saved caption files</h1>
         <span id="cacheSummary" class="phase">—</span>
       </div>
-      <p class="hint">Complete exact files are saved on this device (up to 100).
-        Replaying the same video loads exact captions instantly — no regeneration.</p>
+      <p class="hint">Complete caption files and automatic 2-minute checkpoints are saved on this device (up to 1,000 files). Seeking or replaying loads saved captions instantly without re-processing.</p>
       <div id="cacheEmpty" class="empty">No saved caption files yet.</div>
       <ul id="cacheList" class="cache-list"></ul>
     </section>
@@ -83,5 +126,6 @@
   <script src="exact-engine.js"></script>
   <script src="exact-failover.js"></script>
   <script src="session.js"></script>
+  <script type="module" src="session-motion.mjs"></script>
 </body>
 </html>

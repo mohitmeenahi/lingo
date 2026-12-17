@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — AIによるリアルタイム吹き替えと字幕"
+    "message": "CaptionFlow — Every Word in Sync."
   },
   "appDescription": {
-    "message": "選択したタブの音声をAIで翻訳。リアルタイム吹き替え、二言語字幕、同期プレーヤーを利用できます。"
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — AIによるリアルタイム吹き替えと字幕"
+    "message": "CaptionFlow — Every Word in Sync."
   }
 }

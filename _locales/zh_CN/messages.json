@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — AI 实时配音与字幕"
+    "message": "CaptionFlow — Every Word in Sync."
   },
   "appDescription": {
-    "message": "用 AI 为网页视频和音频添加实时配音与双语字幕；也可在同步播放器中暂停、跳转和导出视频。"
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — AI 实时配音与字幕"
+    "message": "CaptionFlow — Every Word in Sync."
   }
 }

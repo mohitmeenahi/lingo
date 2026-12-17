@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — พากย์สดและคำบรรยายด้วย AI"
+    "message": "CaptionFlow — Every Word in Sync."
   },
   "appDescription": {
-    "message": "แปลเสียงจากแท็บที่คุณเลือกด้วย AI พร้อมเสียงพากย์สด คำบรรยายสองภาษา และเครื่องเล่นที่ซิงก์กัน"
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — พากย์สดและคำบรรยายด้วย AI"
+    "message": "CaptionFlow — Every Word in Sync."
   }
 }

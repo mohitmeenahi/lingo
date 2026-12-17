@@ -32,7 +32,7 @@
 // Honest limitations (see also LIMITATIONS export):
 //  - One numeric field only. Per-segment signed tokens, rotating CDN hosts,
 //    hash-named segments and $Time$-style DASH templates cannot be inferred
-//    (every non-index byte must match) — those fall back to live/clone.
+//    (every non-index byte must match) — those fall back to live/PCM.
 //  - Existence must be contiguous between first and last segment; a gap
 //    (ad insertion, live window) fails the rung instead of guessing timing.
 //  - Segment timing assumes uniform segment duration and that the first
@@ -47,7 +47,7 @@
 
 import {
   sniffContainer, transmuxTsAudio, transmuxAdtsAudio, parseMp3Frames,
-  planChunks
+  stripMuxedTsSegment, planChunks
 } from './exact-hls.js';
 
 export const LIMITATIONS = Object.freeze([
@@ -74,7 +74,7 @@ const SEGMENT_EXTS = new Set([
   'mp4', 'm4a', 'aac', 'mp3', 'webm', 'ogg', 'oga', 'opus'
 ]);
 const INIT_RE = /(?:^|[/_-])init(?:[-_][^/]*)?\.(?:mp4|webm|m4s)$/i;
-const TOKEN_QUERY_KEY = /^(?:token|sig|signature|expires?|exp|auth|key|policy|hdnea|hdnts|session|jwt|access_token)$/i;
+const TOKEN_QUERY_KEY = /^(?:token|sig|signature|expires?|exp|auth|key|policy|hdnea|hdnts|hdntl|session|jwt|access_token|t|ts|e|h|hmac|md5|hash|nonce|verify|x-amz-signature|x-goog-signature)$/i;
 const INDEX_QUERY_KEY = /^(?:sq|seg|segment|chunk|index|idx|part|fragment|frag|seq|sequence|n|i|num|number)$/i;
 const SEG_WORD = /^(?:seg|segment|chunk|part|fragment|frag|media|audio|video|file|track|stream)$/i;
 const AUDIO_TOKEN = /(?:^|[/_.\-])(?:audio|aud|aac|mp4a|opus|vorbis|mp3|m4a|ac-?3|ec-?3|sound|voice)(?:[/_.\-]|\d|$)|[/]a[/]/i;
@@ -333,20 +333,20 @@ function makeFetcher(opts, stats) {
         lastError = err;
         if (attempt < retries) { stats.retries++; await sleep(300 * (attempt + 1), opts.signal); continue; }
         throw new ExactSegmentsError('segment_fetch_failed',
-          `Segment fetch failed: ${url}`, {url, cause: lastError});
+          'Segment fetch failed', {cause: lastError});
       }
       if (res.status === 404 || res.status === 410) {
         await res.body?.cancel?.().catch(() => {});
         if (allowAbsent) return null;
         throw new ExactSegmentsError('segment_gap',
-          `Segment missing inside the discovered range: ${url}`,
-          {url, status: res.status});
+          'Segment missing inside the discovered range',
+          {status: res.status});
       }
       if (res.status === 401 || res.status === 403) {
         await res.body?.cancel?.().catch(() => {});
         throw new ExactSegmentsError('segment_forbidden',
-          `Segment fetch ${res.status} (signed URL expired?): ${url}`,
-          {url, status: res.status});
+          `Segment fetch ${res.status} (signed URL expired?)`,
+          {status: res.status});
       }
       if (!res.ok) {
         await res.body?.cancel?.().catch(() => {});
@@ -356,30 +356,30 @@ function makeFetcher(opts, stats) {
           continue;
         }
         throw new ExactSegmentsError('segment_http',
-          `Segment fetch ${res.status}: ${url}`, {url, status: res.status});
+          `Segment fetch ${res.status}`, {status: res.status});
       }
       if (res.contentLength > cap) {
         await res.body?.cancel?.().catch(() => {});
         throw new ExactSegmentsError('segment_too_large',
-          `Segment declares ${res.contentLength} bytes (cap ${cap}): ${url}`,
-          {url, contentLength: res.contentLength});
+          `Segment declares ${res.contentLength} bytes (cap ${cap})`,
+          {contentLength: res.contentLength});
       }
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.length > cap) {
         throw new ExactSegmentsError('segment_too_large',
-          `Segment is ${bytes.length} bytes (cap ${cap}): ${url}`, {url});
+          `Segment is ${bytes.length} bytes (cap ${cap})`);
       }
       stats.bytesFetched += bytes.length;
       return {bytes, contentType: res.contentType, status: res.status};
     }
-    throw lastError || new ExactSegmentsError('segment_fetch_failed', `Segment fetch failed: ${url}`, {url});
+    throw lastError || new ExactSegmentsError('segment_fetch_failed', 'Segment fetch failed');
   }
 
   // Existence probe: HEAD first (cheap), Range-GET fallback when HEAD is
   // not implemented. Soft-404s (200 text/html, empty body) count as absent.
   // 401/403 is 'forbidden', NOT absent: the caller re-checks a known-good
   // observed URL to tell token expiry from a missing segment.
-  async function probeExists(url) {
+  async function probeExists(url, attempt = 0) {
     stats.probes++;
     let res = await raw(url, {method: 'HEAD'}).catch((err) => {
       if (opts.signal?.aborted) throw err;
@@ -393,8 +393,13 @@ function makeFetcher(opts, stats) {
       if (exists) return 'exists';
       if (res.status === 404 || res.status === 410) return 'absent';
       if (res.status === 401 || res.status === 403) return 'forbidden';
+      if ([429, 500, 502, 503, 504].includes(res.status) && attempt < retries) {
+        stats.retries++;
+        await sleep(300 * (attempt + 1) + Math.random() * 100, opts.signal);
+        return probeExists(url, attempt + 1);
+      }
       throw new ExactSegmentsError('segment_probe_failed',
-        `Probe ${res.status}: ${url}`, {url, status: res.status});
+        `Probe ${res.status}`, {status: res.status});
     }
     if (res.status === 200 || res.status === 206) {
       if (res.contentType === 'text/html' || res.contentLength === 0
@@ -403,12 +408,13 @@ function makeFetcher(opts, stats) {
     }
     if (res.status === 404 || res.status === 410) return 'absent';
     if (res.status === 401 || res.status === 403) return 'forbidden';
-    if ([429, 500, 502, 503, 504].includes(res.status)) {
-      await sleep(300, opts.signal);
-      return probeExists(url);
+    if ([429, 500, 502, 503, 504].includes(res.status) && attempt < retries) {
+      stats.retries++;
+      await sleep(300 * (attempt + 1) + Math.random() * 100, opts.signal);
+      return probeExists(url, attempt + 1);
     }
     throw new ExactSegmentsError('segment_probe_failed',
-      `Probe ${res.status}: ${url}`, {url, status: res.status});
+      `Probe ${res.status}`, {status: res.status});
   }
 
   return {getBytes, probeExists, maxSegmentBytes};
@@ -520,10 +526,13 @@ function gateFormat(template, probe, init, opts, warnings) {
 
   if (sniff.container === 'ts' || template.ext === 'ts' || template.ext === 'm2ts') {
     // Transmux is the gate: it throws video_track_present on a video PMT
-    // stream and yields the exact segment duration.
+    // stream (unless allowMuxed) and yields the exact segment duration.
     let transmux;
     try {
-      transmux = transmuxTsAudio(bytes, {preferredLanguage: opts.language});
+      transmux = transmuxTsAudio(bytes, {
+        allowMuxed: Boolean(opts.allowMuxed),
+        preferredLanguage: opts.language
+      });
     } catch (err) { throw asSegmentsError(err); }
     return {
       container: 'ts', codec: transmux.codec,
@@ -586,6 +595,10 @@ function gateFormat(template, probe, init, opts, warnings) {
         'Segment contains a video track; refusing (audio-only rule).');
     }
     if (sniff.hasAudio) {
+      if (!opts.allowNotWhisperReady) {
+        throw new ExactSegmentsError('segment_needs_transmux',
+          'Standalone MP4 segments (moov per segment) are not Whisper-ready as a concatenation.');
+      }
       warnings.push('standalone MP4 segments (moov per segment): concatenated ' +
         'chunks are not Whisper-ready');
       return {container: 'standalone-mp4', codec: null, segmentDurationSec: null};
@@ -636,7 +649,7 @@ function gateFormat(template, probe, init, opts, warnings) {
  * ranges, or a template whose neighbours do not exist.
  */
 export async function validateSegmentTemplate(template, opts = {}) {
-  const stats = opts._stats || {probes: 0, bytesFetched: 0, retries: 0, segmentsFetched: 0};
+  const stats = opts._stats || {probes: 0, bytesFetched: 0, retries: 0, segmentsFetched: 0, discardedBytes: 0};
   const fetcher = makeFetcher(opts, stats);
   const warnings = [];
   const maxProbes = opts.maxProbes ?? 80;
@@ -677,7 +690,7 @@ export async function validateSegmentTemplate(template, opts = {}) {
     const bareFragment = !sniff.hasAudio && !sniff.hasVideo;
     if (bareFragment) {
       const directoryUrl = template.prefix.slice(0, template.prefix.lastIndexOf('/') + 1);
-      for (const name of ['init.mp4', 'init.m4s', 'audio-init.mp4']) {
+      for (const name of ['init.mp4', 'init.m4s', 'audio-init.mp4', 'init-audio.mp4', 'init-a.mp4', 'init.m4a']) {
         init = await fetchInit(directoryUrl + name, {allowAbsent: true});
         if (init && sniffContainer(init.bytes).hasAudio
             && !sniffContainer(init.bytes).hasVideo) {
@@ -899,8 +912,13 @@ async function downloadFromTemplate(template, opts, stats) {
   const concurrency = clamp(opts.concurrency ?? 8, 1, 8);
 
   const buffers = new Array(count).fill(null);
-  buffers[segments.findIndex((s) => s.value === validated.probe.value)] =
-    validated.probe.bytes;
+  const tsStripState = validated.container === 'ts' && opts.allowMuxed ? {} : null;
+  const probeIdx = segments.findIndex((s) => s.value === validated.probe.value);
+  if (probeIdx >= 0) {
+    buffers[probeIdx] = tsStripState
+      ? stripMuxedTsSegment(validated.probe.bytes, tsStripState).bytes
+      : validated.probe.bytes;
+  }
   stats.segmentsFetched++; // the probe segment
 
   const chunkWaiters = chunks.map(() => {
@@ -919,23 +937,64 @@ async function downloadFromTemplate(template, opts, stats) {
 
   let fatal = null;
   let cursor = 0;
+  const MAX_BUFFERED_BYTES = opts.maxBufferedBytes ?? 32 * 1024 * 1024;
+  let bufferedBytes = probeIdx >= 0 ? (buffers[probeIdx]?.byteLength || 0) : 0;
+  let activeChunkIdx = 0;
+  let bpWaiters = [];
+  const releaseBackpressure = () => {
+    const waiters = bpWaiters;
+    bpWaiters = [];
+    for (const fn of waiters) fn();
+  };
+  const waitBackpressure = async (segIdx) => {
+    while (!fatal && !ctl.signal.aborted && bufferedBytes >= MAX_BUFFERED_BYTES) {
+      const neededSoon = segToChunks[segIdx].some((ci) => ci <= activeChunkIdx + 1);
+      if (neededSoon) break;
+      await new Promise((resolve) => {
+        const onAbort = () => resolve();
+        ctl.signal.addEventListener('abort', onAbort, {once: true});
+        bpWaiters.push(() => {
+          ctl.signal.removeEventListener('abort', onAbort);
+          resolve();
+        });
+      });
+    }
+  };
   const worker = async () => {
     while (!fatal && cursor < order.length) {
       const i = order[cursor++];
       if (buffers[i]) continue;
       try {
+        await waitBackpressure(i);
+        if (fatal || ctl.signal.aborted) { releaseBackpressure(); return; }
         const url = segmentTemplateUrl(validated.template, segments[i].value);
         const {bytes, contentType} = await fetcher.getBytes(url);
         if (contentType === 'text/html' || !bytes.length) {
           throw new ExactSegmentsError('segment_gap',
             `Segment ${segments[i].value} returned ${contentType || 'an empty body'} ` +
-            'inside the discovered range.', {url});
+            'inside the discovered range.');
         }
         if (stats.bytesFetched > maxTotalBytes) {
           throw new ExactSegmentsError('segments_too_large',
             `Segment download exceeded ${maxTotalBytes} bytes; aborting.`);
         }
-        buffers[i] = bytes;
+        if (validated.container === 'ts') {
+          if (tsStripState) {
+            const stripped = stripMuxedTsSegment(bytes, tsStripState);
+            buffers[i] = stripped.bytes;
+            stats.discardedBytes = (stats.discardedBytes || 0) + stripped.discardedBytes;
+          } else {
+            const segSniff = sniffContainer(bytes);
+            if (segSniff.hasVideo) {
+              throw new ExactSegmentsError('video_track_present',
+                'TS segment contains a video stream; aborting (audio-only rule).');
+            }
+            buffers[i] = bytes;
+          }
+        } else {
+          buffers[i] = bytes;
+        }
+        bufferedBytes += buffers[i]?.byteLength || 0;
         stats.segmentsFetched++;
         opts.onProgress?.({
           fetched: stats.segmentsFetched, total: count,
@@ -947,6 +1006,7 @@ async function downloadFromTemplate(template, opts, stats) {
       } catch (err) {
         if (!fatal) fatal = err;
         ctl.abort();
+        releaseBackpressure();
         for (const waiter of chunkWaiters) waiter.resolve();
         return;
       }
@@ -958,6 +1018,8 @@ async function downloadFromTemplate(template, opts, stats) {
   const outChunks = [];
   try {
     for (let ci = 0; ci < chunks.length; ci++) {
+      activeChunkIdx = ci;
+      releaseBackpressure();
       await chunkWaiters[ci].promise;
       if (fatal) throw fatal;
       throwIfAborted(opts.signal);
@@ -972,6 +1034,7 @@ async function downloadFromTemplate(template, opts, stats) {
       if (validated.container === 'ts') {
         try {
           transmux = transmuxTsAudio(segmentBuffers, {
+            allowMuxed: Boolean(opts.allowMuxed),
             preferredLanguage: opts.language
           });
         } catch (err) { throw asSegmentsError(err); }
@@ -1024,16 +1087,22 @@ async function downloadFromTemplate(template, opts, stats) {
         }
       }
       await opts.onChunk?.(chunk);
-      outChunks.push(opts.keepBlobs === false && opts.onChunk
-        ? {...chunk, blob: undefined} : chunk);
+      if (opts.keepBlobs === false) chunk.blob = null;
+      outChunks.push(opts.keepBlobs === false
+        ? {...chunk, blob: null} : chunk);
       for (let i = plan.overlapSegFrom; i < plan.overlapSegTo; i++) {
-        if (--refCount[i] === 0) buffers[i] = null;
+        if (--refCount[i] === 0 && buffers[i] != null) {
+          bufferedBytes = Math.max(0, bufferedBytes - (buffers[i].byteLength || 0));
+          buffers[i] = null;
+        }
       }
+      releaseBackpressure();
     }
     await workersDone;
     if (fatal) throw fatal;
   } catch (err) {
     ctl.abort();
+    releaseBackpressure();
     await workersDone.catch(() => {});
     throw err;
   }
@@ -1089,7 +1158,7 @@ export async function downloadExactSegmentAudio(observations, opts = {}) {
     throwIfAborted(opts.signal);
     const stats = {
       probes: 0, bytesFetched: 0, retries: 0, segmentsFetched: 0,
-      templatesTried: attempts.length + 1, startedAt: Date.now()
+      discardedBytes: 0, templatesTried: attempts.length + 1, startedAt: Date.now()
     };
     try {
       return await downloadFromTemplate(template, opts, stats);

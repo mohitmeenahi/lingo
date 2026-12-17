@@ -40,14 +40,18 @@ function harness() {
   return {arbiter, events, advance, add};
 }
 
-test('ladder priority: docs-20 order, subtitles before audio, pcm rolling last', () => {
+test('ladder priority: 20 rungs, subtitles before audio, pcm rolling last (no removed clone rung)', () => {
   assert.deepEqual(LADDER, [
-    'cache', 'youtube-timedtext', 'subtitle-track', 'cue-track',
-    'hls-subtitle-rendition', 'dash-text-rendition', 'provider', 'hls-audio-rendition',
+    'cache', 'youtube-timedtext', 'youtube-audio', 'subtitle-track', 'cue-track',
+    'hls-subtitle-rendition', 'dash-text-rendition', 'provider',
+    'embed-extractor', 'external-subtitles', 'hls-audio-rendition',
     'dash-audio-rendition', 'audio-file', 'direct-audio-track',
-    'segment-template', 'hls-muxed-audio', 'mse-capture', 'clone-fallback',
+    'segment-template', 'hls-muxed-audio', 'dash-muxed-audio', 'native-ytdlp', 'mse-capture',
     'pcm-rolling'
   ]);
+  assert.equal(LADDER.length, 20);
+  assert.equal(LADDER.includes('clone-' + 'fallback'), false);
+  assert.equal(LADDER[LADDER.length - 1], 'pcm-rolling');
   assert.ok(GRACE_MS['youtube-timedtext'] > GRACE_MS['hls-audio-rendition']);
   // Every rung has a dashboard label + grace entry; subtitle rungs earn
   // a longer grace than audio rungs.
@@ -59,10 +63,12 @@ test('ladder priority: docs-20 order, subtitles before audio, pcm rolling last',
   assert.ok(GRACE_MS['hls-subtitle-rendition'] > GRACE_MS['hls-audio-rendition']);
   assert.ok(PRIORITY['provider'] < PRIORITY['hls-audio-rendition']);
   assert.ok(PRIORITY['segment-template'] < PRIORITY['hls-muxed-audio']);
-  assert.ok(PRIORITY['hls-muxed-audio'] < PRIORITY['mse-capture']);
+  assert.ok(PRIORITY['hls-muxed-audio'] < PRIORITY['dash-muxed-audio']);
+  assert.ok(PRIORITY['dash-muxed-audio'] < PRIORITY['native-ytdlp']);
   assert.equal(GRACE_MS['hls-muxed-audio'], 0);
-  assert.ok(PRIORITY['mse-capture'] < PRIORITY['clone-fallback']);
-  assert.ok(PRIORITY['clone-fallback'] < PRIORITY['pcm-rolling']);
+  assert.equal(GRACE_MS['dash-muxed-audio'], 0);
+  assert.ok(PRIORITY['native-ytdlp'] < PRIORITY['mse-capture']);
+  assert.ok(PRIORITY['mse-capture'] < PRIORITY['pcm-rolling']);
 });
 
 test('new rung reason codes: plain language + transient classification', () => {
@@ -74,8 +80,14 @@ test('new rung reason codes: plain language + transient classification', () => {
     'mse_no_chunk', 'no_muxed_variant', 'muxed_unknown_container',
     'muxed_fmp4_no_init', 'muxed_fmp4_no_audio', 'muxed_fmp4_encrypted',
     'muxed_fmp4_unsupported', 'hls_muxed_needs_transmux',
+    'mse_muxed_or_encrypted', 'native_not_configured',
+    'native_host_missing', 'native_unavailable', 'native_no_audio',
+    'native_failed', 'fragmented_mp4_no_audio', 'fragmented_mp4_encrypted',
+    'fragmented_mp4_unsupported', 'exact_chunk_split_failed',
     'pcm_not_present', 'exact_pcm_silent',
-    'exact_pcm_transcribe_failed', 'exact_pcm_failed'
+    'exact_pcm_transcribe_failed', 'exact_pcm_failed',
+    'no_embed_url', 'embed_no_candidates', 'no_external_imdb_id',
+    'external_subtitles_empty', 'external_subtitles_mismatch'
   ]) {
     assert.match(plainReason(code), /\.$/, code);
     assert.equal(isTransient(code), false, code);
@@ -194,4 +206,58 @@ test('attempt log carries priority + cancelled race-loser rows', () => {
   assert.equal(b.status, 'cancelled');
   assert.match(plainReason('race_lost'), /won the parallel race/);
   assert.equal(isTransient('race_lost'), false);
+});
+
+test('attempt log sanitizes URLs and signed tokens inside diag metadata', () => {
+  const log = new AttemptLog({now: () => 2000});
+  const secretPathToken = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const entry = log.begin({
+    source: 'hls-muxed-audio',
+    diag: {
+      url: `https://user:pass@cdn.example.com/${secretPathToken}/seg1.ts?token=SECRET123&exp=999`,
+      container: 'ts',
+      codecs: 'avc1.64001f,mp4a.40.2'
+    }
+  });
+  log.update(entry, {
+    diag: {stage: 'preflight_ok', packetSize: 188},
+    httpStatus: 200
+  });
+  const [saved] = log.toJSON();
+  assert.equal(saved.diag.url, 'https://cdn.example.com/<tok>/seg1.ts');
+  assert.ok(!JSON.stringify(saved).includes('SECRET123'));
+  assert.ok(!JSON.stringify(saved).includes('user:pass'));
+  assert.equal(saved.diag.stage, 'preflight_ok');
+  assert.equal(saved.diag.packetSize, 188);
+  assert.equal(saved.httpStatus, 200);
+});
+
+test('hls-muxed-audio and dash-muxed-audio unblock cleanly when pure audio rungs fail or lose grace', async () => {
+  const {arbiter, events, advance, add} = harness();
+  add('hls-audio', 'hls-audio-rendition');
+  add('dash-audio', 'dash-audio-rendition');
+  add('hls-muxed', 'hls-muxed-audio');
+  add('dash-muxed', 'dash-muxed-audio');
+
+  const hlsMuxedWin = arbiter.requestWin('hls-muxed');
+  const dashMuxedWin = arbiter.requestWin('dash-muxed');
+  assert.equal(arbiter.winnerId, null);
+
+  // Pure rungs fail -> hls-muxed-audio wins immediately over dash-muxed-audio.
+  arbiter.fail('hls-audio');
+  arbiter.fail('dash-audio');
+  assert.equal(await hlsMuxedWin, true);
+  assert.equal(await dashMuxedWin, false);
+  assert.deepEqual(events, ['winner:hls-muxed', 'cancel:dash-muxed']);
+
+  // Also test dash-muxed-audio winning once pure dash-audio-rendition fails or grace expires.
+  const h2 = harness();
+  h2.add('dash-audio', 'dash-audio-rendition');
+  h2.add('dash-muxed', 'dash-muxed-audio');
+  const win2 = h2.arbiter.requestWin('dash-muxed');
+  h2.advance(GRACE_MS['dash-audio-rendition'] - 1);
+  assert.equal(h2.arbiter.winnerId, null);
+  h2.advance(1);
+  assert.equal(await win2, true);
+  assert.deepEqual(h2.events, ['winner:dash-muxed', 'cancel:dash-audio']);
 });

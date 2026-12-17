@@ -6,8 +6,8 @@ import {
   detectProvider, parseJwMedia, parseVimeoConfig, parseCloudflareManifest,
   buildCloudflareUrls, parseBrightcoveVideo, parseBrightcovePlayerConfig,
   buildMuxUrls, parseMuxManifest, buildBunnyUrls, parseBunnyEmbed,
-  parseBunnyManifest, resolveProvider, resolveBrightcove, selectCaption,
-  PROVIDERS,
+  parseBunnyManifest, parseWistiaMedia, parseDailymotionMetadata,
+  resolveProvider, resolveBrightcove, selectCaption, PROVIDERS,
 } from './exact-providers.js';
 
 const jsonResponse = (body, status = 200) => ({
@@ -565,7 +565,48 @@ test('bunny resolve: no host + no embed probe = coded; opts.host skips embed fet
     `https://${BUNNY_HOST}/${BUNNY_ID}/captions/en.vtt`);
 });
 
-test('providers list includes mux + bunny', () => {
+test('wistia + dailymotion embed resolution rejects muxed video, keeps captions + HLS', async () => {
+  const {fetchFn} = mockFetch((url) => {
+    if (url.includes('fast.wistia.com/embed/medias/abc123def4.json')) {
+      return jsonResponse({
+        media: {
+          hashedId: 'abc123def4',
+          name: 'Demo Talk',
+          duration: 95,
+          captions: [{language: 'en', label: 'English', url: 'https://cdn.example/wistia-en.vtt', isDefault: true}],
+          assets: [
+            {type: 'mp4_video', ext: 'mp4', contentType: 'video/mp4', url: 'https://embed.wistia.com/deliveries/v.bin'},
+            {type: 'hls_video', ext: 'm3u8', contentType: 'application/x-mpegURL', url: 'https://embed.wistia.com/deliveries/master.m3u8'}
+          ]
+        }
+      });
+    }
+    if (url.includes('dailymotion.com/player/metadata/video/x8abcde')) {
+      return jsonResponse({
+        id: 'x8abcde',
+        title: 'DM Sample',
+        duration: 140,
+        subtitles: {data: {ja: {label: 'Japanese', urls: ['https://cdn.example/dm-ja.srt']}}},
+        qualities: {auto: [{type: 'application/x-mpegURL', url: 'https://vod.example/dm.m3u8'}]}
+      });
+    }
+    return jsonResponse({}, 404);
+  });
+
+  const w = await resolveProvider('https://fast.wistia.net/embed/iframe/abc123def4', {fetch: fetchFn});
+  assert.equal(w.provider, 'wistia');
+  assert.equal(w.identity, 'wistia:abc123def4');
+  assert.equal(w.rejected.muxedVideo, 1);
+  assert.equal(w.captions[0].url, 'https://cdn.example/wistia-en.vtt');
+  assert.equal(w.manifests[0].url, 'https://embed.wistia.com/deliveries/master.m3u8');
+
+  const d = await resolveProvider('https://www.dailymotion.com/embed/video/x8abcde', {fetch: fetchFn});
+  assert.equal(d.provider, 'dailymotion');
+  assert.equal(d.captions[0].url, 'https://cdn.example/dm-ja.srt');
+  assert.equal(d.manifests[0].url, 'https://vod.example/dm.m3u8');
+});
+
+test('providers list includes mux + bunny + wistia + dailymotion', () => {
   assert.deepEqual([...PROVIDERS],
-    ['jw', 'vimeo', 'cloudflare', 'brightcove', 'mux', 'bunny']);
+    ['jw', 'vimeo', 'cloudflare', 'brightcove', 'mux', 'bunny', 'wistia', 'dailymotion']);
 });

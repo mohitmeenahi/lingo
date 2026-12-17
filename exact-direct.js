@@ -141,7 +141,7 @@ export class ExactDirectError extends Error {
     this.name = 'ExactDirectError';
     this.code = code;
     // fallback:true => caller should drop to the next source on the ladder
-    // (subtitle track / HLS-DASH audio / same-tab clone / live), not retry
+    // (subtitle track / HLS-DASH audio / live), not retry
     // this URL unchanged.
     this.fallback = fallback;
     if (status) this.status = status;
@@ -202,7 +202,8 @@ function timeoutSignal(parent, ms) {
 class RangeReader {
   constructor(url, {fetchImpl, signal, headers = {}, credentials, timeoutMs = 30000, maxMetadataBytes} = {}) {
     this.url = url;
-    this.fetch = fetchImpl;
+    const rawFetch = fetchImpl || globalThis.fetch;
+    this.fetch = (...args) => rawFetch(...args);
     this.signal = signal;
     this.headers = headers;
     this.credentials = credentials;
@@ -282,6 +283,36 @@ class RangeReader {
         throw new ExactDirectError('metadata_too_large');
       }
     }
+    const maxSlice = purpose === 'audio' ? 224 * 1024 : wanted;
+    const result = new Uint8Array(wanted);
+    let cursor = start;
+    let emptyHops = 0;
+    let totalHops = 0;
+    while (cursor <= end) {
+      totalHops += 1;
+      if (totalHops > Math.max(64, Math.ceil(wanted / 1024) + 8)) {
+        throw new ExactDirectError('range_truncated');
+      }
+      const sliceEnd = Math.min(end, cursor + maxSlice - 1);
+      const part = await this.#readSingle(cursor, sliceEnd, purpose);
+      if (!part.length) {
+        emptyHops += 1;
+        if (emptyHops > 2) throw new ExactDirectError('range_truncated');
+        continue;
+      }
+      emptyHops = 0;
+      if (cursor - start + part.length > wanted) throw new ExactDirectError('range_mismatch');
+      result.set(part, cursor - start);
+      cursor += part.length;
+    }
+    if (purpose === 'metadata') {
+      this.stats.metadataBytes += result.length;
+      this.#storeCache(start, result);
+    }
+    return result;
+  }
+
+  async #readSingle(start, end, purpose) {
     let lastError = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       throwIfAborted(this.signal);
@@ -309,6 +340,7 @@ class RangeReader {
           }
           throw error;
         }
+        let maxExpected = end - start + 1;
         const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/u.exec(response.headers.get('content-range') || '');
         if (range) {
           const [rStart, rEnd] = [Number(range[1]), Number(range[2])];
@@ -321,21 +353,23 @@ class RangeReader {
             if (this.total !== null && this.total !== total) throw new ExactDirectError('file_changed');
             this.total = total;
           }
-          end = rEnd;
+          maxExpected = Math.max(0, rEnd - start + 1);
         }
         if (!this.contentType) this.contentType = response.headers.get('content-type') || '';
-        const bytes = await this.#readBodyCapped(response, end - start + 1);
-        if (bytes.length !== end - start + 1) throw new ExactDirectError('range_truncated');
+        const bytes = await this.#readBodyCapped(response, maxExpected);
+        if (!bytes.length) throw new ExactDirectError('range_truncated');
         this.stats.bytesFetched += bytes.length;
-        if (purpose === 'metadata') {
-          this.stats.metadataBytes += bytes.length;
-          this.#storeCache(start, bytes);
-        } else {
-          this.stats.audioBytes += bytes.length;
-        }
+        if (purpose === 'audio') this.stats.audioBytes += bytes.length;
         return bytes;
       } catch (error) {
-        if (error instanceof ExactDirectError) throw error;
+        if (error instanceof ExactDirectError) {
+          if (error.code === 'range_truncated' && attempt < 2) {
+            lastError = error;
+            await sleep(200 * (attempt + 1), this.signal);
+            continue;
+          }
+          throw error;
+        }
         if (this.signal?.aborted) throw abortError(this.signal);
         lastError = error;
         if (attempt < 2) { await sleep(400 * (attempt + 1), this.signal); continue; }
@@ -396,7 +430,7 @@ const mp4Child = (bytes, parent, type) =>
 const mp4Children = (bytes, parent, type) =>
   [...mp4Boxes(bytes, parent.dataStart, parent.end)].filter((box) => box.type === type);
 
-function parseMp4Track(moov, trak, movieTimescale) {
+function parseMp4Track(moov, trak, movieTimescale, {allowEmpty = false} = {}) {
   const view = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
   const mdia = mp4Child(moov, trak, 'mdia');
   if (!mdia) return null;
@@ -410,6 +444,8 @@ function parseMp4Track(moov, trak, movieTimescale) {
     ? u64Number(view, mdhd.dataStart + 24) : u32(view, mdhd.dataStart + 16);
   if (!timescale) return null;
   const tkhd = mp4Child(moov, trak, 'tkhd');
+  const tkhdVersion = tkhd ? moov[tkhd.dataStart] : 0;
+  const id = tkhd ? u32(view, tkhd.dataStart + (tkhdVersion === 1 ? 20 : 12)) : 0;
   const enabled = tkhd ? (view.getUint32(tkhd.dataStart) & 0x000001) !== 0 : true;
   // Edit list: only the common single-edit / leading-empty-edit shapes are
   // applied; anything more complex shifts by the first edit and is noted
@@ -431,7 +467,7 @@ function parseMp4Track(moov, trak, movieTimescale) {
     }
   }
   const track = {
-    handler, timescale, duration: durationUnits / timescale, enabled, shift,
+    id, handler, timescale, duration: durationUnits / timescale, enabled, shift,
     hdlrBytes: moov.slice(hdlr.start, hdlr.end),
     mdhdBytes: moov.slice(mdhd.start, mdhd.end)
   };
@@ -450,6 +486,9 @@ function parseMp4Track(moov, trak, movieTimescale) {
   const entry = {type: track.codec, start: entryStart, size: entrySize,
     headerSize: 8, dataStart: entryStart + 8, end: entryStart + entrySize};
   // AudioSampleEntry v0 fields; v1/v2 append more, these stay valid.
+  if (entry.dataStart + 28 > entry.end || entry.end > moov.length) {
+    throw new ExactDirectError('invalid_mp4');
+  }
   track.channels = view.getUint16(entry.dataStart + 16);
   track.sampleRate = u32(view, entry.dataStart + 24) / 65536;
   track.encrypted = track.codec === 'enca' ||
@@ -473,9 +512,14 @@ function parseMp4Track(moov, trak, movieTimescale) {
   };
   const sttsRuns = runs(stts, 4, false);
   const sampleCount = sttsRuns.reduce((sum, [count]) => sum + count, 0);
-  if (!sampleCount || sampleCount > MAX_MP4_SAMPLES) {
-    throw new ExactDirectError(sampleCount ? 'mp4_too_many_samples' : 'invalid_mp4');
+  if (!sampleCount) {
+    if (allowEmpty) {
+      track.samples = null;
+      return track;
+    }
+    throw new ExactDirectError('invalid_mp4');
   }
+  if (sampleCount > MAX_MP4_SAMPLES) throw new ExactDirectError('mp4_too_many_samples');
   const fixedSize = u32(view, stsz.dataStart + 4);
   if (u32(view, stsz.dataStart + 8) !== sampleCount) throw new ExactDirectError('invalid_mp4');
   const sizes = new Uint32Array(sampleCount);
@@ -625,12 +669,244 @@ function buildM4a(track, first, last, sampleData) {
   return file;
 }
 
+function parseSidxSegments(sidx, sidxEndPos) {
+  if (sidx.length < 28) return null;
+  const view = new DataView(sidx.buffer, sidx.byteOffset, sidx.byteLength);
+  const version = sidx[8];
+  const timescale = u32(view, 16);
+  if (!timescale) return null;
+  let cursor = version === 0 ? 28 : 36;
+  const firstOffset = version === 0 ? u32(view, 24) : u64Number(view, 28);
+  const earliest = version === 0 ? u32(view, 20) : u64Number(view, 20);
+  if (cursor + 4 > sidx.length) return null;
+  const refCount = view.getUint16(cursor + 2);
+  cursor += 4;
+  if (cursor + refCount * 12 > sidx.length || !refCount) return null;
+  const segments = [];
+  let bytePos = sidxEndPos + firstOffset;
+  let timeTicks = earliest;
+  for (let i = 0; i < refCount; i += 1) {
+    const word0 = u32(view, cursor);
+    const refType = (word0 >>> 31) & 1;
+    const size = word0 & 0x7fffffff;
+    const durTicks = u32(view, cursor + 4);
+    cursor += 12;
+    if (refType !== 0 || !size) return null; // hierarchical sidx falls back to box walk
+    const startSec = timeTicks / timescale;
+    const durationSec = durTicks / timescale;
+    segments.push({
+      start: bytePos,
+      end: bytePos + size - 1,
+      size,
+      startSec,
+      endSec: startSec + durationSec,
+      durationSec
+    });
+    bytePos += size;
+    timeTicks += durTicks;
+  }
+  return {segments, totalDurationSec: timeTicks / timescale};
+}
+
+function parseMoofTrackSamples(moof, pos, size, track, trex, runningDecode, readerTotal, out) {
+  const mView = new DataView(moof.buffer, moof.byteOffset, moof.byteLength);
+  const moofBox = {type: 'moof', start: 0, size: moof.length, headerSize: 8, dataStart: 8, end: moof.length};
+  for (const traf of mp4Children(moof, moofBox, 'traf')) {
+    const tfhd = mp4Child(moof, traf, 'tfhd');
+    if (!tfhd || tfhd.dataStart + 8 > tfhd.end) continue;
+    const tfhdFlags = u32(mView, tfhd.dataStart) & 0xffffff;
+    const tfhdTrackId = u32(mView, tfhd.dataStart + 4);
+    if (tfhdTrackId !== track.id) continue; // video/other track: ignore!
+    if (mp4Child(moof, traf, 'senc') || mp4Child(moof, traf, 'saiz')) {
+      throw new ExactDirectError('fragmented_mp4_encrypted');
+    }
+    let tfp = tfhd.dataStart + 8;
+    let baseDataOffset = null;
+    if (tfhdFlags & 0x000001) { baseDataOffset = u64Number(mView, tfp); tfp += 8; }
+    if (tfhdFlags & 0x000002) tfp += 4;
+    let defDur = trex.defDuration;
+    if (tfhdFlags & 0x000008) { defDur = u32(mView, tfp); tfp += 4; }
+    let defSize = trex.defSize;
+    if (tfhdFlags & 0x000010) { defSize = u32(mView, tfp); tfp += 4; }
+    const defaultBaseIsMoof = (tfhdFlags & 0x020000) !== 0;
+
+    const tfdt = mp4Child(moof, traf, 'tfdt');
+    if (tfdt) {
+      const v = moof[tfdt.dataStart];
+      runningDecode = v === 1
+        ? u64Number(mView, tfdt.dataStart + 4)
+        : u32(mView, tfdt.dataStart + 4);
+    }
+
+    let implicitCursor = baseDataOffset ?? (defaultBaseIsMoof ? pos : pos + size + 8);
+    for (const trun of mp4Children(moof, traf, 'trun')) {
+      if (trun.dataStart + 8 > trun.end) continue;
+      const trunVer = moof[trun.dataStart];
+      const trunFlags = u32(mView, trun.dataStart) & 0xffffff;
+      const count = u32(mView, trun.dataStart + 4);
+      if (out.sizes.length + count > MAX_MP4_SAMPLES) {
+        throw new ExactDirectError('mp4_too_many_samples');
+      }
+      let tp = trun.dataStart + 8;
+      let sampleCursor = implicitCursor;
+      if (trunFlags & 0x000001) {
+        const anchor = baseDataOffset ?? (defaultBaseIsMoof ? pos : pos);
+        sampleCursor = anchor + mView.getInt32(tp);
+        tp += 4;
+      }
+      if (trunFlags & 0x000004) tp += 4; // first_sample_flags
+      for (let i = 0; i < count && tp <= trun.end; i += 1) {
+        const dur = (trunFlags & 0x000100) ? u32(mView, tp) : defDur;
+        if (trunFlags & 0x000100) tp += 4;
+        const sz = (trunFlags & 0x000200) ? u32(mView, tp) : defSize;
+        if (trunFlags & 0x000200) tp += 4;
+        if (trunFlags & 0x000400) tp += 4; // sample_flags
+        let ctts = 0;
+        if (trunFlags & 0x000800) {
+          ctts = trunVer === 1 ? mView.getInt32(tp) : u32(mView, tp);
+          tp += 4;
+        }
+        if (!sz || sampleCursor < 0) throw new ExactDirectError('invalid_mp4');
+        if (readerTotal !== null && sampleCursor + sz > readerTotal) {
+          throw new ExactDirectError('invalid_mp4');
+        }
+        out.sizes.push(sz);
+        out.offsets.push(sampleCursor);
+        out.deltas.push(dur);
+        out.ctts.push(ctts);
+        out.pres.push((runningDecode + ctts) / track.timescale + track.shift);
+        sampleCursor += sz;
+        runningDecode += dur;
+      }
+      implicitCursor = sampleCursor;
+    }
+  }
+  return runningDecode;
+}
+
+async function probeFragmentedMp4(reader, signal, moov, moovBox, startPos, {
+  sawFtyp, movieTimescale, movieDuration
+}) {
+  const mvex = mp4Child(moov, moovBox, 'mvex');
+  if (!mvex) throw new ExactDirectError('fragmented_mp4');
+  const mvexView = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+  const trexByTrack = new Map();
+  for (const trex of mp4Children(moov, mvex, 'trex')) {
+    if (trex.dataStart + 20 > trex.end) continue;
+    const tid = u32(mvexView, trex.dataStart + 4);
+    trexByTrack.set(tid, {
+      defDuration: u32(mvexView, trex.dataStart + 12),
+      defSize: u32(mvexView, trex.dataStart + 16),
+      defFlags: u32(mvexView, trex.dataStart + 20)
+    });
+  }
+  const tracks = mp4Children(moov, moovBox, 'trak')
+    .map((trak) => parseMp4Track(moov, trak, movieTimescale, {allowEmpty: true}))
+    .filter(Boolean);
+  const audioTracks = tracks.filter((t) => t.handler === 'soun' && t.id);
+  if (!audioTracks.length) throw new ExactDirectError('fragmented_mp4_no_audio');
+  const track = audioTracks.find((t) => t.enabled && MP4_AUDIO_CODECS.has(t.codec))
+    || audioTracks.find((t) => MP4_AUDIO_CODECS.has(t.codec));
+  if (!track) {
+    const drm = audioTracks.some((t) => t.encrypted);
+    throw new ExactDirectError(drm ? 'fragmented_mp4_encrypted' : 'fragmented_mp4_unsupported');
+  }
+  if (track.encrypted) throw new ExactDirectError('fragmented_mp4_encrypted');
+
+  const trex = trexByTrack.get(track.id) || {defDuration: 0, defSize: 0, defFlags: 0};
+  const hasVideoTrack = tracks.some((t) => t.handler === 'vide');
+
+  // fMP4 with sidx (audio-only OR muxed): read the single Segment Index box
+  // once (~5KB) instead of walking hundreds of moof boxes. When muxed,
+  // buildChunk reads only moof headers + audio sample byte ranges.
+  {
+    const firstHead = await reader.readUpTo(startPos, 8, 'metadata');
+    if (firstHead.length >= 8 && ascii(firstHead, 4, 4) === 'sidx') {
+      const fView = new DataView(firstHead.buffer, firstHead.byteOffset, firstHead.byteLength);
+      let sidxSize = u32(fView, 0);
+      if (sidxSize === 1) {
+        const ext = await reader.read(startPos + 8, startPos + 15, 'metadata');
+        sidxSize = u64Number(new DataView(ext.buffer, ext.byteOffset, ext.byteLength), 0);
+      }
+      if (sidxSize >= 28 && sidxSize <= 256 * 1024) {
+        const sidxBytes = await reader.read(startPos, startPos + sidxSize - 1, 'metadata');
+        const parsedSidx = parseSidxSegments(sidxBytes, startPos + sidxSize);
+        if (parsedSidx?.segments?.length) {
+          // Preflight first moof only to ensure track isn't encrypted (senc/saiz).
+          const seg0 = parsedSidx.segments[0];
+          const moofHead = await reader.readUpTo(seg0.start, 8, 'metadata');
+          if (moofHead.length >= 8 && ascii(moofHead, 4, 4) === 'moof') {
+            const moofSize = u32(new DataView(moofHead.buffer, moofHead.byteOffset, moofHead.byteLength), 0);
+            if (moofSize >= 16 && moofSize <= Math.min(seg0.size, 65536)) {
+              const moof0 = await reader.read(seg0.start, seg0.start + moofSize - 1, 'metadata');
+              const probeOut = {sizes: [], offsets: [], deltas: [], ctts: [], pres: []};
+              parseMoofTrackSamples(moof0, seg0.start, moofSize, track, trex, 0, reader.total, probeOut);
+            }
+          }
+          const rawTotal = parsedSidx.segments.reduce((n, s) => n + s.size, 0);
+          track.audioBytes = hasVideoTrack ? Math.round(rawTotal * 0.25) : rawTotal;
+          track.duration = Math.max(track.duration, movieDuration, parsedSidx.totalDurationSec);
+          return {track, tracks, sawFtyp, sidxSegments: parsedSidx.segments, trex};
+        }
+      }
+    }
+  }
+
+  const out = {sizes: [], offsets: [], deltas: [], ctts: [], pres: []};
+  let runningDecode = 0;
+
+  let pos = startPos;
+  for (let boxes = 0; boxes < 20000; boxes += 1) {
+    throwIfAborted(signal);
+    if (reader.total !== null && pos + 8 > reader.total) break;
+    const head = await reader.readUpTo(pos, 8, 'metadata');
+    if (head.length < 8) break;
+    const hView = new DataView(head.buffer, head.byteOffset, head.byteLength);
+    let size = u32(hView, 0);
+    const type = ascii(head, 4, 4);
+    let headerSize = 8;
+    if (size === 1) {
+      const ext = await reader.read(pos + 8, pos + 15, 'metadata');
+      size = u64Number(new DataView(ext.buffer, ext.byteOffset, ext.byteLength), 0);
+      headerSize = 16;
+    } else if (size === 0) {
+      if (reader.total === null) break;
+      size = reader.total - pos;
+    }
+    if (size < headerSize) throw new ExactDirectError('invalid_mp4');
+    if (type === 'mfra') break;
+    if (type === 'moof') {
+      const moof = await reader.read(pos, pos + size - 1, 'metadata');
+      runningDecode = parseMoofTrackSamples(
+        moof, pos, size, track, trex, runningDecode, reader.total, out
+      );
+    }
+    pos += size;
+  }
+
+  if (!out.sizes.length) throw new ExactDirectError('fragmented_mp4_no_audio');
+  track.samples = {
+    count: out.sizes.length,
+    sizes: Uint32Array.from(out.sizes),
+    offsets: Float64Array.from(out.offsets),
+    deltas: Uint32Array.from(out.deltas),
+    cttsOffsets: Int32Array.from(out.ctts),
+    presentation: Float64Array.from(out.pres)
+  };
+  track.audioBytes = out.sizes.reduce((sum, s) => sum + s, 0);
+  const lastIdx = out.sizes.length - 1;
+  track.duration = Math.max(track.duration, movieDuration,
+    out.pres[lastIdx] + out.deltas[lastIdx] / track.timescale);
+  return {track, tracks, sawFtyp, sidxSegments: null, trex};
+}
+
 async function probeMp4(reader, signal) {
   // Walk top-level boxes by header only; mdat payloads are skipped by size.
   let moov = null;
+  let moovEndPos = 0;
   let pos = 0;
   let sawFtyp = false;
-  for (let boxes = 0; boxes < 64; boxes += 1) {
+  for (let boxes = 0; boxes < 512; boxes += 1) {
     throwIfAborted(signal);
     if (reader.total !== null && pos + 8 > reader.total) break;
     const head = await reader.readUpTo(pos, 8);
@@ -652,13 +928,13 @@ async function probeMp4(reader, signal) {
     if (type === 'moof') throw new ExactDirectError('fragmented_mp4');
     if (type === 'moov') {
       moov = await reader.read(pos, pos + size - 1);
+      moovEndPos = pos + size;
       break; // moov carries everything; later boxes need no reading
     }
     pos += size;
   }
   if (!moov) throw new ExactDirectError('mp4_moov_not_found');
   const moovBox = {type: 'moov', start: 0, size: moov.length, headerSize: 8, dataStart: 8, end: moov.length};
-  if (mp4Child(moov, moovBox, 'mvex')) throw new ExactDirectError('fragmented_mp4');
   if (mp4Child(moov, moovBox, 'pssh')) throw new ExactDirectError('drm_protected');
   const mvhd = mp4Child(moov, moovBox, 'mvhd');
   let movieTimescale = 0; let movieDuration = 0;
@@ -672,31 +948,164 @@ async function probeMp4(reader, signal) {
       movieDuration = movieTimescale ? u32(view, mvhd.dataStart + 16) / movieTimescale : 0;
     }
   }
-  const tracks = mp4Children(moov, moovBox, 'trak')
-    .map((trak) => parseMp4Track(moov, trak, movieTimescale))
-    .filter(Boolean);
-  const audioTracks = tracks.filter((track) => track.handler === 'soun' && track.samples);
-  if (!audioTracks.length) throw new ExactDirectError('no_audio_track');
-  const track = audioTracks.find((t) => t.enabled && MP4_AUDIO_CODECS.has(t.codec)) ||
-    audioTracks.find((t) => MP4_AUDIO_CODECS.has(t.codec));
-  if (!track) {
-    const drm = audioTracks.some((t) => t.encrypted);
-    throw new ExactDirectError(drm ? 'drm_protected' : 'unsupported_audio_codec');
-  }
-  if (track.encrypted) throw new ExactDirectError('drm_protected');
-  if (reader.total !== null) {
-    const {offsets, sizes} = track.samples;
-    for (let i = 0; i < track.samples.count; i += 1) {
-      if (offsets[i] + sizes[i] > reader.total) throw new ExactDirectError('invalid_mp4');
+  let tracks;
+  let track;
+  let sidxSegments = null;
+  let sidxTrex = null;
+  let demuxKind = 'mp4-audio-samples';
+  if (mp4Child(moov, moovBox, 'mvex')) {
+    const frag = await probeFragmentedMp4(reader, signal, moov, moovBox, moovEndPos, {
+      sawFtyp, movieTimescale, movieDuration
+    });
+    tracks = frag.tracks;
+    track = frag.track;
+    sidxSegments = frag.sidxSegments || null;
+    sidxTrex = frag.trex || null;
+    demuxKind = sidxSegments ? 'mp4-sidx-audio' : 'mp4-fragmented-samples';
+  } else {
+    tracks = mp4Children(moov, moovBox, 'trak')
+      .map((trak) => parseMp4Track(moov, trak, movieTimescale))
+      .filter(Boolean);
+    const audioTracks = tracks.filter((t) => t.handler === 'soun' && t.samples);
+    if (!audioTracks.length) throw new ExactDirectError('no_audio_track');
+    track = audioTracks.find((t) => t.enabled && MP4_AUDIO_CODECS.has(t.codec)) ||
+      audioTracks.find((t) => MP4_AUDIO_CODECS.has(t.codec));
+    if (!track) {
+      const drm = audioTracks.some((t) => t.encrypted);
+      throw new ExactDirectError(drm ? 'drm_protected' : 'unsupported_audio_codec');
+    }
+    if (track.encrypted) throw new ExactDirectError('drm_protected');
+    if (reader.total !== null) {
+      const {offsets, sizes} = track.samples;
+      for (let i = 0; i < track.samples.count; i += 1) {
+        if (offsets[i] + sizes[i] > reader.total) throw new ExactDirectError('invalid_mp4');
+      }
     }
   }
   const duration = Math.max(movieDuration, track.duration);
   if (!(duration > 0)) throw new ExactDirectError('duration_unknown');
+  if (sidxSegments) {
+    const sidxHasVideo = tracks.some((t) => t.handler === 'vide');
+    const selectSidx = (fetchStart, fetchEnd) => sidxSegments.filter(
+      (s) => s.endSec > fetchStart && s.startSec < fetchEnd
+    );
+    return {
+      kind: 'direct-audio-track', container: 'mp4', codec: track.codec,
+      demux: demuxKind,
+      duration, channels: track.channels, sampleRate: track.sampleRate,
+      hasVideoTrack: sidxHasVideo,
+      bytesPerSecond: track.audioBytes / duration,
+      estimateBytes(fetchStart, fetchEnd) {
+        const raw = selectSidx(fetchStart, fetchEnd).reduce((n, s) => n + s.size, 0);
+        return sidxHasVideo ? Math.round(raw * 0.25) : raw;
+      },
+      async buildChunk(fetchStart, fetchEnd, {rangeConcurrency = 6} = {}) {
+        const picked = selectSidx(fetchStart, fetchEnd);
+        if (!picked.length) return null;
+        const out = {sizes: [], offsets: [], deltas: [], ctts: [], pres: []};
+        let runningDecode = Math.round(picked[0].startSec * track.timescale);
+        let sampleData;
+        if (!sidxHasVideo) {
+          const spanStart = picked[0].start;
+          const spanEnd = picked[picked.length - 1].end;
+          const chunkBytes = await reader.read(spanStart, spanEnd, 'audio');
+          let cur = 0;
+          while (cur + 8 <= chunkBytes.length) {
+            const bView = new DataView(chunkBytes.buffer, chunkBytes.byteOffset + cur, chunkBytes.length - cur);
+            let bSize = u32(bView, 0);
+            const bType = ascii(chunkBytes, cur + 4, 4);
+            if (bSize === 1 && cur + 16 <= chunkBytes.length) {
+              bSize = u64Number(bView, 8);
+            }
+            if (bSize < 8 || cur + bSize > chunkBytes.length) break;
+            if (bType === 'moof') {
+              const moofSlice = chunkBytes.subarray(cur, cur + bSize);
+              runningDecode = parseMoofTrackSamples(
+                moofSlice, spanStart + cur, bSize, track, sidxTrex, runningDecode, reader.total, out
+              );
+            }
+            cur += bSize;
+          }
+          if (!out.sizes.length) return null;
+          const totalSampleBytes = out.sizes.reduce((n, s) => n + s, 0);
+          sampleData = new Uint8Array(totalSampleBytes);
+          let writeAt = 0;
+          for (let i = 0; i < out.sizes.length; i += 1) {
+            const relOff = out.offsets[i] - spanStart;
+            const sz = out.sizes[i];
+            if (relOff < 0 || relOff + sz > chunkBytes.length) {
+              throw new ExactDirectError('invalid_mp4');
+            }
+            sampleData.set(chunkBytes.subarray(relOff, relOff + sz), writeAt);
+            writeAt += sz;
+          }
+        } else {
+          // Muxed sidx: read only moof boxes per subsegment, then range-fetch only audio sample bytes.
+          for (const seg of picked) {
+            let pos = seg.start;
+            while (pos + 8 <= seg.end) {
+              const head = await reader.readUpTo(pos, 8, 'metadata');
+              if (head.length < 8) break;
+              const hView = new DataView(head.buffer, head.byteOffset, head.byteLength);
+              let bSize = u32(hView, 0);
+              const bType = ascii(head, 4, 4);
+              if (bSize === 1) {
+                const ext = await reader.read(pos + 8, pos + 15, 'metadata');
+                bSize = u64Number(new DataView(ext.buffer, ext.byteOffset, ext.byteLength), 0);
+              }
+              if (bSize < 8 || pos + bSize - 1 > seg.end) break;
+              if (bType === 'moof') {
+                const moofSlice = await reader.read(pos, pos + bSize - 1, 'metadata');
+                runningDecode = parseMoofTrackSamples(
+                  moofSlice, pos, bSize, track, sidxTrex, runningDecode, reader.total, out
+                );
+              }
+              pos += bSize;
+            }
+          }
+          if (!out.sizes.length) return null;
+          const ranges = [];
+          let assembled = 0;
+          for (let i = 0; i < out.sizes.length; i += 1) {
+            const start = out.offsets[i];
+            const sz = out.sizes[i];
+            const end = start + sz - 1;
+            const prev = ranges[ranges.length - 1];
+            if (prev && start === prev.end + 1) { prev.end = end; prev.bytes += sz; }
+            else ranges.push({start, end, bytes: sz, at: assembled});
+            assembled += sz;
+          }
+          sampleData = new Uint8Array(assembled);
+          await runPool(ranges, clamp(num(rangeConcurrency, 6), 1, 12), async (range) => {
+            const bytes = await reader.read(range.start, range.end, 'audio');
+            sampleData.set(bytes, range.at);
+          }, signal);
+        }
+        const chunkTrack = {
+          ...track,
+          samples: {
+            count: out.sizes.length,
+            sizes: Uint32Array.from(out.sizes),
+            deltas: Uint32Array.from(out.deltas),
+            cttsOffsets: Int32Array.from(out.ctts),
+            presentation: Float64Array.from(out.pres)
+          }
+        };
+        return {
+          blob: new Blob([buildM4a(chunkTrack, 0, out.sizes.length - 1, sampleData)], {type: 'audio/mp4'}),
+          filename: 'chunk.m4a', mime: 'audio/mp4',
+          origin: Math.max(0, out.pres[0] ?? picked[0].startSec),
+          audioBytes: sampleData.byteLength, rangeRequests: reader.stats.rangeRequests
+        };
+      }
+    };
+  }
   const selectSamples = (fetchStart, fetchEnd) => {
-    const {presentation, count} = track.samples;
+    const {presentation, deltas, count} = track.samples;
     let first = -1; let last = -1;
     for (let i = 0; i < count; i += 1) {
-      if (presentation[i] >= fetchStart && presentation[i] < fetchEnd) {
+      const sampleEnd = presentation[i] + (deltas[i] / track.timescale);
+      if (sampleEnd > fetchStart && presentation[i] < fetchEnd) {
         if (first < 0) first = i;
         last = i;
       }
@@ -705,7 +1114,7 @@ async function probeMp4(reader, signal) {
   };
   return {
     kind: 'direct-audio-track', container: sawFtyp ? 'mp4' : 'mp4', codec: track.codec,
-    demux: 'mp4-audio-samples',
+    demux: demuxKind,
     duration, channels: track.channels, sampleRate: track.sampleRate,
     hasVideoTrack: tracks.some((t) => t.handler === 'vide'),
     bytesPerSecond: track.audioBytes / duration,
@@ -1229,7 +1638,7 @@ async function probeWebmCueBlocks({
     let block = blockCache.get(cue.blockPos);
     if (!block) {
       block = await probeWebmBlock(reader, cue.blockPos);
-      if (blockCache.size > 250_000) blockCache.clear();
+      if (blockCache.size > 20_000) blockCache.clear();
       blockCache.set(cue.blockPos, block);
     }
     validateBlock(cue, block,
@@ -1706,7 +2115,8 @@ class Translator {
   constructor({geminiKey, targetLanguage, fetchImpl, signal, stats}) {
     this.geminiKey = geminiKey;
     this.targetLanguage = targetLanguage;
-    this.fetch = fetchImpl;
+    const rawFetch = fetchImpl || globalThis.fetch;
+    this.fetch = (...args) => rawFetch(...args);
     this.signal = signal;
     this.stats = stats;
     this.usage = new Map();
@@ -1748,10 +2158,13 @@ class Translator {
       try {
         this.stats.geminiRequests += 1;
         const {response, result} = await fetchJson(this.fetch,
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(this.geminiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': this.geminiKey
+            },
             body: JSON.stringify({
               systemInstruction: {parts: [{text: instruction}]},
               contents: [{role: 'user', parts: [{text: prompt}]}],
@@ -1905,12 +2318,16 @@ async function probeSource(url, options) {
              ascii(head, 4, 4) === 'moov' || ascii(head, 4, 4) === 'mdat' ||
              ascii(head, 4, 4) === 'free' || ascii(head, 4, 4) === 'skip') {
     source = await probeMp4(reader, options.signal);
+  } else if (ascii(head, 0, 3) === 'FLV') {
+    throw new ExactDirectError('flv_stream');
   } else {
     // MP3/OGG/WAV/HLS playlists etc. are other builders' rungs.
     throw new ExactDirectError('unsupported_container');
   }
   source.reader = reader;
   source.fileBytes = reader.total;
+  reader.cache.length = 0;
+  reader.cacheBytes = 0;
   return source;
 }
 
@@ -1981,50 +2398,83 @@ export async function prepareDirectExact({
     geminiKey, targetLanguage, fetchImpl, signal, stats
   });
   const needsTranslation = Boolean(geminiKey && targetLanguage);
-  let lockedLanguage = sourceLanguage || '';
+  const normalizeWhisperSource = (raw) => {
+    const code = String(raw || '').trim().toLowerCase();
+    if (!code || code === 'auto' || code === 'automatic' || code === 'und') return '';
+    if (code === 'ak' || code === 'rw' || code === 'zu') return '';
+    if (code.startsWith('zh')) return 'zh';
+    if (code.startsWith('pt')) return 'pt';
+    if (code === 'fil') return 'tl';
+    if (code === 'nb') return 'no';
+    return code.split(/[-_]/)[0];
+  };
+  let lockedLanguage = normalizeWhisperSource(sourceLanguage);
   let detectedLanguage = '';
   const allCues = [];
   const chunkResults = plan.map((chunk) => ({...chunk, status: 'pending', cueCount: 0, error: ''}));
 
-  const processChunk = async (chunk) => {
-    const record = chunkResults[chunk.index];
-    emit({type: 'chunk-start', chunk: {...chunk}});
+  const splitTimeRange = async (chunk, record) => {
+    const mid = (chunk.coreStart + chunk.coreEnd) / 2;
+    const halves = [
+      {...chunk, coreEnd: mid, fetchEnd: Math.min(duration, mid + OVERLAP_SECONDS), _subChunk: true, _subLabel: `${chunk.index}a`},
+      {...chunk, coreStart: mid, fetchStart: Math.max(0, mid - OVERLAP_SECONDS), _subChunk: true, _subLabel: `${chunk.index}b`}
+    ];
+    let cueCount = 0;
+    const subCues = [];
+    for (const half of halves) {
+      const res = await processChunk(half, subCues);
+      cueCount += res;
+    }
+    if (record && !chunk._subChunk) {
+      record.status = cueCount ? 'done' : 'covered';
+      record.cueCount = cueCount;
+      emit({type: 'chunk-done', chunk: {...chunk}, status: record.status, cues: subCues});
+    }
+    return cueCount;
+  };
+
+  const processChunk = async (chunk, subCueCollector = null) => {
+    const isSub = Boolean(chunk._subChunk);
+    const record = isSub ? null : chunkResults[chunk.index];
+    if (!isSub) emit({type: 'chunk-start', chunk: {...chunk}});
     try {
       throwIfAborted(signal);
       if (source.estimateBytes(chunk.fetchStart, chunk.fetchEnd) > GROQ_MAX_FILE_BYTES &&
-          chunk.coreEnd - chunk.coreStart > 60) {
-        // Estimate was wrong (variable bitrate): split the core in half.
-        const mid = (chunk.coreStart + chunk.coreEnd) / 2;
-        const halves = [
-          {...chunk, coreEnd: mid, fetchEnd: Math.min(duration, mid + OVERLAP_SECONDS)},
-          {...chunk, coreStart: mid, fetchStart: Math.max(0, mid - OVERLAP_SECONDS)}
-        ];
-        let cueCount = 0;
-        for (const half of halves) cueCount += await processChunk(half);
-        record.status = cueCount ? 'done' : 'covered';
-        record.cueCount = cueCount;
-        return cueCount;
+          chunk.coreEnd - chunk.coreStart > 30) {
+        return await splitTimeRange(chunk, record);
       }
       const audio = await source.buildChunk(chunk.fetchStart, chunk.fetchEnd,
         {rangeConcurrency: clamp(num(rangeConcurrency, 6), 1, 12)});
       if (!audio) { // no audio samples/clusters in range: covered, not failed
-        record.status = 'covered';
-        emit({type: 'chunk-done', chunk: {...chunk}, status: 'covered', cues: []});
+        if (record) {
+          record.status = 'covered';
+          emit({type: 'chunk-done', chunk: {...chunk}, status: 'covered', cues: []});
+        }
         return 0;
       }
       if (audio.blob.size > GROQ_MAX_FILE_BYTES + 1024 * 1024) {
+        if (chunk.coreEnd - chunk.coreStart > 30) {
+          return await splitTimeRange(chunk, record);
+        }
         throw new ExactDirectError('chunk_too_large');
       }
       // Gated prompt carryover: last owned source text steadies spelling.
-      const prior = allCues.filter((cue) => cue.end <= chunk.coreStart).at(-1);
+      let prior = null;
+      for (const cue of allCues) {
+        if (cue.end <= chunk.coreStart && (!prior || cue.end > prior.end)) prior = cue;
+      }
       const result = await transcribeChunk(audio, {
         groqKey, fetchImpl, signal, stats,
         language: lockedLanguage || undefined,
         prompt: prior ? prior.source.slice(-200) : undefined
       });
       if (!detectedLanguage && result.language) {
-        detectedLanguage = String(result.language).toLowerCase();
-        if (!lockedLanguage) lockedLanguage = LANGUAGE_CODES[detectedLanguage] || '';
+        detectedLanguage = String(result.language).trim().toLowerCase();
+        if (!lockedLanguage) {
+          const baseIso = detectedLanguage.split(/[-_]/)[0];
+          lockedLanguage = LANGUAGE_CODES[detectedLanguage]
+            || (/^[a-z]{2,3}$/.test(baseIso) ? baseIso : '');
+        }
       }
       const cues = cuesFromWhisper(result, {origin: audio.origin, chunk, duration});
       const sameLanguage = lockedLanguage &&
@@ -2032,16 +2482,24 @@ export async function prepareDirectExact({
       if (needsTranslation && !sameLanguage) await translator.translate(cues);
       else for (const cue of cues) cue.translated = cue.source;
       allCues.push(...cues);
-      record.status = cues.length ? 'done' : 'covered';
-      record.cueCount = cues.length;
-      emit({type: 'chunk-done', chunk: {...chunk}, status: record.status, cues});
+      if (subCueCollector) subCueCollector.push(...cues);
+      if (record) {
+        record.status = cues.length ? 'done' : 'covered';
+        record.cueCount = cues.length;
+        emit({type: 'chunk-done', chunk: {...chunk}, status: record.status, cues});
+      }
       return cues.length;
     } catch (error) {
       if (error.code === 'aborted' || signal?.aborted) throw error;
-      if (['groq_auth_failed', 'groq_access_forbidden'].includes(error.code)) throw error;
-      record.status = 'failed';
-      record.error = error.code || error.message;
-      emit({type: 'chunk-error', chunk: {...chunk}, error: record.error});
+      if (['groq_auth_failed', 'groq_access_forbidden', 'fragmented_mp4_encrypted',
+           'invalid_mp4', 'invalid_webm', ...DIRECT_FALLBACK_CODES].includes(error.code)) {
+        throw error;
+      }
+      if (record) {
+        record.status = 'failed';
+        record.error = error.code || error.message;
+        emit({type: 'chunk-error', chunk: {...chunk}, error: record.error});
+      }
       return 0;
     }
   };

@@ -52,7 +52,9 @@ const TRACK_KINDS = new Set([
 // Mirrors media-sniff.mjs SKIP_HOST (not exported): hosts owned by
 // another ladder or by Lingo itself. Applied even when a type hint
 // would otherwise classify an extensionless URL.
-const SKIP_HOST = /(?:^|\.)(?:googlevideo\.com|youtube\.com|youtu\.be|googleapis\.com|groq\.com)$/i;
+const SKIP_HOST = /(?:^|\.)(?:googlevideo\.com|youtube\.com|youtu\.be|googleapis\.com|groq\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|moatads\.com|taboola\.com|outbrain\.com|criteo\.com|amazon-adsystem\.com|adnxs\.com|adsrvr\.org|rubiconproject\.com|pubmatic\.com)$/i;
+const isAdUrl = (u) => /(?:^|[.-])ad-site(?:[.-]|$)/i.test(u.hostname)
+  || /\/ad-site[-/]|~tplv-[a-z0-9]+-ttam-origin\.image/i.test(u.pathname);
 const SEGMENT_EXT = /\.(?:ts|m2ts|m4s|cmfv|cmfa|frag|part)(?:[?#]|$)/i;
 
 // Player-declared type hints for extensionless URLs. JWPlayer sources
@@ -267,7 +269,7 @@ export function normalizeManifests(rawManifests, pageUrl = '') {
       .slice(0, PLAYER_CONFIG_LIMITS.maxManifests * 4)) {
     if (!raw || typeof raw !== 'object' || !MANIFEST_KINDS.has(raw.kind)) continue;
     const url = resolveHttpUrl(raw.url, pageUrl);
-    if (!url || SKIP_HOST.test(url.hostname)
+    if (!url || SKIP_HOST.test(url.hostname) || isAdUrl(url)
         || SEGMENT_EXT.test(url.pathname)) continue;
     const extKind = /\.m3u8$/i.test(url.pathname) ? 'hls'
       : /\.mpd$/i.test(url.pathname) ? 'dash' : '';
@@ -289,7 +291,7 @@ export function normalizeManifests(rawManifests, pageUrl = '') {
 export function classifyPlayerEntry(entry, pageUrl = '') {
   if (!entry || typeof entry !== 'object') return null;
   const url = resolveHttpUrl(entry.url, pageUrl);
-  if (!url || SKIP_HOST.test(url.hostname) || SEGMENT_EXT.test(url.pathname)) return null;
+  if (!url || SKIP_HOST.test(url.hostname) || isAdUrl(url) || SEGMENT_EXT.test(url.pathname)) return null;
   const role = ROLES.has(entry.role) ? entry.role : 'source';
   const typeToken = String(entry.type || '').toLowerCase().split(';')[0].trim();
   const typeHint = TYPE_HINT_KIND.get(typeToken) || '';
@@ -567,7 +569,11 @@ export class PlayerConfigStore {
         const key = `${candidate.kind}:${candidate.url}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        candidates.push({...candidate});
+        candidates.push({
+          ...candidate,
+          frameId,
+          ...(record.pageUrl ? {framePageUrl: record.pageUrl} : {})
+        });
       }
       for (const embed of record.embeds) {
         if (seenEmbeds.has(embed.src)) continue;

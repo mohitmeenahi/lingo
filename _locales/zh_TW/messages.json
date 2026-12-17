@@ -1,11 +1,11 @@
 {
   "appName": {
-    "message": "Lingo — AI 即時配音與字幕"
+    "message": "CaptionFlow — Every Word in Sync."
   },
   "appDescription": {
-    "message": "為你選取的分頁提供 AI 翻譯：即時配音、雙語字幕，以及同步播放器。"
+    "message": "Live AI subtitles for any tab: clean captions you can drag, resize and style with instant rewind."
   },
   "actionTitle": {
-    "message": "Lingo — AI 即時配音與字幕"
+    "message": "CaptionFlow — Every Word in Sync."
   }
 }

@@ -18,6 +18,15 @@
 // has its own timedtext ladder, and a sniffed googlevideo URL could be a
 // video itag — exactly what must never be downloaded.
 
+import {
+  parseSbvCues,
+  parseLrcCues,
+  parseSamiCues,
+  parseMicroDvdCues,
+  parseMpl2Cues,
+  parseTimedJsonCues
+} from './titan-sources.mjs';
+
 export const SNIFF_LIMITS = Object.freeze({
   maxPerTab: 24,          // entries kept per tab (lowest-ranked evicted)
   maxSegmentsPerTab: 64,  // segment observations kept per tab (see below)
@@ -35,8 +44,9 @@ export const SNIFF_LIMITS = Object.freeze({
 export const SNIFF_URL_PATTERNS = Object.freeze([
   '*://*/*.m3u8*', '*://*/*.mpd*', '*://*/*.mp4*', '*://*/*.m4a*', '*://*/*.mp3*',
   '*://*/*.aac*', '*://*/*.webm*', '*://*/*.ogg*', '*://*/*.opus*',
-  '*://*/*.wav*', '*://*/*.mov*', '*://*/*.vtt*', '*://*/*.srt*',
+  '*://*/*.wav*', '*://*/*.mov*', '*://*/*.flv*', '*://*/*.vtt*', '*://*/*.srt*',
   '*://*/*.ttml*', '*://*/*.dfxp*', '*://*/*.ass*', '*://*/*.ssa*',
+  '*://*/*.sbv*', '*://*/*.lrc*', '*://*/*.sami*', '*://*/*.smi*', '*://*/*.sub*',
   '*://*/*.ts*', '*://*/*.m2ts*', '*://*/*.m4s*', '*://*/*.cmfa*', '*://*/*.cmfv*'
 ]);
 
@@ -44,19 +54,21 @@ const KIND_RANK = {subtitle: 0, hls: 1, dash: 2, audio: 3, direct: 4};
 
 const EXT_KIND = {
   m3u8: 'hls', mpd: 'dash',
-  vtt: 'subtitle', srt: 'subtitle', ttml: 'subtitle', dfxp: 'subtitle',
-  ass: 'subtitle', ssa: 'subtitle',
+  vtt: 'subtitle', srt: 'subtitle', ttml: 'subtitle', dfxp: 'subtitle', imsc: 'subtitle',
+  ass: 'subtitle', ssa: 'subtitle', sbv: 'subtitle', lrc: 'subtitle',
+  sami: 'subtitle', smi: 'subtitle', sub: 'subtitle', mpl2: 'subtitle',
   m4a: 'audio', mp3: 'audio', aac: 'audio', ogg: 'audio', oga: 'audio',
   opus: 'audio', wav: 'audio', flac: 'audio',
-  mp4: 'direct', webm: 'direct', mov: 'direct', m4v: 'direct'
+  mp4: 'direct', webm: 'direct', mov: 'direct', m4v: 'direct', flv: 'direct'
 };
 
 // Media segments / init fragments: never a standalone source.
 const SEGMENT_EXTS = new Set(['ts', 'm2ts', 'm4s', 'cmfv', 'cmfa', 'frag', 'part']);
 const INIT_SEGMENT = /(?:^|[/_-])init(?:[-_][^/]*)?\.(?:mp4|webm|m4s)$/i;
 
-// Hosts owned by another ladder or by Lingo itself.
-const SKIP_HOST = /(?:^|\.)(?:googlevideo\.com|youtube\.com|youtu\.be|googleapis\.com|groq\.com)$/i;
+// Hosts owned by another ladder, Lingo itself, or ad/tracking CDNs.
+const SKIP_HOST = /(?:^|\.)(?:googlevideo\.com|youtube\.com|youtu\.be|googleapis\.com|groq\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|moatads\.com|taboola\.com|outbrain\.com|criteo\.com|amazon-adsystem\.com|adnxs\.com|adsrvr\.org|rubiconproject\.com|pubmatic\.com)$/i;
+const AD_HOST_OR_PATH = /(?:^|[.-])ad-site(?:[.-]|$)|\/ad-site[-/]|~tplv-[a-z0-9]+-ttam-origin\.image|\.(?:jpe?g|png|webp|gif|bmp|svg|ico|image)$/i;
 
 const CONTENT_TYPE_KIND = [
   [/^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl)|audio\/(?:mpegurl|x-mpegurl))/, 'hls', 'm3u8'],
@@ -67,6 +79,9 @@ const CONTENT_TYPE_KIND = [
   [/^application\/x-dfxp(?:\+xml)?/, 'subtitle', 'dfxp'],
   [/^(?:application|text)\/x-ass/, 'subtitle', 'ass'],
   [/^(?:application|text)\/x-ssa/, 'subtitle', 'ssa'],
+  [/^(?:text|application)\/x-(?:sami|smi)/, 'subtitle', 'sami'],
+  [/^(?:text|application)\/(?:sbv|subviewer)/, 'subtitle', 'sbv'],
+  [/^(?:text|application)\/(?:lrc|lyrics)/, 'subtitle', 'lrc'],
   [/^audio\/(?:mp4|x-m4a|m4a)/, 'audio', 'm4a'],
   [/^audio\/(?:mpeg|mp3)/, 'audio', 'mp3'],
   [/^audio\/(?:aac|x-aac)/, 'audio', 'aac'],
@@ -78,7 +93,9 @@ const CONTENT_TYPE_KIND = [
   [/^audio\//, 'audio', ''],
   [/^video\/mp4/, 'direct', 'mp4'],
   [/^video\/webm/, 'direct', 'webm'],
-  [/^video\/quicktime/, 'direct', 'mov']
+  [/^video\/quicktime/, 'direct', 'mov'],
+  [/^video\/(?:x-)?flv/, 'direct', 'flv'],
+  [/^flv-application\/octet-stream/, 'direct', 'flv']
 ];
 
 const LANG_ALIASES = {
@@ -100,7 +117,8 @@ function subtitleLang(pathname) {
 function hintScore(url, kind) {
   const path = url.toLowerCase();
   let score = 0;
-  if (/(?:master|main|index|playlist)/.test(path)) score += 3;
+  if (/(?:master|main)/.test(path)) score += 4;
+  else if (/(?:index|playlist|manifest)/.test(path)) score += 2;
   if ((kind === 'hls' || kind === 'dash') && /audio/.test(path)) score += 2;
   if (/(?:^|[/_-])(?:ad|ads|preview|trailer|teaser|thumb|poster)(?:[/_.\-]|$)/.test(path)) score -= 6;
   if (/(?:chunklist|media[-_]\d|seg(?:ment)?[-_]\d|frag(?:ment)?[-_]\d)/.test(path)) score -= 4;
@@ -119,9 +137,13 @@ export function classifySniffedUrl(rawUrl, contentType = '') {
   try { url = new URL(rawUrl); } catch { return null; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (SKIP_HOST.test(url.hostname)) return null;
+  if (/(?:^|[.-])ad-site(?:[.-]|$)/i.test(url.hostname) || /\/ad-site[-/]/i.test(url.pathname) || /~tplv-[a-z0-9]+-ttam-origin\.image/i.test(url.pathname)) {
+    return null;
+  }
 
   const extMatch = /\.([a-z0-9]{2,5})$/i.exec(url.pathname);
   const ext = extMatch ? extMatch[1].toLowerCase() : '';
+  if (AD_HOST_OR_PATH.test(url.pathname) && !contentType) return null;
   if (SEGMENT_EXTS.has(ext) || INIT_SEGMENT.test(url.pathname)) return null;
 
   const type = String(contentType || '').toLowerCase().split(';')[0].trim();
@@ -175,6 +197,9 @@ export function classifySegmentUrl(rawUrl, contentType = '') {
   try { url = new URL(rawUrl); } catch { return null; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (SKIP_HOST.test(url.hostname)) return null;
+  if (/(?:^|[.-])ad-site(?:[.-]|$)/i.test(url.hostname) || /\/ad-site[-/]/i.test(url.pathname) || /~tplv-[a-z0-9]+-ttam-origin\.image/i.test(url.pathname)) {
+    return null;
+  }
   const extMatch = /\.([a-z0-9]{2,5})$/i.exec(url.pathname);
   let ext = extMatch ? extMatch[1].toLowerCase() : '';
   const isInit = INIT_SEGMENT.test(url.pathname);
@@ -519,7 +544,12 @@ export function mergeCandidates(probeCandidates = [], sniffedEntries = [], perKi
     byKind.get(candidate.kind).push(candidate);
   };
   for (const candidate of probeCandidates || []) {
-    if (candidate?.origin === 'media') add({url: candidate.url, kind: candidate.kind, origin: 'media'});
+    if (candidate?.origin === 'media') {
+      add({
+        url: candidate.url, kind: candidate.kind, origin: 'media',
+        ...(candidate.referer ? {referer: candidate.referer} : {})
+      });
+    }
   }
   for (const entry of sniffedEntries || []) {
     add({
@@ -535,7 +565,10 @@ export function mergeCandidates(probeCandidates = [], sniffedEntries = [], perKi
   }
   for (const candidate of probeCandidates || []) {
     if (candidate?.origin !== 'media') {
-      add({url: candidate.url, kind: candidate.kind, origin: candidate.origin || 'sniffed'});
+      add({
+        url: candidate.url, kind: candidate.kind, origin: candidate.origin || 'sniffed',
+        ...(candidate.referer ? {referer: candidate.referer} : {})
+      });
     }
   }
   return kinds.flatMap((kind) => byKind.get(kind).slice(0, Math.max(0, perKind)));
@@ -910,29 +943,73 @@ export const parseSsaCues = parseAssCues;
 export function detectSubtitleFormat(text) {
   const sample = String(text || '').replace(/^\uFEFF/, '').slice(0, 8192);
   const trimmed = sample.trimStart();
-  if (trimmed.startsWith('<')
-      && (/<(?:[a-z][\w-]*:)?tt[\s>]/i.test(sample)
+  if (trimmed.startsWith('<')) {
+    if (/<(?:[a-z][\w-]*:)?tt[\s>]/i.test(sample)
         || /xmlns(?::[a-z][\w-]*)?\s*=\s*["'][^"']*ttml/i.test(sample)
-        || /<(?:[a-z][\w-]*:)?p\s[^>]*\bbegin\s*=/i.test(sample))) {
-    return 'ttml';
+        || /<(?:[a-z][\w-]*:)?p\s[^>]*\bbegin\s*=/i.test(sample)) {
+      return 'ttml';
+    }
+    if (/<sami\b/i.test(sample) || /<sync\b[^>]*\bstart\s*=/i.test(sample)) {
+      return 'sami';
+    }
+  }
+  if ((trimmed.startsWith('{') || trimmed.startsWith('['))
+      && /"(?:segments|events|captions|startTime|tStartMs|start)"/.test(sample)) {
+    return 'timed-json';
   }
   if (/\[Script Info\]/i.test(sample)
       || /^\s*\[Events\]/im.test(sample)
       || /^Dialogue\s*:\s*\d+\s*,\s*\d+:\d{2}:\d{2}/im.test(sample)) {
     return 'ass';
   }
-  return sample.includes('-->') ? 'vtt' : '';
+  if (sample.includes('-->')) return 'vtt';
+  if (/^(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*,\s*(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*$/m.test(sample)) {
+    return 'sbv';
+  }
+  if (/^\{\d+\}\{\d+\}.+/m.test(sample)) return 'sub';
+  if (/^\[\d+\]\[\d+\].+/m.test(sample)) return 'mpl2';
+  if (/^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\].+/m.test(sample)) return 'lrc';
+  return '';
 }
 
 const FORMAT_ALIASES = {
-  ttml: 'ttml', dfxp: 'ttml', xml: 'ttml',
-  ass: 'ass', ssa: 'ass', vtt: 'vtt', srt: 'vtt'
+  ttml: 'ttml', dfxp: 'ttml', imsc: 'ttml', imsc1: 'ttml', xml: 'ttml',
+  ass: 'ass', ssa: 'ass', vtt: 'vtt', srt: 'vtt',
+  sbv: 'sbv', lrc: 'lrc', sami: 'sami', smi: 'sami',
+  sub: 'sub', mpl2: 'mpl2', json: 'timed-json', json3: 'timed-json', 'timed-json': 'timed-json'
 };
 
-export function parseSubtitleCues(text, {maxCues = 10000, format = ''} = {}) {
+export function isThumbnailSpriteTrack(cues, rawUrl = '') {
+  const list = Array.isArray(cues) ? cues : [];
+  if (!list.length) return false;
+  let spriteHits = 0;
+  for (const cue of list) {
+    const text = String(cue?.source ?? cue?.text ?? '').trim();
+    if (!text) continue;
+    if (/#xywh=\d+,\d+,\d+,\d+/i.test(text)
+        || /^data:image\//i.test(text)
+        || /(?:^|[/?])\S+\.(?:jpe?g|png|webp|gif|avif|bmp)(?:[#?]\S*)?$/i.test(text)) {
+      spriteHits += 1;
+    }
+  }
+  if (spriteHits / list.length >= 0.6) return true;
+  if (rawUrl && /(?:^|[/_-])(?:thumbs?|thumbnails?|sprites?|storyboard|seek[-_]?preview)(?:[._/-]|$)/i.test(rawUrl)) {
+    return spriteHits > 0;
+  }
+  return false;
+}
+
+export function parseSubtitleCues(text, {maxCues = 10000, format = '', fps = 23.976} = {}) {
   const kind = FORMAT_ALIASES[String(format || '').toLowerCase().replace(/^\./, '')]
     || detectSubtitleFormat(text);
   if (kind === 'ttml') return parseTtmlCues(text, {maxCues});
   if (kind === 'ass') return parseAssCues(text, {maxCues});
+  if (kind === 'sbv') return parseSbvCues(text, {maxCues});
+  if (kind === 'lrc') return parseLrcCues(text, {maxCues});
+  if (kind === 'sami') return parseSamiCues(text, {maxCues});
+  if (kind === 'sub') return parseMicroDvdCues(text, {maxCues, fps});
+  if (kind === 'mpl2') return parseMpl2Cues(text, {maxCues});
+  if (kind === 'timed-json') return parseTimedJsonCues(text, {maxCues});
+  if (!kind) return [];
   return parseVttSrtCues(text, maxCues);
 }

@@ -87,7 +87,7 @@
   // Manifest/subtitle/audio/direct extensions worth recording from
   // fetch/XHR observation. Segments (.ts/.m4s/...) are deliberately
   // absent: a segment is not a source and would flood the payload.
-  const FETCH_MEDIA = /\.(?:m3u8|mpd|vtt|srt|m4a|mp3|aac|ogg|oga|opus|wav|flac|mp4|webm|mov|m4v)(?:[?#]|$)/i;
+  const FETCH_MEDIA = /\.(?:m3u8|mpd|vtt|srt|m4a|mp3|aac|ogg|oga|opus|wav|flac|mp4|webm|mov|m4v|flv)(?:[?#]|$)/i;
 
   let disposed = false;
   let observer = null;
@@ -231,7 +231,7 @@
   // extension does not already prove otherwise: a .vtt/.m4a rendition
   // must keep its own classification, never be re-typed as 'hls'.
   function hlsTypeFor(url) {
-    return /\.(?:vtt|srt|m4a|mp3|aac|ogg|oga|opus|wav|flac|mp4|webm|mov|m4v)(?:[?#]|$)/i
+    return /\.(?:vtt|srt|m4a|mp3|aac|ogg|oga|opus|wav|flac|mp4|webm|mov|m4v|flv)(?:[?#]|$)/i
       .test(String(url || '')) ? '' : 'hls';
   }
 
@@ -371,7 +371,11 @@
     }
     for (const track of Array.isArray(item.tracks) ? item.tracks : []) {
       const kind = String(track?.kind || '').toLowerCase();
-      if (track?.file && (kind === 'captions' || kind === 'subtitles' || kind === '')) {
+      const fileStr = String(track?.file || '');
+      const labelStr = String(track?.label || '');
+      const isThumbHint = /(?:^|[/_-])(?:thumbs?|thumbnails?|sprites?|storyboard)(?:[._/-]|$)/i.test(fileStr)
+        || /thumbnails?/i.test(labelStr);
+      if (fileStr && (kind === 'captions' || kind === 'subtitles' || (kind === '' && !isThumbHint))) {
         addEntry(track.file, 'jwplayer', via, {
           role: 'caption', label: track.label, lang: track.language || track.lang
         });
@@ -1161,7 +1165,44 @@
   function manifestContentTypeOk(contentType) {
     const type = String(contentType || '').toLowerCase().split(';')[0].trim();
     return !/^(?:video|audio|image|font)\//.test(type)
-      && type !== 'application/pdf';
+      && type !== 'application/pdf'
+      && type !== 'text/html'
+      && type !== 'text/css'
+      && type !== 'application/javascript'
+      && type !== 'text/javascript';
+  }
+
+  function manifestKindForHeaderAndUrl(rawUrl, contentType) {
+    const byUrl = manifestKindForUrl(rawUrl);
+    if (byUrl) return byUrl;
+    const type = String(contentType || '').toLowerCase().split(';')[0].trim();
+    if (/mpegurl/.test(type)) return 'hls';
+    if (/dash\+xml/.test(type)) return 'dash';
+    return '';
+  }
+
+  function detectManifestKindFromPrefix(text) {
+    if (typeof text !== 'string' || !text) return '';
+    const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+    if (clean === '#EXTM3U' || clean.startsWith('#EXTM3U\n')
+        || clean.startsWith('#EXTM3U\r')) return 'hls';
+    if (/<MPD[\s>]/.test(clean.slice(0, 1024))) return 'dash';
+    return '';
+  }
+
+  const NON_MANIFEST_URL = /\.(?:js|mjs|css|html?|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|ts|m2ts|m4s|cmfv|cmfa|mp4|webm|mp3|aac|ogg|opus|wav|flac|vtt|srt|pdf)(?:[?#]|$)/i;
+
+  function shouldPeekResponseForManifest(rawUrl, contentType) {
+    if (manifestKindForHeaderAndUrl(rawUrl, contentType)) return true;
+    if (!manifestContentTypeOk(contentType)) return false;
+    try {
+      const path = new URL(cap(rawUrl, MAX_URL), window.location.href).pathname;
+      if (NON_MANIFEST_URL.test(path)) return false;
+    } catch { return false; }
+    const type = String(contentType || '').toLowerCase().split(';')[0].trim();
+    return !type || type === 'text/plain' || type === 'application/octet-stream'
+      || type === 'application/xml' || type === 'text/xml'
+      || type === 'application/x-mpegurl' || type === 'application/json';
   }
 
   function hasRangeHeader(headers) {
@@ -1178,18 +1219,22 @@
 
   // Read a cloned response as text with a hard byte cap: stream and
   // cancel the CLONE past the cap (the page's body is a separate tee
-  // branch, unaffected). Without a readable stream, fall back to
-  // text() only when content-length already proved it fits.
-  async function readCappedManifestText(clone) {
+  // branch, unaffected). When `requirePrefix` is set (extensionless/
+  // unknown URLs), bail on the first chunk unless it starts with
+  // #EXTM3U or <MPD so binary/JSON payloads are never buffered.
+  async function readCappedManifestText(clone, requirePrefix = false) {
     const reader = clone.body?.getReader?.();
     if (!reader) {
       const length = Number(clone.headers?.get?.('content-length'));
       if (!Number.isFinite(length) || length > MAX_MANIFEST_BODY) return null;
       const text = await clone.text();
-      return text.length <= MAX_MANIFEST_BODY ? text : null;
+      if (text.length > MAX_MANIFEST_BODY) return null;
+      if (requirePrefix && !detectManifestKindFromPrefix(text)) return null;
+      return text;
     }
     const chunks = [];
     let total = 0;
+    let firstChecked = !requirePrefix;
     for (;;) {
       const {done, value} = await reader.read();
       if (done) break;
@@ -1197,6 +1242,14 @@
       if (total > MAX_MANIFEST_BODY) {
         try { await reader.cancel(); } catch {}
         return null;
+      }
+      if (!firstChecked && value.byteLength > 0) {
+        firstChecked = true;
+        const head = new TextDecoder().decode(value.subarray(0, Math.min(value.byteLength, 1024)));
+        if (!detectManifestKindFromPrefix(head)) {
+          try { await reader.cancel(); } catch {}
+          return null;
+        }
       }
       chunks.push(value);
     }
@@ -1211,16 +1264,19 @@
       if (disposed || !response || response.type === 'opaque'
           || response.status !== 200) return;
       const finalUrl = response.url || requestUrl;
-      const kind = manifestKindForUrl(finalUrl)
-        || manifestKindForUrl(requestUrl);
-      if (!kind) return;
-      if (!manifestContentTypeOk(response.headers?.get?.('content-type'))) return;
+      const contentType = response.headers?.get?.('content-type');
+      let kind = manifestKindForHeaderAndUrl(finalUrl, contentType)
+        || manifestKindForHeaderAndUrl(requestUrl, contentType);
+      if (!kind && !shouldPeekResponseForManifest(finalUrl, contentType)) return;
+      if (!manifestContentTypeOk(contentType)) return;
       const length = Number(response.headers?.get?.('content-length'));
       if (Number.isFinite(length) && length > MAX_MANIFEST_BODY) return;
       // clone() before the page consumes its branch: our .then was
       // registered inside the fetch wrapper, ahead of the caller's.
-      const body = await readCappedManifestText(response.clone());
+      const body = await readCappedManifestText(response.clone(), !kind);
       if (body === null || disposed) return;
+      if (!kind) kind = detectManifestKindFromPrefix(body);
+      if (!kind) return;
       addManifest(finalUrl, kind, body, 'fetch');
     } catch { /* body already disturbed / clone refused: URL entry stands */ }
   }
@@ -1237,12 +1293,14 @@
       const responseType = xhr.responseType;
       if (responseType && responseType !== 'text') return;
       const finalUrl = xhr.responseURL || state.url;
-      const kind = manifestKindForUrl(finalUrl)
-        || manifestKindForUrl(state.url);
-      if (!kind) return;
-      if (!manifestContentTypeOk(xhr.getResponseHeader?.('content-type'))) return;
+      const contentType = xhr.getResponseHeader?.('content-type');
+      let kind = manifestKindForHeaderAndUrl(finalUrl, contentType)
+        || manifestKindForHeaderAndUrl(state.url, contentType);
+      if (!manifestContentTypeOk(contentType)) return;
       const body = xhr.responseText;
       if (typeof body !== 'string' || body.length > MAX_MANIFEST_BODY) return;
+      if (!kind) kind = detectManifestKindFromPrefix(body);
+      if (!kind) return;
       addManifest(finalUrl, kind, body, 'xhr');
     } catch {}
   }
@@ -1251,18 +1309,24 @@
     try {
       const origFetch = window.fetch;
       if (typeof origFetch === 'function' && !origFetch.__lingoWrapped) {
+        window.__lingoRawFetch ||= origFetch;
         const wrapped = function (input, init, ...rest) {
           const requestUrl = typeof input === 'string' ? input : input?.url;
-          const isManifest = !disposed && Boolean(manifestKindForUrl(requestUrl));
           if (!disposed) {
             try { noteFetchUrl(requestUrl, 'fetch'); } catch {}
           }
           const result = origFetch.call(this, input, init, ...rest);
-          if (isManifest) {
+          if (!disposed) {
             try {
               const ranged = hasRangeHeader(init?.headers)
                 || hasRangeHeader(input?.headers);
-              if (!ranged) {
+              const skipStatic = !manifestKindForUrl(requestUrl) && (() => {
+                try {
+                  const p = new URL(cap(requestUrl, MAX_URL), window.location.href).pathname;
+                  return NON_MANIFEST_URL.test(p);
+                } catch { return false; }
+              })();
+              if (!ranged && !skipStatic) {
                 // Tap only: the original promise is returned untouched,
                 // so page timing/errors/body are exactly as unhooked.
                 result?.then?.(
@@ -1317,16 +1381,32 @@
   }
 
   // ---- blob / MediaSource signals -----------------------------------------
+  let blobManifestSeq = 0;
   function hookMediaSource() {
     try {
       const origCreate = window.URL?.createObjectURL;
       if (typeof origCreate === 'function' && !origCreate.__lingoWrapped) {
         const wrapped = function (object) {
           try {
-            if (!disposed && typeof window.MediaSource === 'function'
-                && object instanceof window.MediaSource) {
-              signals.mse = true;
-              scheduleScan();
+            if (!disposed) {
+              if (typeof window.MediaSource === 'function'
+                  && object instanceof window.MediaSource) {
+                signals.mse = true;
+                scheduleScan();
+              } else if (typeof window.Blob === 'function' && object instanceof window.Blob
+                  && object.size > 0 && object.size <= MAX_MANIFEST_BODY
+                  && !/^(?:video|audio|image|font)\//i.test(String(object.type || ''))) {
+                const blob = object;
+                blob.text().then((text) => {
+                  if (disposed || !text) return;
+                  const kind = detectManifestKindFromPrefix(text);
+                  if (!kind) return;
+                  const ext = kind === 'dash' ? 'mpd' : 'm3u8';
+                  const vUrl = new URL(`/__lingo_blob_${++blobManifestSeq}.${ext}`,
+                    window.location.href).href;
+                  addManifest(vUrl, kind, text, 'blob-url');
+                }).catch(() => {});
+              }
             }
           } catch {}
           return origCreate.call(this, object);
@@ -1376,16 +1456,46 @@
     } catch {}
   }
 
+  function queryDeep(selector, root = document, maxNodes = 900) {
+    const out = [];
+    const seen = new Set();
+    const roots = [root];
+    let visited = 0;
+    while (roots.length && visited < maxNodes) {
+      const r = roots.shift();
+      if (!r?.querySelectorAll) continue;
+      try {
+        for (const el of r.querySelectorAll(selector)) {
+          if (!seen.has(el)) { seen.add(el); out.push(el); }
+        }
+        for (const el of r.querySelectorAll('*')) {
+          visited += 1;
+          if (visited >= maxNodes) break;
+          if (el.id === 'lingo-subtitle-host') continue;
+          if (el.shadowRoot && roots.length < 32) roots.push(el.shadowRoot);
+        }
+      } catch {}
+    }
+    return out;
+  }
+
   // ---- DOM scan: media elements, tracks, iframe embeds --------------------
   function scanDom() {
     const liveElementIds = new Set();
     try {
-      for (const el of document.querySelectorAll('video,audio')) {
-        if (el.dataset?.avorythmClone) continue;
+      for (const el of queryDeep('video,audio')) {
         try { liveElementIds.add(harvestTextTracks(el)); } catch {}
         const src = el.currentSrc || el.src || '';
         if (/^blob:/i.test(src)) signals.blobSrc = true;
         else if (src) addEntry(src, 'media', 'element-src');
+        for (const attr of ['src', 'hls', 'stream', 'url', 'file']) {
+          const val = el.dataset?.[attr];
+          if (val) addEntry(val, 'media', `dataset-${attr}`);
+        }
+        try {
+          if (el.hls && typeof el.hls === 'object') scanHlsInstance(el.hls);
+          if (el.player?.hls && typeof el.player.hls === 'object') scanHlsInstance(el.player.hls);
+        } catch {}
         for (const child of el.querySelectorAll?.('source[src]') || []) {
           addEntry(child.src, 'media', 'source-element', {type: child.type});
         }
@@ -1398,15 +1508,134 @@
           }
         }
       }
+      // Check common global player wrappers (Plyr, Artplayer, DPlayer)
+      for (const prop of ['player', 'art', 'dp', 'plyr']) {
+        try {
+          const inst = window[prop];
+          if (!inst || typeof inst !== 'object') continue;
+          if (inst.hls) scanHlsInstance(inst.hls);
+          if (inst.plugins?.hls) scanHlsInstance(inst.plugins.hls);
+          if (inst.dash) { dashPlayers.add(inst.dash); scanDashPlayer(inst.dash); }
+        } catch {}
+      }
+      // Resource-timing fallback inside this frame catches streams fetched
+      // before Start or before fetch/XHR hooks attached.
+      try {
+        const res = window.performance?.getEntriesByType?.('resource') || [];
+        const start = Math.max(0, res.length - 250);
+        for (let i = start; i < res.length; i += 1) {
+          const entryUrl = res[i]?.name;
+          if (!entryUrl || !FETCH_MEDIA.test(entryUrl)) continue;
+          addEntry(entryUrl, 'perf', 'resource-timing', {
+            role: /\.(?:m3u8|mpd)(?:[?#]|$)/i.test(entryUrl) ? 'manifest' : 'source'
+          });
+        }
+      } catch {}
       // Drop harvested cues whose media element left the DOM.
       for (const [key, row] of [...cueTracks]) {
         if (!liveElementIds.has(row.elId)) cueTracks.delete(key);
       }
     } catch {}
     try {
-      for (const frame of document.querySelectorAll('iframe[src]')) {
-        const src = cap(frame.src, MAX_URL).trim();
-        if (/^https?:\/\//i.test(src) && embeds.size < MAX_EMBEDS) embeds.add(src);
+      // Prioritize large visible iframes over 1x1 ad/tracking pixels so true
+      // third-party video embeds stay inside MAX_EMBEDS.
+      const frameCandidates = [];
+      for (const frame of queryDeep('iframe[src],iframe[data-src],iframe[data-lazy-src]')) {
+        const raw = frame.getAttribute('src') || frame.getAttribute('data-src')
+          || frame.getAttribute('data-lazy-src') || frame.src || '';
+        const src = cap(raw, MAX_URL).trim();
+        let resolved = '';
+        try { resolved = new URL(src, window.location.href).href; } catch { resolved = ''; }
+        if (!/^https?:\/\//i.test(resolved)) continue;
+        const rect = frame.getBoundingClientRect?.() || {width: 0, height: 0};
+        const area = Math.max(0, rect.width) * Math.max(0, rect.height);
+        if (rect.width > 0 && rect.height > 0 && rect.width <= 4 && rect.height <= 4) continue;
+        frameCandidates.push({resolved, area});
+      }
+      frameCandidates.sort((a, b) => b.area - a.area);
+      for (const item of frameCandidates) {
+        if (embeds.size >= MAX_EMBEDS) break;
+        embeds.add(item.resolved);
+      }
+    } catch {}
+    // Meta tags, alternate links, JSON-LD VideoObject, and inline script URL
+    // literals often carry the stream manifest or subtitles before any click.
+    try {
+      for (const meta of document.querySelectorAll(
+        'meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"],meta[name="twitter:player:stream"]'
+      )) {
+        const content = meta.getAttribute('content') || '';
+        if (content) addEntry(content, 'dom', 'meta-video');
+      }
+      for (const link of document.querySelectorAll(
+        'link[rel="alternate"][type*="mpegurl" i],link[rel="alternate"][type*="dash+xml" i]'
+      )) {
+        const href = link.getAttribute('href') || '';
+        if (href) addEntry(href, 'dom', 'link-alternate', {role: 'manifest', type: link.type});
+      }
+      let ldCount = 0;
+      for (const ld of document.querySelectorAll('script[type="application/ld+json"]')) {
+        if (ldCount >= 12) break;
+        const text = ld.textContent || '';
+        if (!text || text.length > 262144) continue;
+        ldCount += 1;
+        try {
+          const stack = [JSON.parse(text)];
+          let steps = 0;
+          while (stack.length && steps < 64) {
+            steps += 1;
+            const node = stack.pop();
+            if (!node || typeof node !== 'object') continue;
+            if (Array.isArray(node)) { stack.push(...node); continue; }
+            if (typeof node.contentUrl === 'string') addEntry(node.contentUrl, 'dom', 'ld-json');
+            if (typeof node.embedUrl === 'string' && /^https?:\/\//i.test(node.embedUrl) && embeds.size < MAX_EMBEDS) {
+              embeds.add(cap(node.embedUrl, MAX_URL));
+            }
+            for (const val of Object.values(node)) {
+              if (val && typeof val === 'object') stack.push(val);
+            }
+          }
+        } catch {}
+      }
+      const scriptMediaRe = /(?:https?:)?(?:\\?\/){2}(?:\\\/|[^\s"'<>`\\])+\.(?:m3u8|mpd|flv|m4a|mp3|aac|ogg|oga|opus|wav|flac|vtt|srt|ttml|ass|ssa|mp4|webm)(?:[?#](?:\\\/|[^\s"'<>`\\])*)?/gi;
+      const scriptKvRe = /["']?(?:file|hls(?:ManifestUrl|_url)?|ondemandHls|dash(?:ManifestUrl|_url)?|stream(?:Url)?|videoUrl)["']?\s*[:=]\s*(['"])((?:https?:)?(?:\\?\/){2}[^'"`\s<>\\]{8,700})\1/gi;
+      const atobUrlRe = /atob\(\s*(['"])([A-Za-z0-9+/=]{16,800})\1\s*\)/g;
+      let scriptChecked = 0;
+      let scriptHits = 0;
+      for (const script of document.querySelectorAll('script:not([src])')) {
+        if (scriptChecked >= 45 || scriptHits >= 18) break;
+        const rawText = script.textContent || '';
+        if (!rawText || rawText.length > 262144) continue;
+        scriptChecked += 1;
+        let text = rawText.replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+        text = text.replace(/atob\(\s*(['"])([A-Za-z0-9+/=]{16,800})\1\s*\)/g, (full, _q, b64) => {
+          try {
+            const dec = atob(b64);
+            return /^https?:\/\//i.test(dec) ? ` "${dec}" ` : full;
+          } catch { return full; }
+        });
+        scriptMediaRe.lastIndex = 0;
+        let m;
+        while ((m = scriptMediaRe.exec(text)) !== null) {
+          const rawUrl = m[0].startsWith('//') ? `${location.protocol}${m[0]}` : m[0];
+          const cleanUrl = rawUrl.replace(/\\\//g, '/').replace(/[),.;]+$/, '');
+          const role = /\.(?:m3u8|mpd)(?:[?#]|$)/i.test(cleanUrl)
+            ? 'manifest'
+            : /\.(?:vtt|srt|ttml|ass|ssa)(?:[?#]|$)/i.test(cleanUrl)
+              ? 'caption' : 'source';
+          addEntry(cleanUrl, 'dom', 'inline-script', {role});
+          scriptHits += 1;
+          if (scriptHits >= 18) break;
+        }
+        scriptKvRe.lastIndex = 0;
+        while ((m = scriptKvRe.exec(text)) !== null && scriptHits < 18) {
+          const clean = (m[2].startsWith('//') ? `${location.protocol}${m[2]}` : m[2]).replace(/\\\//g, '/');
+          const keyHint = m[0].toLowerCase();
+          const role = keyHint.includes('hls') || keyHint.includes('dash') || keyHint.includes('manifest')
+            ? 'manifest' : 'source';
+          addEntry(clean, 'dom', 'inline-script', {role});
+          scriptHits += 1;
+        }
       }
     } catch {}
   }
@@ -1423,11 +1652,77 @@
     emit();
   }
 
+  const MAX_PAGE_FETCH_BYTES = 16 * 1024 * 1024;
+  async function handlePageFetch(msg) {
+    const reqId = String(msg?.reqId || '');
+    const rawUrl = String(msg?.url || '');
+    const reply = (payload) => {
+      try {
+        window.postMessage({__lingo: 'page-fetch-res', version: 1, reqId, ...payload}, '*');
+      } catch {}
+    };
+    try {
+      const parsed = new URL(rawUrl, window.location.href);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        reply({ok: false, status: 0, error: 'unsupported_protocol'});
+        return;
+      }
+      const fetchFn = window.__lingoRawFetch || window.fetch;
+      const headers = msg.range ? {Range: String(msg.range)} : undefined;
+      const res = await fetchFn.call(window, parsed.href, {
+        credentials: 'include', ...(headers ? {headers} : {})
+      });
+      const contentType = res.headers?.get?.('content-type') || '';
+      const reader = res.body?.getReader?.();
+      let bytes;
+      if (reader) {
+        const parts = [];
+        let total = 0;
+        for (;;) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_PAGE_FETCH_BYTES) {
+            try { await reader.cancel(); } catch {}
+            reply({ok: false, status: 413, error: 'page_fetch_too_large'});
+            return;
+          }
+          parts.push(value);
+        }
+        bytes = new Uint8Array(total);
+        let at = 0;
+        for (const p of parts) { bytes.set(p, at); at += p.byteLength; }
+      } else {
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength > MAX_PAGE_FETCH_BYTES) {
+          reply({ok: false, status: 413, error: 'page_fetch_too_large'});
+          return;
+        }
+        bytes = new Uint8Array(buf);
+      }
+      try {
+        window.postMessage({
+          __lingo: 'page-fetch-res', version: 1, reqId,
+          ok: res.ok, status: res.status, finalUrl: res.url || parsed.href,
+          contentType, data: bytes.buffer
+        }, '*', [bytes.buffer]);
+      } catch {
+        reply({
+          ok: res.ok, status: res.status, finalUrl: res.url || parsed.href,
+          contentType, data: bytes.buffer
+        });
+      }
+    } catch (err) {
+      reply({ok: false, status: 0, error: String(err?.message || 'page_fetch_failed')});
+    }
+  }
+
   function onMessage(event) {
     if (event.source !== window) return;
     const tag = event.data?.__lingo;
     if (tag === 'player-config-request') scan();
     else if (tag === 'player-config-dispose') dispose();
+    else if (tag === 'page-fetch-req' && !disposed) void handlePageFetch(event.data);
   }
 
   function dispose() {

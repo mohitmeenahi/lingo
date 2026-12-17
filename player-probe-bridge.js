@@ -181,9 +181,19 @@
     });
   };
 
+  const pendingPageFetches = new Map();
+
   const onMessage = (event) => {
     if (disposed || event.source !== window) return;
     const data = event.data;
+    if (data && data.__lingo === 'page-fetch-res' && data.version === 1) {
+      const done = pendingPageFetches.get(String(data.reqId || ''));
+      if (done) {
+        pendingPageFetches.delete(String(data.reqId || ''));
+        done(data);
+      }
+      return;
+    }
     if (data && data.__lingo === 'mse-audio' && data.version === 1) {
       onMseMessage(data);
       return;
@@ -205,6 +215,53 @@
     }, wait);
   };
 
+  const onRuntimeMessage = (message, _sender, sendResponse) => {
+    if (disposed || message?.type !== 'lingo-page-fetch') return false;
+    let targetOrigin = '';
+    try {
+      if (message.targetFrameUrl) targetOrigin = new URL(message.targetFrameUrl).origin;
+    } catch {}
+    const isTop = window === window.top;
+    if (!message.allowAnyOrigin && targetOrigin && targetOrigin !== window.location.origin) {
+      return false;
+    }
+    if (!message.allowAnyOrigin && !targetOrigin && !isTop) {
+      return false;
+    }
+    const reqId = `pf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const timerId = setTimeout(() => {
+      if (pendingPageFetches.delete(reqId)) {
+        sendResponse({ok: false, status: 0, error: 'page_fetch_timeout'});
+      }
+    }, 15000);
+    pendingPageFetches.set(reqId, (data) => {
+      clearTimeout(timerId);
+      const dataBase64 = data?.data instanceof ArrayBuffer
+        ? bytesToBase64(new Uint8Array(data.data)) : '';
+      sendResponse({
+        ok: Boolean(data?.ok),
+        status: Number(data?.status) || 0,
+        finalUrl: String(data?.finalUrl || ''),
+        contentType: String(data?.contentType || ''),
+        error: String(data?.error || ''),
+        dataBase64
+      });
+    });
+    try {
+      window.postMessage({
+        __lingo: 'page-fetch-req',
+        reqId,
+        url: String(message.url || ''),
+        range: String(message.range || '')
+      }, '*');
+    } catch (err) {
+      clearTimeout(timerId);
+      pendingPageFetches.delete(reqId);
+      sendResponse({ok: false, status: 0, error: String(err?.message || 'post_failed')});
+    }
+    return true;
+  };
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
@@ -212,12 +269,16 @@
     if (timer !== null) clearTimeout(timer);
     timer = null;
     pending = null;
+    for (const done of pendingPageFetches.values()) done({ok: false, status: 0, error: 'disposed'});
+    pendingPageFetches.clear();
     try { window.removeEventListener('message', onMessage); } catch {}
+    try { chrome.runtime?.onMessage?.removeListener(onRuntimeMessage); } catch {}
     if (window.__lingoPlayerProbeBridge === api) delete window.__lingoPlayerProbeBridge;
   };
 
   const api = {request, dispose, get disposed() { return disposed; }};
   window.__lingoPlayerProbeBridge = api;
   window.addEventListener('message', onMessage);
+  try { chrome.runtime?.onMessage?.addListener(onRuntimeMessage); } catch {}
   request();
 })();

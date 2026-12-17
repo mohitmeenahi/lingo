@@ -21,11 +21,8 @@
 //   - Extension page / offscreen document: key + settings are read from
 //     chrome.storage exactly as background.js readCredentials() does
 //     (local `credentials.gemini` when remembered, else session `apiKey`;
-//     local `settings.targetLanguage`). Fetching youtube.com from here needs
-//     a host permission the manifest does NOT have yet — integrator must add
-//     "https://www.youtube.com/*" to host_permissions (or optional + request
-//     on Start) or these fetches fail CORS. This file deliberately does not
-//     edit the manifest.
+//     local `settings.targetLanguage`), with upfront YouTube host permissions
+//     in manifest.json.
 //   - MAIN world / integrator injection: pass {playerResponse} or
 //     {captionTracks} or {baseUrl} captured from the page player
 //     (ytInitialPlayerResponse is not visible from an isolated content
@@ -41,9 +38,8 @@
 //   4. legacy /api/timedtext?type=list XML
 //
 // Exact-engine hand-off (engine may not exist yet — standalone API below is
-// the contract either way): if globalThis.LingoExactEngine (or .LingoExact /
-// .AvorythmExactEngine) exists, translated batches are delivered as they
-// complete via ingestCues/addCues/submitCues(cuesChunk, meta) so the engine
+// the contract either way): if globalThis.LingoExactEngine (or .LingoExact)
+// exists, translated batches are delivered as they complete via ingestCues/addCues/submitCues(cuesChunk, meta) so the engine
 // can auto-switch at >=60s contiguous lead without waiting for the whole
 // video; an engine exposing only setCues(cues, meta) gets one final call
 // with the full list. A 'lingo:exact-cues' CustomEvent with the same
@@ -81,19 +77,23 @@
   // Roadmap: Gemini Flash-Lite batch translation. Model names/order mirror
   // precise-pipeline.mjs TRANSLATION_MODELS, reordered lite-first because a
   // whole video is bulk work; flash models remain as quota/404 fallbacks.
+  // [model, rpm, rpd, structuredJson]
   const TRANSLATION_MODELS = [
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-    'gemini-2.5-flash-lite',
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-2.5-flash'
+    ['gemini-3.5-flash-lite', 15, 500, true],
+    ['gemini-3.1-flash-lite', 15, 500, true],
+    ['gemini-2.5-flash-lite', 10, 20, true],
+    ['gemini-3.8-flash', 5, 20, true],
+    ['gemini-3.6-flash', 5, 20, true],
+    ['gemini-3.5-flash', 5, 20, true],
+    ['gemini-3-flash-preview', 5, 20, true],
+    ['gemini-2.5-flash', 5, 20, true],
+    ['gemma-4-31b-it', 30, 14400, false],
+    ['gemma-4-26b-a4b-it', 30, 14400, false]
   ];
   // Innertube client profiles. These version strings ROT: when YouTube
   // starts rejecting a client, update here or pass opts.innertubeClients.
-  // VISIONOS/ANDROID are used because their timedtext baseUrls have not
-  // been pot-gated the way WEB's are; every candidate body is still
+  // VISIONOS/ANDROID/IOS are used because their timedtext/audio baseUrls have
+  // not been pot-gated the way WEB's are; every candidate body is still
   // validated non-empty before it is trusted.
   const INNERTUBE_CLIENTS = [
     {
@@ -112,6 +112,20 @@
       androidSdkVersion: 30,
       osName: 'Android',
       osVersion: '11',
+      hl: 'en',
+      gl: 'US'
+    }
+  ];
+  const AUDIO_INNERTUBE_CLIENTS = [
+    INNERTUBE_CLIENTS[1],
+    INNERTUBE_CLIENTS[0],
+    {
+      clientName: 'IOS',
+      clientVersion: '20.10.4',
+      deviceMake: 'Apple',
+      deviceModel: 'iPhone16,2',
+      osName: 'iPhone',
+      osVersion: '18.3.2',
       hl: 'en',
       gl: 'US'
     }
@@ -329,6 +343,7 @@
       `https://www.youtube.com/youtubei/v1/player?${params}`,
       {
         method: 'POST',
+        credentials: 'omit',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           context: {client},
@@ -343,6 +358,108 @@
     if (!response.ok) throw codedError(`youtube_innertube_${response.status}`, response.status);
     const playerResponse = await response.json();
     return {...tracksFromPlayerResponse(playerResponse, videoId), source: `innertube-${client.clientName.toLowerCase()}`};
+  }
+
+  function extractAudioFormatsFromResponse(pr) {
+    const durationSeconds = Number(pr?.videoDetails?.lengthSeconds) || 0;
+    const isLive = Boolean(pr?.videoDetails?.isLive || pr?.videoDetails?.isLiveContent);
+    const playability = String(pr?.playabilityStatus?.status || '');
+    const formats = Array.isArray(pr?.streamingData?.adaptiveFormats) ? pr.streamingData.adaptiveFormats : [];
+    const streams = formats
+      .filter((f) => {
+        const mime = String(f?.mimeType || '').toLowerCase();
+        return mime.startsWith('audio/') && !mime.includes('video') && /^https?:\/\//i.test(String(f?.url || ''));
+      })
+      .map((f) => {
+        const mime = String(f.mimeType || '').toLowerCase();
+        const isMp4 = mime.startsWith('audio/mp4');
+        const ext = isMp4 ? 'm4a' : 'webm';
+        return {
+          url: f.url,
+          kind: 'direct',
+          ext,
+          credentials: 'omit',
+          itag: Number(f.itag) || 0,
+          mimeType: mime,
+          bitrate: Number(f.bitrate) || 0,
+          contentLength: Number(f.contentLength) || 0,
+          durationSeconds
+        };
+      })
+      .sort((a, b) => {
+        // Prefer audio/mp4 first (whisper + exact-direct native) sorted compact lowest intelligible bitrate
+        const aMp4 = a.ext === 'm4a' ? 0 : 1;
+        const bMp4 = b.ext === 'm4a' ? 0 : 1;
+        if (aMp4 !== bMp4) return aMp4 - bMp4;
+        return (a.bitrate || 9e9) - (b.bitrate || 9e9);
+      });
+    return {durationSeconds, isLive, playability, streams};
+  }
+
+  /**
+   * Fetch strict audio-only adaptive streams for a YouTube video (ZERO video
+   * bytes ever returned). Prefers compact MP4/AAC streams (itag 599/139/140)
+   * compatible with direct HTTP Range demux + Groq Whisper.
+   */
+  async function fetchAudioStreams(videoId, opts = {}) {
+    const id = detectVideoId(videoId) || detectVideoId(opts);
+    if (!id) throw codedError('youtube_video_id_not_found');
+
+    if (opts.playerResponse) {
+      const parsed = extractAudioFormatsFromResponse(opts.playerResponse);
+      if (parsed.isLive) throw codedError('youtube_live_stream');
+      if (parsed.streams.length) return {videoId: id, durationSeconds: parsed.durationSeconds, streams: parsed.streams};
+    }
+
+    const clients = Array.isArray(opts.audioInnertubeClients) && opts.audioInnertubeClients.length
+      ? opts.audioInnertubeClients
+      : AUDIO_INNERTUBE_CLIENTS;
+    let lastPlayability = '';
+    let sawLive = false;
+    let lastErr = null;
+
+    for (const client of clients) {
+      try {
+        const params = new URLSearchParams({prettyPrint: 'false'});
+        if (opts.innertubeApiKey) params.set('key', String(opts.innertubeApiKey));
+        const response = await fetchWithTimeout(
+          opts,
+          `https://www.youtube.com/youtubei/v1/player?${params}`,
+          {
+            method: 'POST',
+            credentials: 'omit',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              context: {client},
+              videoId: id,
+              racyCheckOk: true,
+              contentCheckOk: true
+            })
+          },
+          opts.timeoutMs || DEFAULT_TIMEOUT_MS
+        );
+        if (!response.ok) {
+          lastErr = codedError(`youtube_innertube_${response.status}`, response.status);
+          continue;
+        }
+        const pr = await response.json();
+        const parsed = extractAudioFormatsFromResponse(pr);
+        if (parsed.isLive) { sawLive = true; break; }
+        if (parsed.playability && parsed.playability !== 'OK') {
+          lastPlayability = parsed.playability;
+        }
+        if (parsed.streams.length) {
+          return {videoId: id, durationSeconds: parsed.durationSeconds, streams: parsed.streams};
+        }
+      } catch (err) {
+        if (err?.code === 'youtube_aborted') throw err;
+        lastErr = err;
+      }
+    }
+    if (sawLive) throw codedError('youtube_live_stream');
+    if (lastPlayability) throw codedError(`youtube_playability_${lastPlayability.toLowerCase()}`);
+    if (lastErr && lastErr.code && !lastErr.code.startsWith('youtube_innertube_')) throw lastErr;
+    throw codedError('youtube_no_audio_streams');
   }
 
   // Extract a balanced {...} JSON object after a marker, respecting strings.
@@ -553,7 +670,29 @@
     return [...Array(count).keys()].map((id) => byId.get(id));
   }
 
-  async function translateBatch(batch, {apiKey, sourceLanguage, targetLanguage, ...opts}) {
+  function createModelPool() {
+    const usage = new Map();
+    const unavailable = new Set();
+    const claim = (model, rpm, rpd) => {
+      if (unavailable.has(model)) return false;
+      const now = Date.now();
+      const today = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).format(new Date());
+      const entry = usage.get(model) || {today, daily: 0, minute: []};
+      if (entry.today !== today) { entry.today = today; entry.daily = 0; }
+      entry.minute = entry.minute.filter((stamp) => now - stamp < 60000);
+      if (entry.minute.length >= rpm || entry.daily >= rpd) return false;
+      entry.minute.push(now);
+      entry.daily += 1;
+      usage.set(model, entry);
+      return true;
+    };
+    return {claim, markUnavailable: (m) => unavailable.add(m)};
+  }
+
+  async function translateBatch(batch, {apiKey, sourceLanguage, targetLanguage, modelPool, ...opts}) {
+    const pool = modelPool || createModelPool();
     const instruction = 'Translate every caption cue faithfully, idiomatically, and naturally for native viewers. Use the full batch as context, keep a one-to-one output mapping, and preserve names, numbers, technical terms, tone, intent, and sentence boundaries. Prefer concise natural wording readable within duration_seconds without dropping meaning. Keep bracketed sound cues such as [Music] as they are. Do not explain, merge, split, or add information. Return only a JSON array with the keys id and text.';
     const prompt = JSON.stringify({
       source_language: sourceLanguage || 'auto',
@@ -566,23 +705,33 @@
       output_format: [{id: 0, text: 'translated text'}]
     });
     let lastError = codedError('gemini_translation_pool_exhausted');
-    for (const model of TRANSLATION_MODELS) {
+    for (const [model, rpm, rpd, structured] of TRANSLATION_MODELS) {
+      if (!pool.claim(model, rpm, rpd)) continue;
       try {
         const response = await fetchWithTimeout(
           opts,
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey
+            },
             body: JSON.stringify({
               systemInstruction: {parts: [{text: instruction}]},
               contents: [{role: 'user', parts: [{text: prompt}]}],
-              generationConfig: {responseMimeType: 'application/json', temperature: 0.15}
+              generationConfig: {
+                ...(structured ? {responseMimeType: 'application/json'} : {}),
+                temperature: 0.15
+              }
             })
           },
           TRANSLATION_TIMEOUT_MS
         );
-        if (!response.ok) throw codedError(`gemini_translation_${response.status}`, response.status);
+        if (!response.ok) {
+          if (response.status === 404) pool.markUnavailable(model);
+          throw codedError(`gemini_translation_${response.status}`, response.status);
+        }
         return parseTranslationResponse(await response.json(), batch.length);
       } catch (error) {
         lastError = error;
@@ -635,6 +784,7 @@
     }
     let translatedCount = 0;
     let cursor = 0;
+    const modelPool = createModelPool();
     const worker = async () => {
       while (cursor < order.length) {
         const batch = batches[order[cursor]];
@@ -642,15 +792,15 @@
         try {
           let texts;
           try {
-            texts = await translateBatch(batch, {...opts, apiKey, targetLanguage});
+            texts = await translateBatch(batch, {...opts, apiKey, targetLanguage, modelPool});
           } catch (error) {
             // One split retry: an over-long/merged response often succeeds
             // in halves. Auth/abort errors are not retried.
             if ([401, 403].includes(error.status) || error.code === 'youtube_aborted' || batch.length < 4) throw error;
             const half = Math.ceil(batch.length / 2);
             texts = [
-              ...await translateBatch(batch.slice(0, half), {...opts, apiKey, targetLanguage}),
-              ...await translateBatch(batch.slice(half), {...opts, apiKey, targetLanguage})
+              ...await translateBatch(batch.slice(0, half), {...opts, apiKey, targetLanguage, modelPool}),
+              ...await translateBatch(batch.slice(half), {...opts, apiKey, targetLanguage, modelPool})
             ];
           }
           batch.forEach((cue, index) => {
@@ -674,7 +824,7 @@
 
   // ------------------------------------------------------------ engine sink
   function exactEngine() {
-    return globalThis.LingoExactEngine || globalThis.LingoExact || globalThis.AvorythmExactEngine || null;
+    return globalThis.LingoExactEngine || globalThis.LingoExact || null;
   }
 
   function deliver(cuesChunk, meta, opts, {final = false, allCues = null} = {}) {
@@ -816,6 +966,7 @@
     selectTrack,
     parseJson3,
     fetchCaptionTracks,
+    fetchAudioStreams,
     translateCues,
     getExactCues,
     run: getExactCues,
