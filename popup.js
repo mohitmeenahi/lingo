@@ -992,13 +992,21 @@ function openConfirmDialog({title, body, showOptions = false, confirmText = 'Con
 }
 
 /* ---------- Engine State Polling ---------- */
+let engineViewSig = '';
 async function refreshEngineState() {
   const st = await fetchEngineState();
   if (!st) return;
-  isActive = Boolean(st.active);
-  engineStatus = st.status || 'idle';
-  lastEngineError = st.error || '';
-  detectedSourceCode = st.sourceLanguage || st.detectedSourceLanguage || '';
+  const nextActive = Boolean(st.active);
+  const nextStatus = st.status || 'idle';
+  const nextError = st.error || '';
+  const nextDetected = st.sourceLanguage || st.detectedSourceLanguage || '';
+  const sig = `${nextActive}|${nextStatus}|${nextError}|${nextDetected}|${isConnecting ? 1 : 0}`;
+  if (sig === engineViewSig) return;
+  engineViewSig = sig;
+  isActive = nextActive;
+  engineStatus = nextStatus;
+  lastEngineError = nextError;
+  detectedSourceCode = nextDetected;
   renderHome();
 }
 

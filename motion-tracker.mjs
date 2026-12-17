@@ -205,7 +205,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       root.querySelectorAll(`${INTERACTIVE_SELECTOR}, ${SURFACE_SELECTOR}`).forEach((el) => {
         if (seen.has(el)) return;
         seen.add(el);
-        if (!el.hidden && !el.closest('[hidden]') && el.offsetParent !== null) list.push(el);
+        if (!el.hidden && !el.closest('[hidden]')) list.push(el);
       });
     }
     cachedProbes = list;
@@ -222,7 +222,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       root.querySelectorAll('.ic-slot, .brand-logo, .look-card-check').forEach((anchor) => {
         if (seen.has(anchor)) return;
         seen.add(anchor);
-        if (anchor.closest('[hidden]') || anchor.offsetParent === null) return;
+        if (anchor.closest('[hidden]')) return;
         if (!anchor.querySelector('svg')) return;
         list.push(anchor);
       });
@@ -232,7 +232,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
         if (svg.closest('.ic-slot, .brand-logo, .look-card-check')) return;
         if (seen.has(svg)) return;
         const parentBtn = svg.closest('button, a, .ob-icon-badge') || svg;
-        if (parentBtn.offsetParent === null) return;
+        if (parentBtn.closest('[hidden]')) return;
         seen.add(svg);
         list.push(svg);
       });
@@ -244,7 +244,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
   const getVisibleSearches = () => {
     if (cachedSearches) return cachedSearches;
     cachedSearches = [...doc.querySelectorAll('.search-field, .key-input-group')]
-      .filter((el) => !el.closest('[hidden]') && el.offsetParent !== null);
+      .filter((el) => !el.closest('[hidden]'));
     return cachedSearches;
   };
 
@@ -478,6 +478,15 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
     }
   };
 
+  // Color, shadow, and opacity transitions do not move hit boxes. Invalidating
+  // on every transitionend forced a full getBoundingClientRect pass after
+  // each silk animation while the pointer was moving.
+  const onLayoutTransitionEnd = (event) => {
+    const prop = event?.propertyName || '';
+    if (prop !== 'transform' && prop !== 'width' && prop !== 'height' && prop !== 'top' && prop !== 'left') return;
+    invalidateCache();
+  };
+
   const onMouseLeave = (e) => {
     if (!e.relatedTarget) resetAll();
   };
@@ -497,7 +506,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       doc.addEventListener('pointercancel', onPointerUp, {passive: true});
       doc.addEventListener('mouseout', onMouseLeave, {passive: true});
       doc.addEventListener('scroll', onScrollOrLayout, {passive: true, capture: true});
-      doc.addEventListener('transitionend', invalidateCache, {passive: true});
+      doc.addEventListener('transitionend', onLayoutTransitionEnd, {passive: true});
       doc.addEventListener('visibilitychange', onVisibilityOrHide, {passive: true});
       win.addEventListener('resize', onScrollOrLayout, {passive: true});
       win.addEventListener('pagehide', resetAll, {passive: true});
@@ -519,7 +528,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       doc.removeEventListener('pointercancel', onPointerUp);
       doc.removeEventListener('mouseout', onMouseLeave);
       doc.removeEventListener('scroll', onScrollOrLayout, {capture: true});
-      doc.removeEventListener('transitionend', invalidateCache);
+      doc.removeEventListener('transitionend', onLayoutTransitionEnd);
       doc.removeEventListener('visibilitychange', onVisibilityOrHide);
       win.removeEventListener('resize', onScrollOrLayout);
       win.removeEventListener('pagehide', resetAll);
@@ -547,7 +556,7 @@ export function initLiquidGlassMotion({doc = globalThis.document, win = globalTh
       doc.removeEventListener('pointercancel', onPointerUp);
       doc.removeEventListener('mouseout', onMouseLeave);
       doc.removeEventListener('scroll', onScrollOrLayout, {capture: true});
-      doc.removeEventListener('transitionend', invalidateCache);
+      doc.removeEventListener('transitionend', onLayoutTransitionEnd);
       doc.removeEventListener('visibilitychange', onVisibilityOrHide);
       win.removeEventListener('resize', onScrollOrLayout);
       win.removeEventListener('pagehide', resetAll);

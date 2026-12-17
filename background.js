@@ -140,70 +140,24 @@ function recordSniffed(details, contentType = '') {
   if (result.added || isNewInitiator) scheduleLateCandidates(details.tabId);
 }
 
-const EARLY_SCRIPT_IDS = ['lingo-early-isolated', 'lingo-early-main'];
-async function resolveEarlyScriptMatches() {
-  try {
-    const allGranted = await chrome.permissions.contains({origins: ['<all_urls>']}).catch(() => false);
-    if (allGranted) return ['http://*/*', 'https://*/*'];
-    const allPerms = await chrome.permissions.getAll().catch(() => null);
-    const origins = Array.isArray(allPerms?.origins) ? allPerms.origins : [];
-    const matches = [];
-    for (const origin of origins) {
-      if (origin === '<all_urls>' || origin === '*://*/*') return ['http://*/*', 'https://*/*'];
-      if (/^https?:\/\//i.test(origin) && !/^https:\/\/(?:api\.groq\.com|generativelanguage\.googleapis\.com)\//i.test(origin)) {
-        matches.push(origin);
-      }
-    }
-    return [...new Set(matches)];
-  } catch {
-    return [];
-  }
-}
+// Idle policy: these ids used to register page-player-probe.js, mse-capture.js,
+// and player-probe-bridge.js on every frame of every site at document_start,
+// persisted across browser restarts. That wrapped fetch, XHR, and
+// SourceBuffer.appendBuffer even when the user was not translating — the
+// main-thread cost behind the Mac lag. Media URLs are still observed by the
+// non-blocking webRequest sniffer. The same probe files are injected only
+// into the active tab when a session starts (injectPlayerProbe).
+const RETIRED_EARLY_SCRIPT_IDS = ['lingo-early-isolated', 'lingo-early-main'];
 
 async function syncEarlyScripts() {
-  if (!chrome.scripting?.registerContentScripts) return;
+  if (!chrome.scripting?.getRegisteredContentScripts) return;
   try {
-    const matches = await resolveEarlyScriptMatches();
-    const existing = await chrome.scripting.getRegisteredContentScripts({ids: EARLY_SCRIPT_IDS}).catch(() => []);
-    if (!matches.length) {
-      if (existing.length) {
-        await chrome.scripting.unregisterContentScripts({ids: EARLY_SCRIPT_IDS}).catch(() => {});
-      }
-      return;
-    }
-    const desiredJson = JSON.stringify(matches);
-    const needReset = existing.some((s) => JSON.stringify(s.matches || []) !== desiredJson);
-    if (needReset && existing.length) {
-      await chrome.scripting.unregisterContentScripts({ids: EARLY_SCRIPT_IDS}).catch(() => {});
-    }
-    const afterExisting = needReset
-      ? []
-      : existing;
-    const have = new Set(afterExisting.map((s) => s.id));
-    const toAdd = [];
-    if (!have.has('lingo-early-isolated')) {
-      toAdd.push({
-        id: 'lingo-early-isolated',
-        matches,
-        allFrames: true,
-        runAt: 'document_start',
-        js: ['player-probe-bridge.js'],
-        persistAcrossSessions: true
-      });
-    }
-    if (!have.has('lingo-early-main')) {
-      toAdd.push({
-        id: 'lingo-early-main',
-        matches,
-        allFrames: true,
-        runAt: 'document_start',
-        world: 'MAIN',
-        js: ['mse-dormant.js', 'page-player-probe.js', 'mse-capture.js'],
-        persistAcrossSessions: true
-      });
-    }
-    if (toAdd.length) await chrome.scripting.registerContentScripts(toAdd);
-  } catch { /* host permission / scripting may be unavailable */ }
+    const existing = await chrome.scripting.getRegisteredContentScripts().catch(() => []);
+    const ids = existing
+      .map((script) => script.id)
+      .filter((id) => RETIRED_EARLY_SCRIPT_IDS.includes(id) || String(id).startsWith('lingo-early-'));
+    if (ids.length) await chrome.scripting.unregisterContentScripts({ids}).catch(() => {});
+  } catch { /* scripting may be unavailable in tests */ }
 }
 void syncEarlyScripts();
 chrome.permissions?.onAdded?.addListener(() => { void syncEarlyScripts(); });

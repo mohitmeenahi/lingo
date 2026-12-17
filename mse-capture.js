@@ -647,6 +647,15 @@
       if (capped && !disposed) stats.skippedCap += 1;
       return;
     }
+    // Video buffers and already-stashed dormant inits must not walk MP4
+    // boxes. YouTube appends these continuously; parsing them while idle
+    // was a large part of the playback hitch.
+    const known = records.get(sb);
+    if (known?.kind === 'video') {
+      stats.skippedVideo += 1;
+      return;
+    }
+    if (dormant && known && (known.dormantInit || known.dormantVerdict)) return;
     let view;
     try {
       if (data instanceof ArrayBuffer ||

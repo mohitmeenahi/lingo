@@ -808,6 +808,15 @@
     } catch {}
     return false;
   }
+  function videoFrameClockActive(video) {
+    return Boolean(
+      video
+      && exact.rVfcVideo === video
+      && exact.rVfcId !== null
+      && !video.paused
+      && !video.ended
+    );
+  }
   function scheduleExactFrame() {
     if (!ExactEngine || !current.active || exact.phase === 'off') return;
     const video = getActiveVideoFast();
@@ -825,8 +834,12 @@
         scheduleExactFrame();
       });
     }
+    // Heartbeat only. While requestVideoFrameCallback is armed, a second
+    // timer would render the same cue again and fight the presentation clock.
     if (exact.timer === null) {
       exact.timer = setInterval(() => {
+        const live = getActiveVideoFast();
+        if (videoFrameClockActive(live)) return;
         exactTick();
         scheduleExactFrame();
       }, 250);
@@ -1486,7 +1499,7 @@
     exact.auto.mode = 'exact';
     exact.autoSyncActive = false;
     if (pollTimer === null) pollTimer = setInterval(poll, 700);
-    if (exact.timer === null) exact.timer = setInterval(exactTick, 80);
+    scheduleExactFrame();
     updateHostVisibility();
     poll();
     exactTick();
